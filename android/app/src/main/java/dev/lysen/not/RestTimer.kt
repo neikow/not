@@ -47,6 +47,15 @@ class RestTimer(private val context: Context) {
         prefs.edit().putBoolean(KEY_AUTO, on).apply()
     }
 
+    private val _atTop = MutableStateFlow(prefs.getBoolean(KEY_TOP, false))
+    /** Sits in the workout's top bar instead of floating at the bottom, clear of the keyboard. Per device. */
+    val atTop: StateFlow<Boolean> = _atTop.asStateFlow()
+
+    fun setAtTop(on: Boolean) {
+        _atTop.value = on
+        prefs.edit().putBoolean(KEY_TOP, on).apply()
+    }
+
     fun start(seconds: Int = _duration.value) {
         if (seconds != _duration.value) {
             _duration.value = seconds
@@ -216,6 +225,7 @@ class RestTimer(private val context: Context) {
         private const val KEY_STARTED = "started"
         private const val KEY_DURATION = "duration"
         private const val KEY_AUTO = "after_set"
+        private const val KEY_TOP = "at_top"
         private const val CHANNEL_RUNNING = "rest_running"
         private const val CHANNEL_DONE = "rest_done"
         internal const val NOTIFICATION_RUNNING = 41

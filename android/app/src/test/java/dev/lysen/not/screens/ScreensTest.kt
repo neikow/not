@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -220,5 +222,33 @@ class ScreensTest {
         compose.onNodeWithText("Flour").assertIsDisplayed()
         compose.onNodeWithText("Eggs").assertIsDisplayed()
         assertTrue("no raw markers", compose.onAllNodesWithText("[ ]", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun theRestTimerCanSitInAWorkoutsTopBar() {
+        dev.lysen.not.FirstRun.done(app)
+        val workouts = WorkoutsViewModel(app)
+        workouts.newWorkout()
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        val height = compose.onRoot().getUnclippedBoundsInRoot().bottom
+        fun pillTop() = compose.onNodeWithText("Rest 1:30").getUnclippedBoundsInRoot().top
+        assertTrue("starts at the bottom", pillTop() > height / 2)
+
+        compose.onNodeWithContentDescription("Rest options").performClick()
+        compose.onNodeWithText("Show in the top bar").performClick()
+        compose.waitForIdle()
+
+        assertTrue("remembered on this device", app.restTimer.atTop.value)
+        // In the top bar, level with Back: no row of its own.
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        val chip = compose.onNodeWithText("1:30").getUnclippedBoundsInRoot()
+        val centre = { r: androidx.compose.ui.unit.DpRect -> (r.top + r.bottom) / 2 }
+        assertTrue("in the top bar: $chip vs $back", (centre(chip) - centre(back)).value in -4f..4f)
     }
 }

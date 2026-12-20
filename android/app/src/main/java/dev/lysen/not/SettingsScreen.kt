@@ -241,6 +241,11 @@ private fun WorkoutsPage(viewModel: WorkoutsViewModel) {
             }
             RoundCheck(auto, { viewModel.timer.setStartsAfterSet(!auto) })
         }
+        Divider(Modifier.padding(start = 16.dp))
+        val top by viewModel.timer.atTop.collectAsStateWithLifecycle()
+        ToggleRow("Show in the top bar", "In the workout's top bar instead of floating at the bottom, clear of the keyboard", top) {
+            viewModel.timer.setAtTop(it)
+        }
     }
 }
 
