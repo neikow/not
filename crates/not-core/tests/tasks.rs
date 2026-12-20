@@ -736,6 +736,7 @@ fn export_carries_habits_notes_and_workouts() {
     s.set_note_pinned(&note, true).unwrap();
 
     let w = s.create_workout("2026-11-07", "Push").unwrap();
+    s.pin_workout("Push", "strength").unwrap();
     s.add_exercise(&w, "Bench press", "60kg x 8 x 3").unwrap();
 
     let json: serde_json::Value = serde_json::from_str(&s.export_json(today()).unwrap()).unwrap();
@@ -769,6 +770,10 @@ fn export_carries_habits_notes_and_workouts() {
     assert_eq!(
         workout["exercises"],
         serde_json::json!([{ "name": "Bench press", "sets": "60kg x 8 x 3" }])
+    );
+    assert_eq!(
+        json["workout_pins"],
+        serde_json::json!([{ "title": "Push", "icon": "strength" }])
     );
 }
 

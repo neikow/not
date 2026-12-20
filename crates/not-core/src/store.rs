@@ -35,6 +35,8 @@ const VIEWS: &str = "views";
 const VIEW_ORDER: &str = "view_order";
 /// `"all"` → how All Notes sorts (see [`crate::NoteSort`]); folders keep theirs on the folder.
 const NOTE_SORT: &str = "note_sort";
+/// Pinned workouts: title key → mergeable map; see [`crate::workout_pins`].
+const WORKOUT_PINS: &str = "workout_pins";
 
 /// Completed tasks stay in their list this long; after that only the Logbook and views naming
 /// `done` show them.
@@ -173,6 +175,7 @@ pub struct Store {
     pub(crate) views: LoroMap,
     pub(crate) view_order: LoroMap,
     pub(crate) note_sort: LoroMap,
+    pub(crate) workout_pins: LoroMap,
     pub(crate) inner: Mutex<Inner>,
     dirty: Arc<Mutex<Dirty>>,
     /// This session's local edits; remote changes are never undone.
@@ -246,6 +249,7 @@ impl Store {
         let views = doc.get_map(VIEWS);
         let view_order = doc.get_map(VIEW_ORDER);
         let note_sort = doc.get_map(NOTE_SORT);
+        let workout_pins = doc.get_map(WORKOUT_PINS);
 
         let tx = db.transaction()?;
         if storage::needs_compaction(&tx, WORKSPACE)? {
@@ -303,6 +307,7 @@ impl Store {
             views,
             view_order,
             note_sort,
+            workout_pins,
             dirty,
             history,
             listeners: Mutex::default(),

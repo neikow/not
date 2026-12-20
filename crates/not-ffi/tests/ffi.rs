@@ -413,3 +413,36 @@ fn whats_new_lists_releases_since_the_last_version_opened() {
     assert_eq!(new[0].version, "0.2.2");
     assert!(!not_ffi::all_releases()[0].highlights.is_empty());
 }
+
+#[test]
+fn pins_start_workouts_and_say_why_they_refuse() {
+    let db = TempDb::new("pins");
+    let store = NotStore::new(db.path()).unwrap();
+    let w = store
+        .create_workout("2026-11-02".into(), "Pull day".into())
+        .unwrap();
+    store.add_exercise(w, "Row".into(), "".into()).unwrap();
+    for (title, icon) in [("Pull day", "strength"), ("Run", "run"), ("Yoga", "yoga")] {
+        store.pin_workout(title.into(), icon.into()).unwrap();
+    }
+    let detail = |r: Result<(), NotError>| match r {
+        Err(NotError::Invalid { detail }) => detail,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        detail(store.pin_workout("Legs".into(), "strength".into())),
+        "3 pins at most: unpin one first."
+    );
+    assert_eq!(
+        detail(store.pin_workout(" ".into(), "strength".into())),
+        "Name the workout to pin it."
+    );
+
+    let started = store.start_pinned("pull day".into(), TODAY.into()).unwrap();
+    assert_eq!(store.workout(started).unwrap().date, TODAY);
+    assert!(matches!(
+        store.start_pinned("Run".into(), TODAY.into()),
+        Err(NotError::NotFound { .. })
+    ));
+    assert_eq!(store.workout_pin("YOGA".into()).unwrap().icon, "yoga");
+}

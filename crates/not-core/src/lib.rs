@@ -22,6 +22,7 @@ mod sync;
 mod timed;
 mod trash;
 mod views;
+mod workout_pins;
 mod workouts;
 
 pub use catalog::{CatalogExercise, MuscleSets};
@@ -45,6 +46,7 @@ pub use sync::{DeviceInfo, LiveSync, PairingCode, SyncClient, SyncReport, SyncSt
 pub use timed::{Clock, Segment, TimedRule, TimedState};
 pub use trash::{TRASH_DAYS, TrashItem, TrashKind};
 pub use views::{TagInfo, View};
+pub use workout_pins::{MAX_PINS, WorkoutPin};
 pub use workouts::{
     DONE_MARK, ExerciseLog, SetLine, Workout, WorkoutExercise, WorkoutSummary, expand_sets, parse_sets,
 };

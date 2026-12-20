@@ -754,6 +754,23 @@ impl From<not_core::CatalogExercise> for CatalogExercise {
     }
 }
 
+/// A pinned workout (ADR 0022): started from the latest session with this title.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WorkoutPin {
+    pub title: String,
+    /// One of the app's pin icons, by name.
+    pub icon: String,
+}
+
+impl From<not_core::WorkoutPin> for WorkoutPin {
+    fn from(p: not_core::WorkoutPin) -> Self {
+        Self {
+            title: p.title,
+            icon: p.icon,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MuscleSets {
     pub muscle: String,
@@ -1445,6 +1462,31 @@ impl NotStore {
     /// A new session on `date` with the same title and exercises as `from_id`, sets left empty.
     pub fn repeat_workout(&self, from_id: String, date: String) -> Result<String, NotError> {
         Ok(self.store.repeat_workout(&from_id, &date)?)
+    }
+
+    /// Pinned workouts in order, at most three.
+    pub fn workout_pins(&self) -> Vec<WorkoutPin> {
+        self.store.workout_pins().into_iter().map(Into::into).collect()
+    }
+
+    /// The pin for workouts titled `title`, if pinned.
+    pub fn workout_pin(&self, title: String) -> Option<WorkoutPin> {
+        self.store.workout_pin(&title).map(Into::into)
+    }
+
+    /// Pins workouts titled `title`, or changes the pin's icon; at most three pins.
+    pub fn pin_workout(&self, title: String, icon: String) -> Result<(), NotError> {
+        Ok(self.store.pin_workout(&title, &icon)?)
+    }
+
+    pub fn unpin_workout(&self, title: String) -> Result<(), NotError> {
+        Ok(self.store.unpin_workout(&title)?)
+    }
+
+    /// Starts a workout from a pin on `date` (`YYYY-MM-DD`): the latest session titled `title`,
+    /// copied fresh, or that session itself when it's already on `date`. Returns its id.
+    pub fn start_pinned(&self, title: String, date: String) -> Result<String, NotError> {
+        Ok(self.store.start_pinned(&title, &date)?)
     }
 
     pub fn update_workout(&self, id: String, date: String, title: String) -> Result<(), NotError> {
