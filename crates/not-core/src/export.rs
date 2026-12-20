@@ -131,6 +131,11 @@ impl Store {
             "folders": folders,
             "notes": notes,
             "workouts": workouts,
+            "workout_pins": self
+                .workout_pins()
+                .into_iter()
+                .map(|p| json!({ "title": p.title, "icon": p.icon }))
+                .collect::<Vec<_>>(),
         });
         serde_json::to_string_pretty(&out).map_err(|e| Error::Invalid(format!("export: {e}")))
     }

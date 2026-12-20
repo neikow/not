@@ -346,4 +346,45 @@ class ScreensTest {
         compose.waitUntil(5_000) { workouts.state.value.openId == null }
         assertEquals("rest stopped", null, app.restTimer.endsAt.value)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aPinnedWorkoutStartsFromItsLatestSessionAndCanBeUnpinned() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val past = java.time.LocalDate.parse(today()).minusDays(3).toString()
+        val old = store.createWorkout(past, "Pull day")
+        store.addExercise(old, "Row", "60kg x 8")
+        val workouts = WorkoutsViewModel(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+
+        // Hold the card, pin it with an icon.
+        compose.onNodeWithText("Pull day").performTouchInput { longClick() }
+        compose.onNodeWithText("Pin…").performClick()
+        compose.onNodeWithText("Run").performClick()
+        compose.waitUntil(5_000) { store.workoutPins().isNotEmpty() }
+        assertEquals("run", store.workoutPins().single().icon)
+
+        // The pin above the tab bar starts today's copy of the latest Pull day.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Pull day").fetchSemanticsNodes().size == 2 }
+        compose.onAllNodesWithText("Pull day").onLast().performClick()
+        compose.waitUntil(5_000) { workouts.state.value.openId != null }
+        val started = store.workout(workouts.state.value.openId!!)
+        assertEquals(today(), started.date)
+        assertEquals(listOf("Row"), started.exercises.map { it.name })
+
+        // Back on the list, holding the pin unpins it.
+        workouts.open(null)
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Pull day").onLast().performTouchInput { longClick() }
+        compose.onNodeWithText("Unpin").performClick()
+        compose.waitUntil(5_000) { store.workoutPins().isEmpty() }
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5_000) { store.workoutPins().isNotEmpty() }
+    }
 }

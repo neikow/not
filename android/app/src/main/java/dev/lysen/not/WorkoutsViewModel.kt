@@ -10,6 +10,7 @@ import dev.lysen.not.core.ExerciseLog
 import dev.lysen.not.core.MuscleSets
 import dev.lysen.not.core.NotException
 import dev.lysen.not.core.Workout
+import dev.lysen.not.core.WorkoutPin
 import dev.lysen.not.core.WorkoutExercise
 import dev.lysen.not.core.WorkoutSummary
 import dev.lysen.not.core.expandSets
@@ -40,6 +41,8 @@ data class WorkoutsState(
     val weekMuscles: List<MuscleSets> = emptyList(),
     /** Every exercise of the open session just got ticked off: the completion sheet. */
     val finished: Finished? = null,
+    /** Pinned workouts, at most three (ADR 0022). */
+    val pins: List<WorkoutPin> = emptyList(),
     /** Bumped on every change to the store, for what's read from it outside this state (links, history). */
     val revision: Long = 0,
     val error: String? = null,
@@ -79,6 +82,22 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
     fun newWorkout() {
         refreshToday()
         run { store.createWorkout(today(), "") }?.let(::open)
+    }
+
+    /** Starts (or reopens, when it's already today's) the workout a pin stands for. */
+    fun startPinned(pin: WorkoutPin) {
+        refreshToday()
+        run { store.startPinned(pin.title, today()) }?.let(::open)
+    }
+
+    /** Pins workouts titled [title], or changes the pin's icon. */
+    fun pin(title: String, icon: PinIcon) {
+        run { store.pinWorkout(title, icon.id) }
+    }
+
+    fun unpin(title: String) {
+        run { store.unpinWorkout(title) } ?: return
+        _undoables.trySend(Undoable("“$title” unpinned"))
     }
 
     fun repeat(id: String) {
@@ -260,7 +279,8 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
         val open = openId?.let { run { store.workout(it) } }
         val today = _state.value.today
         val muscles = run { store.muscleSets(today.minusDays(today.dayOfWeek.value - 1L).toString(), today.toString()) }.orEmpty()
-        _state.update { it.copy(workouts = workouts, exerciseNames = names, openId = openId, open = open, weekMuscles = muscles, revision = it.revision + 1) }
+        val pins = store.workoutPins()
+        _state.update { it.copy(workouts = workouts, exerciseNames = names, openId = openId, open = open, weekMuscles = muscles, pins = pins, revision = it.revision + 1) }
     }
 
     private fun <T> run(body: () -> T): T? =
