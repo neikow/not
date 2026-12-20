@@ -19,6 +19,8 @@ class ScreenMemory(context: Context) {
     var folder: String? by string(FOLDER)
     var note: String? by string(NOTE)
     var workout: String? by string(WORKOUT)
+    /** The workout last opened, kept after leaving it: the rest bubble's way back, even after a restart. */
+    var lastWorkout: String? by string(LAST_WORKOUT)
 
     private fun string(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, String?> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getString(key, null)
@@ -32,5 +34,6 @@ class ScreenMemory(context: Context) {
         const val FOLDER = "folder"
         const val NOTE = "note"
         const val WORKOUT = "workout"
+        const val LAST_WORKOUT = "last_workout"
     }
 }

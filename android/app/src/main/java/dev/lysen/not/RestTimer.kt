@@ -56,6 +56,19 @@ class RestTimer(private val context: Context) {
         prefs.edit().putBoolean(KEY_TOP, on).apply()
     }
 
+    /** Wall-clock millis the running rest started at (extending keeps it), for drawing progress. */
+    fun startedAt(): Long = prefs.getLong(KEY_STARTED, 0L)
+
+    /**
+     * Where the rest bubble sits away from the workout: side (0 left, 1 right) and height (0 top,
+     * 1 bottom, as a share of the room it has). Bottom right until it's moved. Per device.
+     */
+    fun bubblePlace(): Pair<Float, Float> = prefs.getFloat(KEY_BUBBLE_SIDE, 1f) to prefs.getFloat(KEY_BUBBLE_Y, 1f)
+
+    fun setBubblePlace(side: Float, y: Float) {
+        prefs.edit().putFloat(KEY_BUBBLE_SIDE, side).putFloat(KEY_BUBBLE_Y, y.coerceIn(0f, 1f)).apply()
+    }
+
     fun start(seconds: Int = _duration.value) {
         if (seconds != _duration.value) {
             _duration.value = seconds
@@ -237,6 +250,8 @@ class RestTimer(private val context: Context) {
         private const val KEY_DURATION = "duration"
         private const val KEY_AUTO = "after_set"
         private const val KEY_TOP = "at_top"
+        private const val KEY_BUBBLE_SIDE = "bubble_side"
+        private const val KEY_BUBBLE_Y = "bubble_y"
         private const val CHANNEL_RUNNING = "rest_running"
         private const val CHANNEL_DONE = "rest_done"
         internal const val NOTIFICATION_RUNNING = 41
