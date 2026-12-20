@@ -1529,6 +1529,12 @@ impl NotStore {
         Ok(self.store.exercise_names()?)
     }
 
+    /// Exercises to offer for one more once `workout` is done: those often done alongside its
+    /// exercises, then recent ones; never one already in it.
+    pub fn exercise_suggestions(&self, workout: String, limit: u32) -> Result<Vec<String>, NotError> {
+        Ok(self.store.exercise_suggestions(&workout, limit)?)
+    }
+
     /// Catalogue exercises matching `query` (English, French or alias; accents ignored).
     pub fn search_exercises(&self, query: String, limit: u32) -> Vec<CatalogExercise> {
         self.store
