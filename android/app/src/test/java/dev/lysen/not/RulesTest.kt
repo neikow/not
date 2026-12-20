@@ -101,4 +101,12 @@ class RulesTest {
         assertTrue(summary(HabitPeriod.DAY, 1u, count = 1u, due = false).inDayCount)
         assertTrue(summary(HabitPeriod.DAY, 1u, count = 0u, due = true).inDayCount)
     }
+
+    @Test
+    fun aFinishedWorkoutIsSummedUp() {
+        assertEquals("3 exercises · 10 sets. Nice work.", finishedSummary(3, 10))
+        assertEquals("1 exercise · 1 set. Nice work.", finishedSummary(1, 1))
+        // Nothing countable as sets (a run, notes): just the exercises.
+        assertEquals("2 exercises. Nice work.", finishedSummary(2, 0))
+    }
 }

@@ -24,6 +24,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+/** A session just completed: what was done, and exercises to offer for one more. */
+data class Finished(val workoutId: String, val exercises: Int, val sets: Int, val suggestions: List<String>)
+
 data class WorkoutsState(
     /** Latest first. */
     val workouts: List<WorkoutSummary> = emptyList(),
@@ -35,6 +38,8 @@ data class WorkoutsState(
     val today: LocalDate = LocalDate.now(),
     /** Working sets per muscle since Monday. */
     val weekMuscles: List<MuscleSets> = emptyList(),
+    /** Every exercise of the open session just got ticked off: the completion sheet. */
+    val finished: Finished? = null,
     /** Bumped on every change to the store, for what's read from it outside this state (links, history). */
     val revision: Long = 0,
     val error: String? = null,
@@ -119,7 +124,10 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
         }
         if (!line.warmup && line.reps.isNotEmpty() && timer.startsAfterSet.value) timer.start()
         val sets = exercise.lines.filterIndexed { i, l -> l.parsed && i != index }
-        if (!exercise.done && sets.all { it.done }) run { store.setExerciseDone(exercise.id, true) }
+        if (!exercise.done && sets.all { it.done }) {
+            run { store.setExerciseDone(exercise.id, true) }
+            checkFinished()
+        }
     }
 
     /** Removes one set line (lines already one per set), with Undo. */
@@ -145,7 +153,36 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setDone(exercise: WorkoutExercise, done: Boolean) {
-        run { store.setExerciseDone(exercise.id, done) }
+        run { store.setExerciseDone(exercise.id, done) } ?: return
+        if (done) checkFinished()
+    }
+
+    /** Ticking off the last open exercise completes the session: offer to end it or add one more. */
+    private fun checkFinished() {
+        val id = _state.value.openId ?: return
+        val workout = run { store.workout(id) } ?: return
+        if (workout.exercises.isEmpty() || !workout.exercises.all { it.done }) return
+        // One more was picked from here already: that one done is the end, no need to ask again.
+        if (memory.oneMoreIn == id) return
+        val sets = workout.exercises.sumOf { e -> e.lines.filter { it.parsed && !it.warmup }.sumOf { it.reps.size.coerceAtLeast(1) } }
+        val suggestions = run { store.exerciseSuggestions(id, 6u) }.orEmpty()
+        _state.update { it.copy(finished = Finished(id, workout.exercises.size, sets, suggestions)) }
+    }
+
+    /** Done for today: the rest countdown stops and the session closes. */
+    fun endWorkout() {
+        _state.update { it.copy(finished = null) }
+        timer.stop()
+        open(null)
+    }
+
+    /** Back to the session, with [name] added as one more exercise when given; returns its id. */
+    fun keepGoing(name: String? = null): String? {
+        val id = _state.value.finished?.workoutId
+        _state.update { it.copy(finished = null) }
+        if (id == null || name == null) return null
+        memory.oneMoreIn = id
+        return addExercise(id, name)
     }
 
     fun deleteExercise(exercise: WorkoutExercise) {

@@ -281,4 +281,69 @@ class ScreensTest {
         assertTrue(compose.onAllNodesWithContentDescription("Resting", substring = true).fetchSemanticsNodes().isEmpty())
         app.restTimer.stop()
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun tickingTheLastExerciseOffersOneMoreOrTheEnd() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val before = store.createWorkout("2026-11-01", "")
+        listOf("Pull-up", "Row", "Curl").forEach { store.addExercise(before, it, "") }
+        val workouts = WorkoutsViewModel(app)
+        workouts.newWorkout()
+        val id = workouts.state.value.openId!!
+        val pullUp = store.addExercise(id, "Pull-up", "")
+        store.addExercise(id, "Row", "")
+        store.setExerciseDone(pullUp, true)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("not done yet", compose.onAllNodesWithText("Workout done").fetchSemanticsNodes().isEmpty())
+
+        // Row is the last one left.
+        compose.onAllNodesWithContentDescription("Mark done").onLast().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Workout done").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("2 exercises. Nice work.").assertIsDisplayed()
+
+        // One more: what came with these before, added to the session.
+        compose.onNodeWithText("Curl").performClick()
+        compose.waitUntil(5_000) { store.workout(id).exercises.size == 3 }
+        assertEquals("Curl", store.workout(id).exercises.last().name)
+        assertEquals(null, workouts.state.value.finished)
+
+        // That one was the last: ticking it doesn't ask again.
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Mark done").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription("Mark done").onLast().performClick()
+        compose.waitUntil(5_000) { store.workout(id).exercises.all { it.done } }
+        compose.waitForIdle()
+        assertTrue("not offered twice", compose.onAllNodesWithText("Workout done").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun endingAFinishedWorkoutClosesItAndStopsTheRest() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val workouts = WorkoutsViewModel(app)
+        workouts.newWorkout()
+        val id = workouts.state.value.openId!!
+        store.addExercise(id, "Squat", "")
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        app.restTimer.start(90)
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Mark done").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Mark done").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("End workout").fetchSemanticsNodes().isNotEmpty() }
+        // Nothing logged before: no suggestions, just the summary and the choice.
+        compose.onNodeWithText("1 exercise. Nice work.").assertIsDisplayed()
+        compose.onNodeWithText("End workout").performClick()
+        compose.waitUntil(5_000) { workouts.state.value.openId == null }
+        assertEquals("rest stopped", null, app.restTimer.endsAt.value)
+    }
 }

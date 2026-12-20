@@ -12,6 +12,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -509,8 +515,92 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
         if (!restAtTop) {
             RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp))
         }
+        FinishedScreen(
+            state.finished?.takeIf { it.workoutId == workout.id },
+            onEnd = viewModel::endWorkout,
+            onMore = { name -> viewModel.keepGoing(name)?.let { focusSetsOf = it } },
+        )
     }
     history?.let { name -> HistorySheet(name, viewModel, state.today, onDismiss = { history = null }) }
+}
+
+/**
+ * The last exercise just got ticked off: the whole screen says well done, sums the session up and
+ * offers a choice: end it (the rest countdown stops, back to the list), or one more, picked from
+ * what usually comes with these exercises. Back, or Keep going, returns to the session as it is.
+ */
+@Composable
+private fun FinishedScreen(done: Finished?, onEnd: () -> Unit, onMore: (String?) -> Unit) {
+    val colors = Not.colors
+    // Kept while it fades out, after [done] is gone.
+    var shown by remember { mutableStateOf(done) }
+    if (done != null) shown = done
+    AnimatedVisibility(
+        done != null,
+        enter = fadeIn() + scaleIn(spring(0.7f, Spring.StiffnessMediumLow), initialScale = 0.92f),
+        exit = fadeOut() + scaleOut(targetScale = 0.96f),
+    ) {
+        val last = shown ?: return@AnimatedVisibility
+        BackHandler { onMore(null) }
+        val tick = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { tick.animateTo(1f, spring(0.45f, Spring.StiffnessLow)) }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                // Taps stay here, not on the session underneath.
+                .pointerInput(Unit) { detectTapGestures {} }
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+        ) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(48.dp))
+                Box(
+                    Modifier.size(96.dp).scale(tick.value).clip(CircleShape).background(colors.accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = 52.dp)
+                }
+                Text("Workout done", style = Not.type.display, modifier = Modifier.padding(top = 24.dp))
+                Text(
+                    finishedSummary(last.exercises, last.sets),
+                    style = Not.type.body,
+                    color = colors.inkMuted,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                if (last.suggestions.isNotEmpty()) {
+                    Text(
+                        "One more?",
+                        style = Not.type.label,
+                        color = colors.inkMuted,
+                        modifier = Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 4.dp),
+                    )
+                    last.suggestions.forEach { name -> SheetRow(R.drawable.ic_add, name) { onMore(name) } }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button("Keep going", { onMore(null) }, Modifier.weight(1f), kind = ButtonKind.Secondary)
+                Button("End workout", onEnd, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** "3 exercises · 10 sets. Nice work." */
+internal fun finishedSummary(exercises: Int, sets: Int): String {
+    val parts = listOfNotNull(
+        if (exercises == 1) "1 exercise" else "$exercises exercises",
+        when (sets) {
+            0 -> null
+            1 -> "1 set"
+            else -> "$sets sets"
+        },
+    )
+    return parts.joinToString(" · ") + ". Nice work."
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -178,3 +178,55 @@ fn exercises_tick_off_and_repeats_start_fresh() {
     s.set_exercise_done(&squat, false).unwrap();
     assert!(!s.workout(&w).unwrap().exercises[0].done);
 }
+
+#[test]
+fn a_finished_session_suggests_what_usually_comes_with_it() {
+    let s = Store::open_in_memory().unwrap();
+    let session = |date: &str, names: &[&str]| {
+        let w = s.create_workout(date, "").unwrap();
+        for name in names {
+            s.add_exercise(&w, name, "").unwrap();
+        }
+        w
+    };
+    // Pull days come with curls, then face pulls; leg day never meets them.
+    session("2026-11-01", &["Pull-up", "Row", "Curl", "Face pull"]);
+    session("2026-11-04", &["Pull-up", "Curl"]);
+    session("2026-11-05", &["Squat", "Calves"]);
+    session("2026-11-06", &["Row", "curl ", "Shrug"]);
+    let today = session("2026-11-08", &["Pull-up", "Row"]);
+
+    let picks = s.exercise_suggestions(&today, 10).unwrap();
+    // Curl came with 4 of this session's exercises (2 + 1 + 1), face pull 2, shrug 1; leg day
+    // shares nothing, so its exercises come last, in the order they were done. The latest
+    // spelling wins.
+    assert_eq!(picks, ["curl", "Face pull", "Shrug", "Squat", "Calves"]);
+    assert_eq!(s.exercise_suggestions(&today, 2).unwrap(), ["curl", "Face pull"]);
+
+    // What's already in the session is never offered, whatever its spelling.
+    s.add_exercise(&today, "CURL", "").unwrap();
+    assert!(
+        !s.exercise_suggestions(&today, 10)
+            .unwrap()
+            .iter()
+            .any(|n| n.trim().eq_ignore_ascii_case("curl"))
+    );
+}
+
+#[test]
+fn suggestions_treat_linked_names_as_one_exercise() {
+    let s = Store::open_in_memory().unwrap();
+    let bench = s.search_exercises("Développé couché avec haltères", 1).remove(0);
+    let old = s.create_workout("2026-11-02", "").unwrap();
+    s.add_exercise(&old, "Bench Haltères", "").unwrap();
+    s.add_exercise(&old, "Dips", "").unwrap();
+    s.link_exercise("Bench Haltères", Some(&bench.id)).unwrap();
+
+    let today = s.create_workout("2026-11-09", "").unwrap();
+    s.add_exercise(&today, "Développé couché avec haltères", "")
+        .unwrap();
+    assert_eq!(s.exercise_suggestions(&today, 10).unwrap(), ["Dips"]);
+    // A new, empty session still gets the recent ones.
+    let empty = s.create_workout("2026-11-10", "").unwrap();
+    assert_eq!(s.exercise_suggestions(&empty, 10).unwrap().len(), 2);
+}

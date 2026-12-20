@@ -49,6 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -225,7 +227,9 @@ fun RoundCheck(
                     haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                     onToggle()
                 },
-            ),
+            )
+            // On the box, not the tick: an unticked one has no tick to carry it.
+            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -236,7 +240,7 @@ fun RoundCheck(
             contentAlignment = Alignment.Center,
         ) {
             if (tick > 0.01f) {
-                Icon(R.drawable.ic_check, contentDescription, tint = colors.onAccent, size = size * 0.7f, modifier = Modifier.scale(tick))
+                Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = size * 0.7f, modifier = Modifier.scale(tick))
             }
         }
     }

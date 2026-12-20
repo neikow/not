@@ -391,6 +391,69 @@ impl Store {
         Ok(out)
     }
 
+    /// Exercises to offer once `workout` is done, for one more: those done most often in earlier
+    /// sessions alongside this session's exercises (ties to the most recent), then any used lately.
+    /// Never one already in the session; names linked to the same catalogue exercise count as one.
+    /// At most `limit`, each in its latest spelling.
+    pub fn exercise_suggestions(&self, workout: &str, limit: u32) -> Result<Vec<String>> {
+        let inner = self.lock();
+        // Linked names meet at their catalogue id; others at their own key.
+        let same = |key: &str| {
+            self.resolve(key)
+                .map_or_else(|| key.to_owned(), |id| format!("@{id}"))
+        };
+        let mut stmt = inner.db.prepare_cached(
+            "SELECT e.workout_id, e.name, e.name_key FROM workout_exercise e JOIN workout w ON w.id = e.workout_id
+             ORDER BY w.date DESC, w.position DESC, e.position",
+        )?;
+        // Sessions latest first, each a list of (name, exercise).
+        let mut sessions: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        for row in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (id, name, key) = row?;
+            match sessions.last_mut() {
+                Some((last, rows)) if *last == id => rows.push((name, same(&key))),
+                _ => sessions.push((id, vec![(name, same(&key))])),
+            }
+        }
+        let here: std::collections::HashSet<String> = sessions
+            .iter()
+            .find(|(id, _)| id == workout)
+            .map(|(_, rows)| rows.iter().map(|(_, e)| e.clone()).collect())
+            .unwrap_or_default();
+        // Per exercise: its latest spelling, how often it came with this session's exercises, and
+        // where it first shows in the latest-first log (lower is more recent; within a session, the
+        // order it was done in).
+        let mut seen: std::collections::HashMap<String, (String, u32, usize)> = Default::default();
+        let mut order = 0;
+        for (id, rows) in &sessions {
+            if id == workout {
+                continue;
+            }
+            let shared = rows.iter().filter(|(_, e)| here.contains(e)).count() as u32;
+            for (name, e) in rows {
+                if here.contains(e) {
+                    continue;
+                }
+                order += 1;
+                let entry = seen.entry(e.clone()).or_insert_with(|| (name.clone(), 0, order));
+                entry.1 += shared;
+            }
+        }
+        let mut out: Vec<(String, u32, usize)> = seen.into_values().collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
+        Ok(out
+            .into_iter()
+            .take(limit as usize)
+            .map(|(name, ..)| name)
+            .collect())
+    }
+
     /// Reads a log kept as text — a `dd/mm` line starts a session, a line that reads as sets adds
     /// to the exercise above, any other line names an exercise — and adds it as sessions. Dates
     /// without a year take the latest one not after `today`. Returns how many sessions were added.
