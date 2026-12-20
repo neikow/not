@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onLast
@@ -250,5 +251,34 @@ class ScreensTest {
         val chip = compose.onNodeWithText("1:30").getUnclippedBoundsInRoot()
         val centre = { r: androidx.compose.ui.unit.DpRect -> (r.top + r.bottom) / 2 }
         assertTrue("in the top bar: $chip vs $back", (centre(chip) - centre(back)).value in -4f..4f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun restingShowsABubbleOnOtherPagesThatLeadsBackToTheWorkout() {
+        dev.lysen.not.FirstRun.done(app)
+        val before = WorkoutsViewModel(app)
+        before.newWorkout()
+        val id = before.state.value.openId!!
+        before.open(null)
+        // As after a restart mid-rest: a fresh view model still knows the way back.
+        val workouts = WorkoutsViewModel(app)
+        val tab = MutableStateFlow<Tab?>(null)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, tab, onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("no bubble before a rest", compose.onAllNodesWithContentDescription("Resting", substring = true).fetchSemanticsNodes().isEmpty())
+
+        app.restTimer.start(90)
+        compose.onNodeWithContentDescription("Resting", substring = true).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        assertEquals("back in the workout last opened", id, workouts.state.value.openId)
+        // Inside the workout its own timer shows, not the bubble.
+        assertTrue(compose.onAllNodesWithContentDescription("Resting", substring = true).fetchSemanticsNodes().isEmpty())
+        app.restTimer.stop()
     }
 }

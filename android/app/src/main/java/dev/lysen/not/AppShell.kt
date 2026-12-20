@@ -163,6 +163,13 @@ fun NotAppUi(
                 },
             )
         }
+        // Resting, away from the workout (another tab, or the workouts list): a bubble to get back.
+        if (!(tab == Tab.Workouts && inWorkout)) {
+            RestBubble(workouts.timer, bottomInset = barHeight) {
+                workouts.reopenLast()
+                tab = Tab.Workouts
+            }
+        }
     }
     }
 }

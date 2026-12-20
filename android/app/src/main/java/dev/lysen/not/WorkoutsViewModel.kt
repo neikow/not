@@ -63,9 +63,13 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun open(id: String?) {
+        if (id != null) memory.lastWorkout = id
         _state.update { it.copy(openId = id) }
         reload()
     }
+
+    /** Back to the workout last opened, if it's still there (reload clears a deleted one). */
+    fun reopenLast() = open(memory.lastWorkout ?: memory.workout)
 
     fun newWorkout() {
         refreshToday()
