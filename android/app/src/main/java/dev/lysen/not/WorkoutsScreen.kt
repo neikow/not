@@ -391,6 +391,7 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
     LaunchedEffect(workout.title) { if (!titleFocused) title = workout.title }
     LaunchedEffect(workout.id) { if (workout.exercises.isEmpty()) addFocus.requestFocus() }
 
+    val restAtTop by viewModel.timer.atTop.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(colors.background)) {
         Column(Modifier.fillMaxSize().onFocusChanged { editing = it.hasFocus }) {
             Row(
@@ -398,7 +399,8 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(R.drawable.ic_arrow_back, "Back", { viewModel.open(null) })
-                Row(
+                // The date takes what's left: with the rest timer here too, a long date shortens.
+                Box(Modifier.weight(1f)) { Row(
                     Modifier
                         .clip(CircleShape)
                         .pressable({
@@ -412,9 +414,16 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(R.drawable.ic_calendar, null, tint = colors.inkMuted, size = 18.dp)
-                    Text(dayLabel(workout.date, state.today, long = true), style = Not.type.label, color = colors.inkMuted)
-                }
-                Spacer(Modifier.weight(1f))
+                    Text(
+                        dayLabel(workout.date, state.today, long = true),
+                        style = Not.type.label,
+                        color = colors.inkMuted,
+                        maxLines = 1,
+                    )
+                } }
+                // At the top it lives in the header: no room taken from the exercises, and the keyboard
+                // never covers it.
+                if (restAtTop) RestBar(viewModel, Modifier, compact = true)
                 Box {
                     IconButton(R.drawable.ic_more_vert, "More", { menu = true })
                     Menu(menu, onDismiss = { menu = false }) {
@@ -429,7 +438,7 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
             LazyColumn(
                 Modifier.weight(1f).imePadding(),
                 state = listState,
-                contentPadding = PaddingValues(bottom = 120.dp),
+                contentPadding = PaddingValues(bottom = if (restAtTop) 24.dp else 120.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "title") {
@@ -497,7 +506,9 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 }
             }
         }
-        RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp))
+        if (!restAtTop) {
+            RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp))
+        }
     }
     history?.let { name -> HistorySheet(name, viewModel, state.today, onDismiss = { history = null }) }
 }
@@ -1091,9 +1102,11 @@ private fun LinkPicker(name: String, info: CatalogExercise?, viewModel: Workouts
 
 // ---- rest timer ----------------------------------------------------------------------------------
 
-/** A pill at the bottom: tap to rest, and while resting the countdown with ±15 s and stop. */
+/**
+ * A pill at the bottom, or by choice a [compact] chip in the workout's header (the time, +15 s and
+ * stop; tapping the time opens the options, with −15 s). Tap to rest, and while resting the countdown with ±15 s and stop. */
 @Composable
-private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier) {
+private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier, compact: Boolean = false) {
     val timer = viewModel.timer
     val colors = Not.colors
     val context = LocalContext.current
@@ -1118,7 +1131,41 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier) {
     }
 
     val ends = endsAt
-    Row(
+    if (compact) {
+        Row(
+            modifier.clip(CircleShape).background(if (ends != null) colors.accent else colors.surface),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (ends != null) {
+                val left = ((ends - now + 999) / 1000).toInt().coerceAtLeast(0)
+                Text(
+                    RestTimer.format(left),
+                    style = Not.type.label,
+                    color = colors.onAccent,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .pressable({ choosing = true }, pressedScale = 0.95f, onClickLabel = "Rest options")
+                        .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                )
+                PillText("+15", colors.onAccent) { timer.extend(15) }
+                IconButton(R.drawable.ic_close, "Stop rest timer", timer::stop, tint = colors.onAccent)
+            } else {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .pressable({ start() }, pressedScale = 0.95f, onClickLabel = "Start rest timer")
+                        .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(R.drawable.ic_timer, null, tint = colors.accentInk, size = 18.dp)
+                    Text(RestTimer.format(duration), style = Not.type.label, color = colors.ink, maxLines = 1)
+                }
+                IconButton(R.drawable.ic_expand_more, "Rest options", { choosing = true }, tint = colors.inkMuted)
+            }
+        }
+    } else Row(
         modifier
             .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
             .clip(CircleShape)
@@ -1157,6 +1204,13 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier) {
         Sheet({ choosing = false }) { close ->
             Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
                 Text("Rest", style = Not.type.title, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 12.dp))
+                if (ends != null) {
+                    SheetRow(R.drawable.ic_timer, "15 s less") {
+                        timer.extend(-15)
+                        close()
+                    }
+                    Divider(Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
                 RestTimer.presets.forEach { s ->
                     SheetRow(R.drawable.ic_timer, RestTimer.format(s), accent = s == duration) {
                         start(s)
@@ -1175,6 +1229,19 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier) {
                 ) {
                     RoundCheck(auto, { timer.setStartsAfterSet(!auto) })
                     Text("Start after each set", style = Not.type.body, modifier = Modifier.padding(start = 4.dp))
+                }
+                val top by timer.atTop.collectAsStateWithLifecycle()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .pressable({ timer.setAtTop(!top) }, pressedScale = 0.98f)
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RoundCheck(top, { timer.setAtTop(!top) })
+                    Text("Show in the top bar", style = Not.type.body, modifier = Modifier.padding(start = 4.dp))
                 }
             }
         }
