@@ -52,24 +52,24 @@ class RestTimer(private val context: Context) {
             _duration.value = seconds
             prefs.edit().putInt(KEY_DURATION, seconds).apply()
         }
-        runUntil(System.currentTimeMillis() + seconds * 1000L)
+        runUntil(System.currentTimeMillis() + seconds * 1000L, fresh = true)
     }
 
     /** Adds (or with a negative value takes off) time from the running countdown. */
     fun extend(seconds: Int) {
         val ends = (_endsAt.value ?: return) + seconds * 1000L
-        if (ends <= System.currentTimeMillis()) stop() else runUntil(ends)
+        if (ends <= System.currentTimeMillis()) stop() else runUntil(ends, fresh = false)
     }
 
     fun stop() {
         alarms().cancel(alarmIntent())
-        set(null)
+        set(null, fresh = false)
         stopTicking()
     }
 
     /** The alarm went off. */
     internal fun finished() {
-        set(null)
+        set(null, fresh = false)
         stopTicking()
         notify(
             NOTIFICATION_DONE,
@@ -86,8 +86,9 @@ class RestTimer(private val context: Context) {
         )
     }
 
-    private fun runUntil(ends: Long) {
-        set(ends)
+    /** [fresh]: a new countdown, so the bar starts from empty; otherwise it keeps where it started. */
+    private fun runUntil(ends: Long, fresh: Boolean) {
+        set(ends, fresh)
         ensureChannels()
         val alarms = alarms()
         val trigger = SystemClock.elapsedRealtime() + (ends - System.currentTimeMillis())
@@ -118,9 +119,7 @@ class RestTimer(private val context: Context) {
         ensureChannels()
         val now = System.currentTimeMillis()
         val ends = _endsAt.value ?: now
-        val started = prefs.getLong(KEY_STARTED, now).coerceAtMost(now)
-        val total = ((ends - started) / 1000).toInt().coerceAtLeast(1)
-        val left = ((ends - now + 999) / 1000).toInt().coerceIn(0, total)
+        val (total, left) = progress(prefs.getLong(KEY_STARTED, now), ends, now)
         val nextAt = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(ends))
         return NotificationCompat.Builder(context, CHANNEL_RUNNING)
             .setSmallIcon(R.drawable.ic_timer)
@@ -145,9 +144,11 @@ class RestTimer(private val context: Context) {
             .build()
     }
 
-    private fun set(ends: Long?) {
-        // A fresh countdown starts the bar from empty; extending keeps where it started.
-        val started = if (ends != null && _endsAt.value == null) System.currentTimeMillis() else prefs.getLong(KEY_STARTED, 0L)
+    private fun set(ends: Long?, fresh: Boolean) {
+        // Restarting while a rest still runs (the next set logged early, a preset picked, a late
+        // alarm) is a new countdown too: keeping the old start made the bar's total too long, so
+        // it sat almost full.
+        val started = if (fresh) System.currentTimeMillis() else prefs.getLong(KEY_STARTED, 0L)
         _endsAt.value = ends
         prefs.edit().putLong(KEY_ENDS, ends ?: 0L).putLong(KEY_STARTED, started).apply()
     }
@@ -211,6 +212,16 @@ class RestTimer(private val context: Context) {
         val presets = listOf(60, 90, 120, 180, 240)
 
         fun format(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+        /**
+         * The bar's (total, left) in whole seconds for a countdown from [started] to [ends], at [now].
+         * Left rounds up, so the bar is empty at the start and full only at the end.
+         */
+        fun progress(started: Long, ends: Long, now: Long): Pair<Int, Int> {
+            val total = ((ends - started.coerceAtMost(now) + 999) / 1000).toInt().coerceAtLeast(1)
+            val left = ((ends - now + 999) / 1000).toInt().coerceIn(0, total)
+            return total to left
+        }
 
         private const val KEY_ENDS = "ends"
         private const val KEY_STARTED = "started"
