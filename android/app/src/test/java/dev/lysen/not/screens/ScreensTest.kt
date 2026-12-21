@@ -200,6 +200,59 @@ class ScreensTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun theListsSheetShowsAFewSmartListsAndTheRestOnRequest() {
+        val store = app.store
+        for (i in 1..7) store.createView("List $i", "#tag$i")
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNodeWithText("List 4").assertIsDisplayed()
+        assertTrue("the rest wait", compose.onAllNodesWithText("List 5").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Show all 7").performClick()
+        compose.onNodeWithText("List 7").performScrollTo().performClick()
+        compose.waitUntil(5_000) { tasks.state.value.selectedView?.title == "List 7" }
+        // The list being shown is there without asking for the rest.
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Switch list").performClick()
+        assertTrue(compose.onAllNodesWithText("List 6").fetchSemanticsNodes().isEmpty())
+        compose.onAllNodesWithText("List 7").onLast().assertIsDisplayed()
+        // The logbook opens from the header.
+        compose.onNodeWithContentDescription("Logbook").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Logbook").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun holdingATaskMovesItToAnotherDayInOneTap() {
+        val store = app.store
+        val id = store.addTask(INBOX_ID, "Book flights", today())
+        dev.lysen.not.FirstRun.done(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithText("Book flights").performTouchInput { longClick() }
+        compose.onNodeWithText("Next week").assertIsDisplayed()
+        compose.onNodeWithText("Delete").assertIsDisplayed()
+        compose.onNodeWithText("Tomorrow").performClick()
+        val tomorrow = java.time.LocalDate.parse(today()).plusDays(1).toString()
+        compose.waitUntil(5_000) { store.taskById(id).start == tomorrow }
+        compose.waitForIdle()
+        compose.onNodeWithText("Book flights").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Someday").onLast().performClick()
+        compose.waitUntil(5_000) { store.taskById(id).someday }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun holdingATaskMakesItASubtaskOfAnother() {
         val store = app.store
         val trip = store.addTask(INBOX_ID, "Plan the trip", today())

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -92,6 +93,7 @@ fun ViewEditor(draft: ViewDraft, state: UiState, viewModel: TasksViewModel, onDo
  * Holding a task: put it off (snooze, Someday), bring it to today, change its tags, or delete it.
  * Everything confirms with Undo afterwards.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskActionsSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, onDismiss: () -> Unit) {
     var tagging by remember { mutableStateOf(false) }
@@ -101,29 +103,25 @@ fun TaskActionsSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, 
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             Text(task.title, style = Not.type.title, maxLines = 2, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp))
             Box(Modifier.padding(start = 14.dp)) { TaskMeta(task, done = task.completedAt != null) }
-            Text("Snooze", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
-            RowGroup {
-                for ((label, to) in SNOOZES) {
-                    ListRow(R.drawable.ic_snooze, label, onClick = {
-                        close()
-                        viewModel.snooze(listOf(task), to)
-                    })
-                }
+            Text("Move to", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 8.dp))
+            // Every "when" as a chip, so the few other actions don't sit under a list of dates.
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                @Composable
+                fun When(icon: Int, label: String, move: () -> Unit) = Chip(icon, label, Modifier.heightIn(min = 44.dp), quiet = true, onClick = {
+                    close()
+                    move()
+                })
+                if (task.start == null || task.start!! < today()) When(R.drawable.ic_today, "Today") { viewModel.moveToToday(listOf(task)) }
+                for ((label, to) in SNOOZES) When(R.drawable.ic_snooze, label) { viewModel.snooze(listOf(task), to) }
+                if (!task.someday) When(R.drawable.ic_someday, "Someday") { viewModel.setSomeday(task) }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             RowGroup {
-                if (task.start == null || task.start!! < today()) {
-                    ListRow(R.drawable.ic_today, "Today", onClick = {
-                        close()
-                        viewModel.moveToToday(listOf(task))
-                    })
-                }
-                if (!task.someday) {
-                    ListRow(R.drawable.ic_someday, "Someday", onClick = {
-                        close()
-                        viewModel.setSomeday(task)
-                    })
-                }
+                ListRow(R.drawable.ic_tag, if (task.tags.isEmpty()) "Add tags" else task.tags.joinToString(" ") { "#$it" }, onClick = { tagging = true })
                 ListRow(R.drawable.ic_indent, "Make subtask of…", onClick = { picking = true })
                 parent?.let { p ->
                     ListRow(R.drawable.ic_outdent, "Move out of “${p.title}”", onClick = {
@@ -131,7 +129,6 @@ fun TaskActionsSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, 
                         viewModel.moveOut(task)
                     })
                 }
-                ListRow(R.drawable.ic_tag, if (task.tags.isEmpty()) "Add tags" else task.tags.joinToString(" ") { "#$it" }, onClick = { tagging = true })
             }
             DangerRow(R.drawable.ic_delete, "Delete", onClick = {
                 close()

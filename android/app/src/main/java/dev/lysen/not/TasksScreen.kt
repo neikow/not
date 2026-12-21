@@ -65,7 +65,6 @@ import dev.lysen.not.core.TaskView
 import dev.lysen.not.core.TagInfo
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.CardDialog
-import dev.lysen.not.ui.Divider
 import dev.lysen.not.ui.EmptyState
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
@@ -746,6 +745,7 @@ private fun ListsSheet(
     var query by rememberSaveable { mutableStateOf("") }
     // Tags have a page of their own in the sheet: there can be many, and lists come first.
     var showsTags by rememberSaveable { mutableStateOf(false) }
+    var showsAll by rememberSaveable { mutableStateOf(false) }
     Sheet(onDismiss) { close ->
         BackHandler(showsTags) { showsTags = false }
         if (showsTags) {
@@ -767,7 +767,17 @@ private fun ListsSheet(
             return@Sheet
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
-            Text("Lists", style = Not.type.title, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 12.dp))
+            Row(Modifier.padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Lists", style = Not.type.title, modifier = Modifier.weight(1f))
+                IconButton(R.drawable.ic_review, "Weekly review", {
+                    close()
+                    onReview()
+                }, tint = Not.colors.inkMuted)
+                IconButton(R.drawable.ic_history, "Logbook", {
+                    close()
+                    onLogbook()
+                }, tint = Not.colors.inkMuted)
+            }
             Field(
                 query,
                 { query = it },
@@ -796,19 +806,18 @@ private fun ListsSheet(
                 onSelect(id)
                 close()
             }
-            state.views.filter { it.builtIn }.forEach { view ->
-                ListRow(
-                    icon = builtInIcon(view.id),
-                    title = view.title,
-                    count = view.openCount.toInt(),
-                    selected = view.id == state.selectedViewId,
-                    onClick = { pick(view.id) },
-                    menu = NoMenu,
-                )
+            state.views.filter { it.builtIn }.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { view -> ViewTile(view, selected = view.id == state.selectedViewId, onClick = { pick(view.id) }, Modifier.weight(1f)) }
+                }
             }
             val saved = state.views.filter { !it.builtIn }
-            SectionLabel("Smart lists")
-            saved.forEach { view ->
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Smart lists", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.weight(1f))
+                IconButton(R.drawable.ic_add, "New smart list", onNewList, tint = Not.colors.accentInk)
+            }
+            val shown = if (showsAll) saved else firstLists(saved, state.selectedViewId)
+            shown.forEach { view ->
                 ListRow(
                     icon = R.drawable.ic_list,
                     title = view.title,
@@ -828,7 +837,9 @@ private fun ListsSheet(
                     },
                 )
             }
-            ListRow(R.drawable.ic_add, "New smart list", accent = true, onClick = onNewList)
+            if (shown.size < saved.size) {
+                ListRow(R.drawable.ic_expand_more, "Show all ${saved.size}", onClick = { showsAll = true })
+            }
             if (state.tags.isNotEmpty()) {
                 val tagShown = state.selectedViewId.takeIf { it.startsWith("#") }?.removePrefix("#")
                 Spacer(Modifier.height(8.dp))
@@ -846,16 +857,6 @@ private fun ListsSheet(
                     },
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Divider(Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-            ListRow(R.drawable.ic_review, "Weekly review", onClick = {
-                close()
-                onReview()
-            })
-            ListRow(R.drawable.ic_history, "Logbook", onClick = {
-                close()
-                onLogbook()
-            })
         }
     }
 }
@@ -917,9 +918,31 @@ private fun TagsPage(
 /** Past this many tags, their page gets a filter field. */
 private const val TAG_FILTER_FROM = 8
 
+/** Smart lists shown before "Show all". */
+private const val FIRST_LISTS = 4
+
+/** The first few of [saved], and always the one being shown. All of them when only one would be left out. */
+internal fun firstLists(saved: List<TaskView>, selectedId: String): List<TaskView> =
+    if (saved.size <= FIRST_LISTS + 1) saved
+    else saved.filterIndexed { i, view -> i < FIRST_LISTS || view.id == selectedId }
+
+/** Inbox, Today, Upcoming or Someday in the lists sheet: half a row wide. */
 @Composable
-private fun SectionLabel(text: String) {
-    Text(text, style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, top = 16.dp, bottom = 4.dp))
+private fun ViewTile(view: TaskView, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = Not.colors
+    Row(
+        modifier
+            .clay(if (selected) colors.clay.soft else colors.clay.raised, RoundedCornerShape(18.dp), 2.dp)
+            .pressable(onClick, pressedScale = 0.97f)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(builtInIcon(view.id), null, tint = if (selected) colors.accentInk else colors.inkMuted)
+        Text(view.title, style = if (selected) Not.type.bodyStrong else Not.type.body, color = colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
+        if (view.openCount > 0u) Text(view.openCount.toString(), style = Not.type.label, color = colors.inkFaint)
+    }
 }
 
 fun builtInIcon(id: String): Int = when (id) {
@@ -989,9 +1012,6 @@ internal fun ListRow(
         menu?.invoke()
     }
 }
-
-/** Keeps a row's count in line with the rows that have a menu. */
-private val NoMenu: @Composable () -> Unit = { Spacer(Modifier.size(44.dp)) }
 
 @Composable
 private fun ListMenu(onEdit: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
