@@ -73,7 +73,8 @@ open class NotApp : Application() {
     /** Where the app was left, to reopen there. */
     val screenMemory: ScreenMemory by lazy { ScreenMemory(this) }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Work that goes on as long as the app does. */
+    protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @OptIn(FlowPreview::class)
     override fun onCreate() {
