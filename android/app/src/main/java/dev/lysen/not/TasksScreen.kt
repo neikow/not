@@ -537,8 +537,9 @@ private fun FloatingButton(icon: Int, text: String, clickLabel: String? = null, 
         // Room for its shadow, which the fade would cut off.
         Modifier
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
-            .clay(colors.clay.soft, CircleShape, ButtonDepth, floating = colors.clay.shadow)
+            // Around the shape, so all of it gives when pressed, not only the words on it.
             .pressable(onClick, pressedScale = 0.95f, onClickLabel = clickLabel)
+            .clay(colors.clay.soft, CircleShape, ButtonDepth, floating = colors.clay.shadow)
             .height(48.dp)
             .padding(start = 20.dp, end = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
