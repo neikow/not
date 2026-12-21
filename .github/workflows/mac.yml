@@ -60,6 +60,8 @@ jobs:
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             -quiet build
           app=build/xcode/Build/Products/Release/not.app
+          built=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+          test "$built" = "${{ steps.release.outputs.version }}" || { echo "::error::the Mac app says $built"; exit 1; }
           codesign --force --deep --sign - "$app"
           codesign --verify --verbose "$app"
 
