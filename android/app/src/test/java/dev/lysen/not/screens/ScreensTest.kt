@@ -229,6 +229,59 @@ class ScreensTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun aSmartListIsMadeByTappingWhatItShows() {
+        val store = app.store
+        store.setTags(store.addTask(INBOX_ID, "Call the bank", today()), listOf("work"))
+        store.setTags(store.addTask(INBOX_ID, "Water plants", today()), listOf("home"))
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNodeWithContentDescription("New smart list").performClick()
+        compose.waitForIdle()
+        fun chipsTop() = compose.onNodeWithText("#home").getUnclippedBoundsInRoot().top
+        val top = chipsTop()
+        // Too early: it says what's missing and stays open.
+        compose.onNodeWithText("Create").performClick()
+        compose.onNodeWithText("Pick at least one below first").assertIsDisplayed()
+        assertEquals("nothing moves", top, chipsTop())
+        compose.onNodeWithText("#home").performClick()
+        compose.onNodeWithText("#work").performClick()
+        // Either tag, not both at once.
+        compose.onNodeWithText("2 tasks now").assertIsDisplayed()
+        assertEquals("nothing moves", top, chipsTop())
+        // On and off again.
+        compose.onNodeWithText("Overdue").performScrollTo().performClick()
+        compose.onNodeWithText("0 tasks now").assertExists()
+        compose.onNodeWithText("Overdue").performClick()
+        compose.onNodeWithText("Create").performScrollTo().performClick()
+        compose.waitUntil(5_000) { tasks.state.value.selectedView?.builtIn == false }
+        val made = tasks.state.value.selectedView!!
+        assertEquals("#home or #work", made.query)
+        assertEquals("named after its choices", "Home or work", made.title)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aFilterTheChoicesCantSayOpensAsText() {
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        compose.setContent {
+            NotTheme {
+                dev.lysen.not.ViewEditor(dev.lysen.not.ViewDraft(title = "Reports", query = "report -#work"), tasks.state.value, tasks, onDone = {}, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("report -#work").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Pick from choices").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun holdingATaskMovesItToAnotherDayInOneTap() {
         val store = app.store
         val id = store.addTask(INBOX_ID, "Book flights", today())

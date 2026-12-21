@@ -387,8 +387,9 @@ private fun FolderChips(state: NotesState, viewModel: NotesViewModel, onNewFolde
     }
 }
 
+/** A choice that is on or off (a folder to show, a filter's part); [quiet] ones do something instead. */
 @Composable
-private fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Int? = null, quiet: Boolean = false, onHold: (() -> Unit)? = null) {
+internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Int? = null, quiet: Boolean = false, onHold: (() -> Unit)? = null) {
     val colors = Not.colors
     val clay = animateClay(if (selected) colors.clay.accent else colors.clay.raised)
     val fg = when {

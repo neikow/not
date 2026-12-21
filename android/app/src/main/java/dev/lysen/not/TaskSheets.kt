@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,11 +20,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.lysen.not.core.FilterPicks
+import dev.lysen.not.core.FilterWhen
 import dev.lysen.not.core.Snooze
 import dev.lysen.not.core.TaskItem
 import dev.lysen.not.core.normalizeTag
+import dev.lysen.not.core.picksFromQuery
+import dev.lysen.not.core.picksQuery
+import dev.lysen.not.core.picksTitle
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.CardDialog
@@ -36,57 +43,127 @@ import dev.lysen.not.ui.Text
 data class ViewDraft(val id: String? = null, val title: String = "", val query: String = "")
 
 /**
- * Makes or edits a smart list: a name and a filter. The filter is checked as it's typed and shows how
- * many tasks it finds; chips put in the usual words so nobody has to learn the syntax first.
+ * Makes or edits a smart list by tapping what it shows: tags (any of them), one date, and a few
+ * switches. The name follows the choices until one is typed. A filter can also be typed, which is
+ * how one that the choices can't say opens.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ViewEditor(draft: ViewDraft, state: UiState, viewModel: TasksViewModel, onDone: () -> Unit, onDismiss: () -> Unit) {
     var title by remember { mutableStateOf(draft.title) }
     var query by remember { mutableStateOf(draft.query) }
+    val picks = remember(query) { picksFromQuery(query) }
+    var typing by remember { mutableStateOf(picks == null) }
+    // Create was tapped with nothing to show yet: the line under the name says what's missing.
+    var missing by remember { mutableStateOf(false) }
     val problem = remember(query) { if (query.isBlank()) null else viewModel.checkQuery(query) }
     val count = remember(query, problem) { if (query.isBlank() || problem != null) null else viewModel.countQuery(query) }
-    val ready = title.isNotBlank() && query.isNotBlank() && problem == null
+    val suggested = picks?.let(::picksTitle)?.ifEmpty { null } ?: query.trim()
     fun save() {
-        if (!ready) return
-        if (draft.id == null) viewModel.createView(title, query) else viewModel.updateView(draft.id, title, query)
+        if (query.isBlank() || problem != null) {
+            missing = true
+            return
+        }
+        val name = title.ifBlank { suggested }
+        if (draft.id == null) viewModel.createView(name, query) else viewModel.updateView(draft.id, name, query)
         onDone()
     }
-    fun add(term: String) {
-        query = (query.trimEnd() + " " + term).trim()
+    fun change(to: String) {
+        query = to
+        missing = false
     }
-    CardDialog(
-        title = if (draft.id == null) "New smart list" else "Edit smart list",
-        onDismiss = onDismiss,
-        buttons = {
-            Button("Cancel", onDismiss, kind = ButtonKind.Quiet)
-            Button(if (draft.id == null) "Create" else "Save", ::save, enabled = ready)
-        },
-    ) {
-        Field(title, { title = it }, "Name: Work, Errands, This week…", filled = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(10.dp))
-        Field(query, { query = it }, "Filter: #work !1, #home or #errands, week…", filled = true, onDone = ::save, modifier = Modifier.fillMaxWidth())
-        Text(
-            when {
-                query.isBlank() -> "Tasks matching every word show; “or” joins alternatives, “-” leaves out."
-                problem != null -> problem
-                count == 1 -> "1 task now"
-                else -> "$count tasks now"
-            },
-            style = Not.type.caption,
-            color = if (problem != null) Not.colors.danger else Not.colors.inkMuted,
-            modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 8.dp),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            state.tags.take(12).forEach { tag -> Chip(R.drawable.ic_tag, tag.name, onClick = { add("#${tag.name}") }) }
-            for ((label, term) in listOf(
-                "Today" to "today", "This week" to "week", "Overdue" to "overdue", "Has deadline" to "deadline",
-                "High priority" to "!1", "No date" to "nodate", "Someday" to "someday", "Untagged" to "untagged", "Done" to "done", "or" to "or",
-            )) {
-                Chip(R.drawable.ic_add, label, onClick = { add(term) })
+    Sheet(onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+            // The button is up here to stay in reach whatever the sheet's height, and over the keyboard.
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (draft.id == null) "New smart list" else "Edit smart list", style = Not.type.title, modifier = Modifier.weight(1f))
+                Button(if (draft.id == null) "Create" else "Save", ::save)
+            }
+            Field(title, { title = it }, suggested.ifEmpty { "Name" }, filled = true, onDone = ::save, modifier = Modifier.fillMaxWidth())
+            if (typing) {
+                Field(query, ::change, "Filter: #work !1, #home or #errands", filled = true, onDone = ::save, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            }
+            // Always as tall, whatever it says: nothing below moves.
+            Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(if (typing) 48.dp else 32.dp), contentAlignment = Alignment.CenterStart) {
+                val wrong = missing || (problem != null && typing)
+                Text(
+                    when {
+                        problem != null -> problem
+                        query.isBlank() && missing -> if (typing) "Type a filter first" else "Pick at least one below first"
+                        query.isBlank() -> if (typing) "Tasks matching every word show. “or” joins alternatives, “-” leaves out." else "Pick what it shows"
+                        count == 1 -> "1 task now"
+                        else -> "$count tasks now"
+                    },
+                    style = Not.type.caption,
+                    color = if (wrong) Not.colors.danger else Not.colors.inkMuted,
+                    maxLines = if (typing) 2 else 1,
+                )
+            }
+            if (!typing && picks != null) {
+                PickGroups(picks, state.tags.map { it.name }, onChange = { change(picksQuery(it)) })
+            }
+            // Back to the choices only when they can say what's typed.
+            if (!typing || picks != null) {
+                Button(
+                    if (typing) "Pick from choices" else "Type a filter instead",
+                    { typing = !typing },
+                    kind = ButtonKind.Quiet,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+                )
             }
         }
     }
+}
+
+/** Tags shown before "All tags". */
+private const val FIRST_TAGS = 8
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickGroups(picks: FilterPicks, tags: List<String>, onChange: (FilterPicks) -> Unit) {
+    var allTags by remember { mutableStateOf(tags.size <= FIRST_TAGS + 1) }
+    // Those picked when it opened come along, even far down the list or no longer on any task.
+    val opened = remember { picks.tags }
+    val shown = (if (allTags) tags else tags.take(FIRST_TAGS)).let { it + (opened + picks.tags).distinct().filter { tag -> tag !in it } }
+    PickGroup("Tags", hint = "any of") {
+        shown.forEach { tag ->
+            val on = tag in picks.tags
+            Chip("#$tag", on, { onChange(picks.copy(tags = if (on) picks.tags - tag else picks.tags + tag, untagged = false)) })
+        }
+        if (!allTags) Chip("All ${tags.size} tags", false, { allTags = true }, quiet = true)
+        Chip("No tag", picks.untagged, { onChange(picks.copy(tags = emptyList(), untagged = !picks.untagged)) })
+    }
+    PickGroup("When", hint = "one") {
+        for ((label, at) in WHENS) {
+            val on = picks.`when` == at
+            Chip(label, on, { onChange(picks.copy(`when` = if (on) null else at)) })
+        }
+    }
+    PickGroup("Only") {
+        Chip("High priority", picks.highPriority, { onChange(picks.copy(highPriority = !picks.highPriority)) })
+        Chip("Has a deadline", picks.deadline, { onChange(picks.copy(deadline = !picks.deadline)) })
+        Chip("Repeating", picks.repeating, { onChange(picks.copy(repeating = !picks.repeating)) })
+        Chip("Completed", picks.done, { onChange(picks.copy(done = !picks.done)) })
+    }
+}
+
+private val WHENS = listOf(
+    "Today" to FilterWhen.TODAY,
+    "This week" to FilterWhen.WEEK,
+    "Overdue" to FilterWhen.OVERDUE,
+    "Upcoming" to FilterWhen.UPCOMING,
+    "No date" to FilterWhen.NO_DATE,
+    "Someday" to FilterWhen.SOMEDAY,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickGroup(label: String, hint: String? = null, chips: @Composable () -> Unit) {
+    Row(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, style = Not.type.label, color = Not.colors.inkMuted)
+        if (hint != null) Text(hint, style = Not.type.label, color = Not.colors.inkFaint)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
 }
 
 /**

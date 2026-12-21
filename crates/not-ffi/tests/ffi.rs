@@ -446,3 +446,24 @@ fn pins_start_workouts_and_say_why_they_refuse() {
     ));
     assert_eq!(store.workout_pin("YOGA".into()).unwrap().icon, "yoga");
 }
+
+#[test]
+fn smart_list_choices_cross_as_a_query_and_back() {
+    let picks = not_ffi::FilterPicks {
+        tags: vec!["home".into(), "work".into()],
+        untagged: false,
+        when: Some(not_ffi::FilterWhen::Week),
+        high_priority: false,
+        deadline: true,
+        repeating: false,
+        done: false,
+    };
+    let query = not_ffi::picks_query(picks.clone());
+    assert_eq!(query, "#home week deadline or #work week deadline");
+    assert_eq!(not_ffi::picks_from_query(query), Some(picks.clone()));
+    assert_eq!(
+        not_ffi::picks_title(picks),
+        "Home or work, this week, with a deadline"
+    );
+    assert_eq!(not_ffi::picks_from_query("milk -#work".into()), None);
+}

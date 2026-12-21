@@ -18,6 +18,7 @@ crates/
     src/store.rs       Store: opening, transactions, task commands, undo
     src/views.rs       Built-in views (Inbox/Today/Upcoming/Someday), saved filters, per-view order
     src/filter.rs      Smart-list query language
+    src/picks.rs       Smart-list filters as choices to tap, to and from that language
     src/parse.rs       Quick-add parser (English + French dates, times, repeats, #tags, !priority)
     src/schedule.rs    Start/deadline/someday, RRULE subset, due labels
     src/projection.rs  Loro → SQLite read model

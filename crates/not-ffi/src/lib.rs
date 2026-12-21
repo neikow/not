@@ -53,6 +53,88 @@ pub fn normalize_tag(tag: String) -> String {
     not_core::normalize_tag(&tag)
 }
 
+/// Which tasks a smart list shows by date; one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FilterWhen {
+    Today,
+    Week,
+    Overdue,
+    Upcoming,
+    NoDate,
+    Someday,
+}
+
+/// A smart list's filter as choices to tap: any of `tags`, and everything else that's set.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FilterPicks {
+    pub tags: Vec<String>,
+    pub untagged: bool,
+    pub when: Option<FilterWhen>,
+    pub high_priority: bool,
+    pub deadline: bool,
+    pub repeating: bool,
+    pub done: bool,
+}
+
+macro_rules! convert_when {
+    ($from:ty => $to:ty) => {
+        impl From<$from> for $to {
+            fn from(w: $from) -> Self {
+                match w {
+                    <$from>::Today => Self::Today,
+                    <$from>::Week => Self::Week,
+                    <$from>::Overdue => Self::Overdue,
+                    <$from>::Upcoming => Self::Upcoming,
+                    <$from>::NoDate => Self::NoDate,
+                    <$from>::Someday => Self::Someday,
+                }
+            }
+        }
+    };
+}
+convert_when!(FilterWhen => not_core::FilterWhen);
+convert_when!(not_core::FilterWhen => FilterWhen);
+
+impl From<FilterPicks> for not_core::FilterPicks {
+    fn from(p: FilterPicks) -> Self {
+        Self {
+            tags: p.tags,
+            untagged: p.untagged,
+            when: p.when.map(Into::into),
+            high_priority: p.high_priority,
+            deadline: p.deadline,
+            repeating: p.repeating,
+            done: p.done,
+        }
+    }
+}
+
+/// The query for a smart list's choices; empty when nothing is picked.
+#[uniffi::export]
+pub fn picks_query(picks: FilterPicks) -> String {
+    not_core::FilterPicks::from(picks).query()
+}
+
+/// A name for a smart list from its choices, like "Home or work, this week".
+#[uniffi::export]
+pub fn picks_title(picks: FilterPicks) -> String {
+    not_core::FilterPicks::from(picks).title()
+}
+
+/// The choices that say exactly what `query` does; `None` when it needs to be edited as text.
+#[uniffi::export]
+pub fn picks_from_query(query: String) -> Option<FilterPicks> {
+    not_core::FilterPicks::from_query(&query).map(|p| FilterPicks {
+        tags: p.tags,
+        untagged: p.untagged,
+        when: p.when.map(Into::into),
+        high_priority: p.high_priority,
+        deadline: p.deadline,
+        repeating: p.repeating,
+        done: p.done,
+    })
+}
+
 fn date(s: &str) -> Result<not_core::date::Date, NotError> {
     Ok(not_core::date::Date::parse(s)?)
 }
