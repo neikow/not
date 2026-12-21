@@ -572,7 +572,9 @@ fun AddAction(label: String, enabled: Boolean = true, holdLabel: String? = null,
     val latest by rememberUpdatedState(onClick)
     val latestHold by rememberUpdatedState(onHold)
     val holds = onHold != null
-    DisposableEffect(holder, label, enabled, holdLabel, holds) {
+    val shown = LocalPageShown.current
+    DisposableEffect(holder, label, enabled, holdLabel, holds, shown) {
+        if (!shown) return@DisposableEffect onDispose {}
         holder.label = label
         holder.action = if (enabled) ({ latest() }) else null
         holder.holdLabel = holdLabel
@@ -627,7 +629,9 @@ val LocalTabGestures = compositionLocalOf { TabGestures() }
 fun OnTabGesture(onGesture: (TabGesture) -> Unit) {
     val gestures = LocalTabGestures.current
     val latest by rememberUpdatedState(onGesture)
-    DisposableEffect(gestures) {
+    val shown = LocalPageShown.current
+    DisposableEffect(gestures, shown) {
+        if (!shown) return@DisposableEffect onDispose {}
         val h: (TabGesture) -> Unit = { latest(it) }
         gestures.attach(h)
         onDispose { gestures.detach(h) }

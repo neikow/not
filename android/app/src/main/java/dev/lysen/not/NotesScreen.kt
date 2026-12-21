@@ -9,6 +9,7 @@ import dev.lysen.not.core.noteChecklist
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -82,10 +83,14 @@ import dev.lysen.not.ui.EmptyState
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.IconButton
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.lysen.not.ui.rememberReorderState
 import dev.lysen.not.ui.reorderable
 import dev.lysen.not.ui.LargeTitleScreen
+import dev.lysen.not.ui.ListAndPage
+import dev.lysen.not.ui.LocalPageShown
+import dev.lysen.not.ui.morphs
 import dev.lysen.not.ui.LocalBottomBarHeight
 import dev.lysen.not.ui.Menu
 import dev.lysen.not.ui.MenuItem
@@ -122,12 +127,19 @@ fun NotesScreen(viewModel: NotesViewModel) {
             }
         }
     }
+    // Kept here so the list is where it was on the way back from a note.
+    val listState = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
-        if (open != null) {
-            BackHandler { viewModel.open(null) }
-            NoteEditor(open, state, viewModel)
-        } else {
-            NoteList(state, viewModel, showsFolders, onShowFolders = { showsFolders = it })
+        ListAndPage(open?.id) { id ->
+            if (id != null) {
+                BackHandler(LocalPageShown.current) { viewModel.open(null) }
+                // On its way out it may be gone already (nothing was typed, or it was just deleted).
+                var last by remember { mutableStateOf<NoteSummary?>(null) }
+                val note = state.all.firstOrNull { it.id == id }?.also { last = it } ?: last
+                if (note != null) NoteEditor(note, state, viewModel)
+            } else {
+                NoteList(state, viewModel, listState, showsFolders, onShowFolders = { showsFolders = it })
+            }
         }
         ToastHost(
             toasts,
@@ -145,13 +157,12 @@ fun NotesScreen(viewModel: NotesViewModel) {
 }
 
 @Composable
-private fun NoteList(state: NotesState, viewModel: NotesViewModel, showsFolders: Boolean, onShowFolders: (Boolean) -> Unit) {
+private fun NoteList(state: NotesState, viewModel: NotesViewModel, listState: LazyListState, showsFolders: Boolean, onShowFolders: (Boolean) -> Unit) {
     var newFolder by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Folder?>(null) }
     var moving by remember { mutableStateOf<NoteSummary?>(null) }
     val searching = state.query != null
-    if (searching) BackHandler { viewModel.search(null) }
-    val listState = rememberLazyListState()
+    BackHandler(searching && LocalPageShown.current) { viewModel.search(null) }
     val reorder = rememberReorderState(listState, state.notes) { it.id }
     // Only a folder has an order of its own; All mixes folders and search ranks by match.
     val canReorder = state.folder != null && !searching
@@ -430,6 +441,7 @@ private fun NoteCard(
         Column(
             Modifier
                 .fillMaxWidth()
+                .morphs(note.id)
                 .pressable({ viewModel.open(note.id) }, pressedScale = 0.98f, onLongClick = if (longPressOpensMenu) ({ onMenu(true) }) else null)
                 .clay(colors.clay.card, RoundedCornerShape(24.dp))
                 .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -595,8 +607,18 @@ private fun NoteEditor(note: NoteSummary, state: NotesState, viewModel: NotesVie
         }
     }
     LaunchedEffect(note.id) { if (text.isEmpty()) focus.requestFocus() }
+    // Leaving: saved right away, so the card it shrinks into says what was just typed.
+    val shown = LocalPageShown.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(shown) {
+        if (shown) return@LaunchedEffect
+        focusManager.clearFocus()
+        val (typed, lastSaved) = latest
+        saved = typed
+        viewModel.close(note.id, typed.takeIf { it != lastSaved })
+    }
 
-    Column(Modifier.fillMaxSize().page(colors)) {
+    Column(Modifier.fillMaxSize().morphs(note.id, page = true).page(colors)) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
