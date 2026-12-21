@@ -7,6 +7,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -732,5 +737,52 @@ class ScreensTest {
         compose.waitUntil(5_000) { store.workoutPins().isEmpty() }
         compose.onNodeWithText("Undo").performClick()
         compose.waitUntil(5_000) { store.workoutPins().isNotEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun changingTabsAndBackMidwayKeepsTheRightAddButton() {
+        app.store.addTask(INBOX_ID, "Book flights", today())
+        dev.lysen.not.FirstRun.done(app)
+        showApp(Tab.Tasks)
+        // Both screens are composed for a moment; the + follows the one coming in, every time.
+        compose.mainClock.autoAdvance = false
+        for (tab in listOf("Notes", "Tasks", "Habits", "Tasks")) {
+            compose.onNodeWithText(tab).performClick()
+            repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("New task").performClick()
+        compose.waitForIdle()
+        assertTrue("the task composer opened", compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun leavingANoteSavesItAndComesBackToItsPlaceInTheList() {
+        val store = app.store
+        val ids = (1..20).map { store.createNote(null, "Note number $it\nline\nline") }
+        dev.lysen.not.FirstRun.done(app)
+        showApp(Tab.Notes)
+        // The oldest is last.
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Note number 1"))
+        compose.onNodeWithText("Note number 1").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Note number 1").assertIsDisplayed()
+
+        // Typed and left at once, before the usual pause that saves.
+        compose.onNodeWithText("Note number 1").performClick()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasSetTextAction()).performTextInput("Changed ")
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Back").performClick()
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue("saved while still on its way out", store.noteBody(ids.first()).contains("Changed"))
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
     }
 }

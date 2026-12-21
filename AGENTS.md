@@ -173,6 +173,8 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   a moment while switching pages, crashes the app ("already contains an item … SwiftUI.search").
 - Mac editor uses TextKit 1 (`usingTextLayoutManager: false`): asking a TextKit 2 view for
   `layoutManager` blanks the text.
+- Compose pages switch through `Pages` / `ListAndPage` (ui/Pages.kt), so for a moment the old page is
+  composed next to the new one: what pages share (Back, the +) checks `LocalPageShown`.
 - Compose: `.pressable(…)` goes before `.clay(…)` or a background. After it, only the button's words
   shrink when pressed (`PressedStateTest` checks).
 - Compose `OutputTransformation` paragraph styles: leave out the trailing `\n` (with it, the paragraph

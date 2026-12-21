@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,7 +33,11 @@ import dev.lysen.not.ui.BottomBar
 import dev.lysen.not.ui.LocalAddAction
 import dev.lysen.not.ui.LocalBottomBarHeight
 import dev.lysen.not.ui.LocalOpenSettings
+import dev.lysen.not.ui.LocalPageShown
 import dev.lysen.not.ui.LocalTabGestures
+import dev.lysen.not.ui.Pages
+import dev.lysen.not.ui.page
+import dev.lysen.not.ui.slidePages
 import dev.lysen.not.ui.TabGesture
 import dev.lysen.not.ui.TabGestures
 import dev.lysen.not.ui.Not
@@ -108,17 +112,36 @@ fun NotAppUi(
             )
         }
     }
-    if (showsSettings) {
-        BackHandler { showsSettings = false }
-        SettingsScreen(tasks, workouts, onBack = { showsSettings = false })
-        return
+    Box(Modifier.fillMaxSize().page(Not.colors)) {
+        Pages(showsSettings, transition = { slidePages(forward = targetState) }) { settings ->
+            if (settings) {
+                BackHandler(LocalPageShown.current) { showsSettings = false }
+                SettingsScreen(tasks, workouts, onBack = { showsSettings = false })
+            } else {
+                Tabs(tasks, habits, notes, workouts, tab, onTab = { tab = it }, onSettings = { showsSettings = true })
+            }
+        }
     }
+}
+
+/** The four tabs' screens, with the tab bar and the rest bubble over them. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Tabs(
+    tasks: TasksViewModel,
+    habits: HabitsViewModel,
+    notes: NotesViewModel,
+    workouts: WorkoutsViewModel,
+    tab: Tab,
+    onTab: (Tab) -> Unit,
+    onSettings: () -> Unit,
+) {
     // Timed habits can meet their goal between reloads: recount every half minute.
     val pendingHabits = habits.state.collectAsStateWithLifecycle().value.pending(rememberNow(30_000L))
     val editingNote = notes.state.collectAsStateWithLifecycle().value.openNote != null
     val inWorkout = workouts.state.collectAsStateWithLifecycle().value.openId != null
     // Back from another tab goes to Tasks first, then leaves the app.
-    if (tab != Tab.Tasks) BackHandler { tab = Tab.Tasks }
+    BackHandler(tab != Tab.Tasks && LocalPageShown.current) { onTab(Tab.Tasks) }
 
     // The note editor gets the whole screen, and typing gets the room the bar would take.
     val showsBar = !(tab == Tab.Notes && editingNote) && !(tab == Tab.Workouts && inWorkout) && !WindowInsets.isImeVisible
@@ -126,19 +149,21 @@ fun NotAppUi(
 
     val addAction = remember { AddActionHolder() }
     val gestures = remember { TabGestures() }
-    val openSettings = remember { { showsSettings = true } }
-    CompositionLocalProvider(LocalAddAction provides addAction, LocalTabGestures provides gestures, LocalOpenSettings provides openSettings) {
-    Box(Modifier.fillMaxSize().background(Not.colors.background)) {
+    val openSettings by rememberUpdatedState(onSettings)
+    CompositionLocalProvider(LocalAddAction provides addAction, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }) {
+    Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBottomBarHeight provides barHeight) {
-            when (tab) {
-                Tab.Tasks -> TasksScreen(tasks, onOpenSettings = { showsSettings = true }, onOpenHabit = { id ->
-                    habits.selectDay(java.time.LocalDate.now())
-                    habits.open(id)
-                    tab = Tab.Habits
-                })
-                Tab.Habits -> HabitsScreen(habits)
-                Tab.Notes -> NotesScreen(notes)
-                Tab.Workouts -> WorkoutsScreen(workouts)
+            Pages(tab, transition = { slidePages(forward = targetState > initialState) }) { shown ->
+                when (shown) {
+                    Tab.Tasks -> TasksScreen(tasks, onOpenSettings = onSettings, onOpenHabit = { id ->
+                        habits.selectDay(java.time.LocalDate.now())
+                        habits.open(id)
+                        onTab(Tab.Habits)
+                    })
+                    Tab.Habits -> HabitsScreen(habits)
+                    Tab.Notes -> NotesScreen(notes)
+                    Tab.Workouts -> WorkoutsScreen(workouts)
+                }
             }
         }
         AnimatedVisibility(
@@ -152,13 +177,13 @@ fun NotAppUi(
                 selected = tab.ordinal,
                 // Tapping the current tab again, or holding any tab, is the screen's to handle
                 // (Tasks opens its lists); holding another tab switches to it first.
-                onSelect = { if (it == tab.ordinal) gestures.send(TabGesture.Reselect) else tab = Tab.entries[it] },
+                onSelect = { if (it == tab.ordinal) gestures.send(TabGesture.Reselect) else onTab(Tab.entries[it]) },
                 onHold = {
                     if (it == tab.ordinal) {
                         gestures.send(TabGesture.Hold)
                     } else {
                         gestures.sendToNext(TabGesture.Hold)
-                        tab = Tab.entries[it]
+                        onTab(Tab.entries[it])
                     }
                 },
             )
@@ -167,7 +192,7 @@ fun NotAppUi(
         if (!(tab == Tab.Workouts && inWorkout)) {
             RestBubble(workouts.timer, bottomInset = barHeight) {
                 workouts.reopenLast()
-                tab = Tab.Workouts
+                onTab(Tab.Workouts)
             }
         }
     }

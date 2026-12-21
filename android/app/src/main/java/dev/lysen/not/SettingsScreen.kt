@@ -63,6 +63,9 @@ import dev.lysen.not.ui.Divider
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.IconButton
+import dev.lysen.not.ui.LocalPageShown
+import dev.lysen.not.ui.Pages
+import dev.lysen.not.ui.slidePages
 import dev.lysen.not.ui.LargeTitleScreen
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.Spinner
@@ -93,6 +96,9 @@ private enum class SettingsPage(val title: String, val icon: Int, val parent: Se
     val listed: Boolean get() = parent == null && (this != Support || Links.support.isNotEmpty())
 }
 
+/** How far in a page is; null is the list of them. */
+private val SettingsPage?.depth: Int get() = if (this == null) 0 else 1 + parent.depth
+
 /** A list of categories; each opens its own page, and back returns to the list. */
 @Composable
 fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: () -> Unit) {
@@ -102,8 +108,7 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
     val toasts = remember { ToastState() }
 
     Box(Modifier.fillMaxSize()) {
-    val shown = page
-    if (shown == null) {
+    Pages(page, transition = { slidePages(forward = targetState.depth > initialState.depth) }) { shown -> if (shown == null) {
         LargeTitleScreen(
             title = "Settings",
             navigation = { IconButton(R.drawable.ic_arrow_back, "Back", onBack) },
@@ -119,7 +124,7 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
             }
         }
     } else {
-        BackHandler { page = shown.parent }
+        BackHandler(LocalPageShown.current) { page = shown.parent }
         // Keyed so each page starts at its top.
         key(shown) {
             LargeTitleScreen(
@@ -142,7 +147,7 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
                 }
             }
         }
-    }
+    } }
     ToastHost(toasts, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 16.dp))
     }
 

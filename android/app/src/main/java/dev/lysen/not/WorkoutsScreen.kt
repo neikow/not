@@ -108,11 +108,15 @@ import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.IconButton
 import dev.lysen.not.ui.LargeTitleScreen
+import dev.lysen.not.ui.ListAndPage
+import dev.lysen.not.ui.LocalPageShown
+import dev.lysen.not.ui.morphs
 import dev.lysen.not.ui.LocalBottomBarHeight
 import dev.lysen.not.ui.Menu
 import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.RoundCheck
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.lysen.not.ui.reorderable
 import dev.lysen.not.ui.reorderHandle
@@ -145,6 +149,8 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
     }
 
     val open = state.open
+    // Kept here so the list is where it was on the way back from a workout.
+    val listState = rememberLazyListState()
     // Tapping Workouts again goes back into today's session, if there is one; holding it offers
     // the ways to start one.
     OnTabGesture { gesture ->
@@ -158,17 +164,20 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        if (open != null) {
-            BackHandler { viewModel.open(null) }
-            WorkoutEditor(open, state, viewModel, onPin = { pinning = it })
-        } else {
+        ListAndPage(open?.id) { id -> if (id != null) {
+            BackHandler(LocalPageShown.current) { viewModel.open(null) }
+            // On its way out it's no longer the open one.
+            var last by remember { mutableStateOf<Workout?>(null) }
+            val workout = open?.takeIf { it.id == id }?.also { last = it } ?: last
+            if (workout != null) WorkoutEditor(workout, state, viewModel, onPin = { pinning = it })
+        } else Box(Modifier.fillMaxSize()) {
             val last = state.workouts.firstOrNull { it.exerciseNames.isNotEmpty() }
             AddAction(
                 "New workout",
                 holdLabel = if (last != null) "Repeat last workout" else null,
                 onHold = last?.let { { viewModel.repeat(it.id) } },
             ) { if (last != null) starting = true else viewModel.newWorkout() }
-            WorkoutList(state, viewModel, onPin = { pinning = it })
+            WorkoutList(state, viewModel, listState, onPin = { pinning = it })
             PinBar(
                 state.pins,
                 onStart = viewModel::startPinned,
@@ -176,7 +185,7 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
                 onUnpin = { viewModel.unpin(it.title) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarHeight.current + 10.dp),
             )
-        }
+        } }
         ToastHost(
             toasts,
             Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = LocalBottomBarHeight.current + 8.dp + when {
@@ -203,9 +212,10 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
 // ---- list ----------------------------------------------------------------------------------------
 
 @Composable
-private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (String) -> Unit) {
+private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, listState: LazyListState, onPin: (String) -> Unit) {
     LargeTitleScreen(
         title = "Workouts",
+        state = listState,
         // Room for the pins above the tab bar, so the last card can scroll clear of them.
         bottomPadding = LocalBottomBarHeight.current + if (state.pins.isEmpty()) 0.dp else PinBarHeight,
     ) {
@@ -241,6 +251,7 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
         Column(
             Modifier
                 .fillMaxWidth()
+                .morphs(w.id)
                 .pressable({ viewModel.open(w.id) }, pressedScale = 0.98f, onLongClick = { menu = true })
                 .clay(colors.clay.card, RoundedCornerShape(24.dp))
                 .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -389,13 +400,15 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
     // leaves the workout. Registered after the screen's own handler, so it goes first.
     var editing by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    BackHandler(enabled = editing) { focusManager.clearFocus() }
+    val shown = LocalPageShown.current
+    BackHandler(enabled = editing && shown) { focusManager.clearFocus() }
+    LaunchedEffect(shown) { if (!shown) focusManager.clearFocus() }
 
     LaunchedEffect(workout.title) { if (!titleFocused) title = workout.title }
     LaunchedEffect(workout.id) { if (workout.exercises.isEmpty()) addFocus.requestFocus() }
 
     val restAtTop by viewModel.timer.atTop.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize().page(colors)) {
+    Box(Modifier.fillMaxSize().morphs(workout.id, page = true).page(colors)) {
         Column(Modifier.fillMaxSize().onFocusChanged { editing = it.hasFocus }) {
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
