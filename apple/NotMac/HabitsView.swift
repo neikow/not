@@ -19,6 +19,8 @@ struct HabitsView: View {
                     systemImage: "repeat",
                     description: Text("Type above and press Return. Check in each day to build a streak.")
                 )
+            } else if found.isEmpty {
+                ContentUnavailableView.search(text: model.pageSearch)
             } else {
                 habitList
             }
@@ -27,6 +29,11 @@ struct HabitsView: View {
         .navigationSubtitle(subtitle)
         .onAppear { addFieldFocused = true }
         .onChange(of: model.addFieldFocusRequests) { addFieldFocused = true }
+    }
+
+    /// The day's habits that match the search field.
+    private var found: [HabitSummary] {
+        model.shownHabits.filter { model.matchesPageSearch([$0.habit.title]) }
     }
 
     /// "Saturday 21 November · 2 of 4 done" for the day shown; timed habits judged as of now.
@@ -76,15 +83,16 @@ struct HabitsView: View {
 
     private var habitList: some View {
         List(selection: $model.selectedHabitID) {
-            ForEach(model.shownHabits, id: \.habit.id) { summary in
+            ForEach(found, id: \.habit.id) { summary in
                 HabitRow(summary: summary, model: model)
             }
-            .onMove { source, destination in
+            // Search results have no order of their own.
+            .onMove(perform: found.count < model.shownHabits.count ? nil : { source, destination in
                 if let from = source.first { model.moveHabit(from: from, to: destination) }
-            }
+            })
         }
         .listStyle(.inset)
-        .animation(.snappy, value: model.shownHabits.map(\.habit.id))
+        .animation(.snappy, value: found.map(\.habit.id))
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first {
                 Button("Show Info") {

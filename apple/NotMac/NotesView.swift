@@ -24,7 +24,6 @@ struct NotesView: View {
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(model.folderTitle(model.selectedFolderID))
-        .searchable(text: $model.noteSearch, placement: .toolbar, prompt: "Search notes")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 let sort = model.noteSort

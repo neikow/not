@@ -22,6 +22,16 @@ struct ContentView: View {
         hasInspector ? $model.showsInspector : .constant(false)
     }
 
+    /// What the search field looks through: the page shown.
+    private var search: (text: Binding<String>, prompt: Text) {
+        switch model.selection {
+        case .habits: ($model.pageSearch, Text("Search habits"))
+        case .notes: ($model.noteSearch, Text("Search notes"))
+        case .workouts: ($model.pageSearch, Text("Search workouts"))
+        default: ($model.taskSearch, Text("Search tasks"))
+        }
+    }
+
     var body: some View {
         NavigationSplitView {
             Sidebar(model: model)
@@ -35,6 +45,9 @@ struct ContentView: View {
                 default: TaskListView(model: model)
                 }
             }
+            // One search field for every page, always in the toolbar. With a field per page, switching
+            // could add the new one before the old one was out, and AppKit crashes over a second one.
+            .searchable(text: search.text, placement: .toolbar, prompt: search.prompt)
             .inspector(isPresented: showsInspector) {
                 Group {
                     if model.selection == .habits {
@@ -420,7 +433,6 @@ private struct TaskListView: View {
         // Keeps the add field at the top when the empty state alone wouldn't fill the column.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .navigationTitle(model.title)
-        .searchable(text: Binding(get: { model.taskSearch }, set: { model.taskSearch = $0 }), prompt: "Search tasks")
         .toolbar {
             if model.selectedListID == model.inboxID, !model.outline.open.isEmpty {
                 ToolbarItem(placement: .primaryAction) {

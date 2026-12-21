@@ -167,6 +167,8 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   that undo/redo may recreate.
 - Mac editor uses TextKit 1 (`usingTextLayoutManager: false`): asking a TextKit 2 view for
   `layoutManager` blanks the text.
+- Mac search: one `.searchable` in `ContentView`, for every page. A second toolbar search field, even for
+  a moment while switching pages, crashes the app ("already contains an item … SwiftUI.search").
 - Compose `OutputTransformation` paragraph styles must include the trailing `\n` and need
   `LineHeightStyle.Trim.None`.
 - Dev hooks — Android intent extras (pairing, demo data, pinning widgets) and Mac launch args

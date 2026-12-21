@@ -23,6 +23,8 @@ final class AppModel {
     var taskSearch = "" {
         didSet { if oldValue != taskSearch { reloadTasks() } }
     }
+    /// What's typed in the search field on Habits or Workouts, which filter what they show.
+    var pageSearch = ""
     var isSearching: Bool { !taskSearch.trimmingCharacters(in: .whitespaces).isEmpty }
     /// The selected task's subtasks.
     private var selectedSubtasks: [TaskItem] = []
@@ -38,6 +40,7 @@ final class AppModel {
             guard oldValue != selection else { return }
             // Picking a list leaves search.
             if !taskSearch.isEmpty { taskSearch = "" }
+            if !pageSearch.isEmpty { pageSearch = "" }
             selectedTaskID = nil
             editingTaskID = nil
             selectedHabitID = nil
@@ -315,6 +318,13 @@ final class AppModel {
     var selectedList: TaskView? { lists.first { $0.id == selectedListID } }
     var isToday: Bool { selection == .today }
     var isUpcoming: Bool { selection == .upcoming }
+
+    /// Whether any of `texts` has what's typed in the Habits or Workouts search field.
+    func matchesPageSearch(_ texts: [String]) -> Bool {
+        let query = pageSearch.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty || texts.contains { $0.localizedStandardContains(query) }
+    }
+
     /// Search results and Upcoming (always by date) have no order of their own.
     var isDateView: Bool { isUpcoming || isSearching }
     var title: String {
@@ -666,6 +676,7 @@ final class AppModel {
 
     @discardableResult
     func addHabit(_ title: String) -> String? {
+        pageSearch = ""
         guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         return run { try store.createHabit(title: title, goal: 1, days: everyDay()) }
     }
@@ -687,6 +698,7 @@ final class AppModel {
 
     /// A timed habit, starting as "at least 1 h on, normally off"; the inspector sets the rest.
     func addTimedHabit(_ title: String) -> String? {
+        pageSearch = ""
         guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let rule = TimedRule(atMostOff: false, usualOn: false, nudgeMinutes: 0)
         return run { try store.createTimedHabit(title: title, minutes: 60, days: everyDay(), rule: rule) }
@@ -1030,12 +1042,14 @@ final class AppModel {
 
     /// A session for today, or the one already started today.
     func newWorkout(title: String = "") {
+        pageSearch = ""
         refreshToday()
         guard let id = run({ try store.createWorkout(date: today, title: title) }) else { return }
         selectedWorkoutID = id
     }
 
     func repeatWorkout(_ id: String) {
+        pageSearch = ""
         refreshToday()
         guard let copy = run({ try store.repeatWorkout(fromId: id, date: today) }) else { return }
         selectedWorkoutID = copy
