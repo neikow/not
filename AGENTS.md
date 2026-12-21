@@ -18,6 +18,7 @@ crates/
     src/store.rs       Store: opening, transactions, task commands, undo
     src/views.rs       Built-in views (Inbox/Today/Upcoming/Someday), saved filters, per-view order
     src/filter.rs      Smart-list query language
+    src/picks.rs       Smart-list filters as choices to tap, to and from that language
     src/parse.rs       Quick-add parser (English + French dates, times, repeats, #tags, !priority)
     src/schedule.rs    Start/deadline/someday, RRULE subset, due labels
     src/projection.rs  Loro → SQLite read model
@@ -172,6 +173,8 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   a moment while switching pages, crashes the app ("already contains an item … SwiftUI.search").
 - Mac editor uses TextKit 1 (`usingTextLayoutManager: false`): asking a TextKit 2 view for
   `layoutManager` blanks the text.
+- Compose: `.pressable(…)` goes before `.clay(…)` or a background. After it, only the button's words
+  shrink when pressed (`PressedStateTest` checks).
 - Compose `OutputTransformation` paragraph styles: leave out the trailing `\n` (with it, the paragraph
   gets a second, empty line of the same height) and use `LineHeightStyle.Trim.None`.
 - Dev hooks — Android intent extras (pairing, demo data, pinning widgets) and Mac launch args

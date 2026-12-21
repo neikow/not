@@ -13,6 +13,7 @@ mod import;
 pub mod markdown;
 mod notes;
 mod parse;
+mod picks;
 mod projection;
 mod schedule;
 mod starter;
@@ -34,6 +35,7 @@ pub use import::{ImportReport, ImportSource};
 pub use not_protocol::{IMAGE_SCHEME, PairingLink, ShareInfo, image_mime, is_image_id, share_url};
 pub use notes::{Folder, NoteSort, NoteSummary};
 pub use parse::{ParsedTask, Token, TokenKind, normalize_tag, parse_task, parse_task_at};
+pub use picks::{FilterPicks, FilterWhen};
 pub use schedule::{Freq, Repeat, Schedule, due_label};
 pub use starter::STARTER_TAG;
 pub use store::{

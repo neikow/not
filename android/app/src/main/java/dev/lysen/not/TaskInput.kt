@@ -228,8 +228,8 @@ fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? =
     val ink = tint ?: if (quiet) colors.inkMuted else colors.accentInk
     Row(
         modifier
-            .clay(if (quiet) colors.clay.raised else colors.clay.soft, CircleShape, 2.dp)
             .then(if (onClick != null) Modifier.pressable(onClick, pressedScale = 0.96f) else Modifier)
+            .clay(if (quiet) colors.clay.raised else colors.clay.soft, CircleShape, 2.dp)
             .heightIn(min = 32.dp)
             .padding(start = 10.dp, end = if (onRemove != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -289,8 +289,8 @@ fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (Stri
                 Box(
                     Modifier
                         .size(36.dp)
-                        .clay(if (ready) colors.clay.accent else colors.clay.well, CircleShape, 2.dp)
-                        .pressable(::submit, enabled = ready),
+                        .pressable(::submit, enabled = ready)
+                        .clay(if (ready) colors.clay.accent else colors.clay.well, CircleShape, 2.dp),
                     contentAlignment = Alignment.Center,
                 ) { Icon(R.drawable.ic_arrow_up, "Add", tint = if (ready) colors.onAccent else colors.inkFaint, size = 20.dp) }
             },

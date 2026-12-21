@@ -55,6 +55,8 @@ import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
+import dev.lysen.not.ui.Menu
+import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.Sheet
@@ -164,8 +166,8 @@ fun SwitchPill(rule: TimedRule, on: Boolean, tracked: Boolean, onSwitch: () -> U
     Row(
         modifier
             .height(if (large) 52.dp else 40.dp)
-            .clay(clay, CircleShape, ButtonDepth)
             .pressable(onSwitch, pressedScale = 0.94f, onLongClick = onLongPress, onLongClickLabel = "It happened earlier")
+            .clay(clay, CircleShape, ButtonDepth)
             .padding(horizontal = if (large) 22.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -175,9 +177,40 @@ fun SwitchPill(rule: TimedRule, on: Boolean, tracked: Boolean, onSwitch: () -> U
     }
 }
 
-/** A timed habit in the list: ring, title, where it stands (counting live), and the switch. */
+/**
+ * Holding a timed habit: switch it now, or say it happened a few minutes back. Goes inside the
+ * habit's row, which it opens next to. [on] is where it stands now.
+ */
 @Composable
-fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewModel, onEarlier: (Boolean) -> Unit, modifier: Modifier) {
+fun TimedMenu(rule: TimedRule, on: Boolean, open: Boolean, onSwitch: () -> Unit, onSince: (Long) -> Unit, onOtherTime: () -> Unit, onDismiss: () -> Unit) {
+    Menu(open, onDismiss) {
+        MenuItem(switchLabel(rule, on), icon = if (on) R.drawable.ic_pause else R.drawable.ic_play, onClick = {
+            onDismiss()
+            onSwitch()
+        })
+        Text(
+            "${stateName(rule, !on)} since…",
+            style = Not.type.label,
+            color = Not.colors.inkMuted,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 4.dp),
+        )
+        for ((label, back) in SINCE) MenuItem(label, onClick = {
+            onDismiss()
+            onSince(nowMs() - back * MINUTE)
+        })
+        MenuItem("Another time…", onClick = {
+            onDismiss()
+            onOtherTime()
+        })
+    }
+}
+
+/** How far back a switch usually was, in minutes. */
+private val SINCE = listOf("5 min ago" to 5L, "15 min ago" to 15L, "30 min ago" to 30L, "1 hour ago" to 60L)
+
+/** A timed habit in the list: ring, title, where it stands (counting live), and the switch. [wasHeld]: this tap only ends a hold. */
+@Composable
+fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewModel, onEarlier: (Boolean) -> Unit, menu: Boolean, onMenu: (Boolean) -> Unit, wasHeld: () -> Boolean, modifier: Modifier) {
     val haptics = LocalHapticFeedback.current
     val habit = summary.habit
     val rule = habit.timed ?: return
@@ -188,42 +221,55 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
         haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
         viewModel.switchNow(habit.id, !live.on)
     }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .pressable({ viewModel.open(habit.id) }, pressedScale = 0.985f)
-            .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Switching is about now: only on today.
-        if (state.isToday) TimedRingButton(summary, live, 32.dp, onSwitch)
-        else Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { TimedRing(live, 32.dp) }
-        Column(Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(habit.title, style = Not.type.body, color = if (summary.due) colors.ink else colors.inkMuted, maxLines = 1)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val unusual = live.tracked && live.on != rule.usualOn
-                Text(
-                    when {
-                        // Why it isn't counted today: its Repeat days leave this one out.
-                        !summary.inDayCount -> if (state.isToday) "Not scheduled today" else "Not scheduled"
-                        state.isToday -> timedStatus(rule, live, now)
-                        else -> pastDayText(live)
-                    },
-                    // The streak keeps its place; the status gives way.
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = Not.type.caption,
-                    color = when {
-                        live.atMostOff && live.leftMs < 0 -> colors.danger
-                        unusual && live.on && state.isToday -> colors.accentInk
-                        else -> colors.inkMuted
-                    },
-                    maxLines = 1,
-                )
-                if (summary.streak > 0u) Streak(summary.streak, habit.period)
+    Box(modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable({ if (!wasHeld()) viewModel.open(habit.id) }, pressedScale = 0.985f)
+                .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Switching is about now: only on today.
+            if (state.isToday) TimedRingButton(summary, live, 32.dp, onSwitch)
+            else Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { TimedRing(live, 32.dp) }
+            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                Text(habit.title, style = Not.type.body, color = if (summary.due) colors.ink else colors.inkMuted, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val unusual = live.tracked && live.on != rule.usualOn
+                    Text(
+                        when {
+                            // Why it isn't counted today: its Repeat days leave this one out.
+                            !summary.inDayCount -> if (state.isToday) "Not scheduled today" else "Not scheduled"
+                            state.isToday -> timedStatus(rule, live, now)
+                            else -> pastDayText(live)
+                        },
+                        // The streak keeps its place; the status gives way.
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = Not.type.caption,
+                        color = when {
+                            live.atMostOff && live.leftMs < 0 -> colors.danger
+                            unusual && live.on && state.isToday -> colors.accentInk
+                            else -> colors.inkMuted
+                        },
+                        maxLines = 1,
+                    )
+                    if (summary.streak > 0u) Streak(summary.streak, habit.period)
+                }
             }
+            if (state.isToday) SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onMenu(true) })
         }
-        if (state.isToday) SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onEarlier(!live.on) })
+        if (state.isToday) {
+            TimedMenu(
+                rule,
+                live.on,
+                menu,
+                onSwitch = onSwitch,
+                onSince = { viewModel.switchSince(habit.id, !live.on, it) },
+                onOtherTime = { onEarlier(!live.on) },
+                onDismiss = { onMenu(false) },
+            )
+        }
     }
 }
 
@@ -532,8 +578,8 @@ private fun ChoicePills(options: List<String>, selected: Int, onSelect: (Int) ->
             val on = i == selected
             val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
             Box(
-                Modifier.weight(1f).height(40.dp).clay(clay, CircleShape, ButtonDepth)
-                    .pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f),
+                Modifier.weight(1f).height(40.dp).pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f)
+                    .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, style = Not.type.label, color = if (on) colors.onAccent else colors.inkMuted, maxLines = 1)
@@ -587,7 +633,7 @@ fun SinceSheet(rule: TimedRule, on: Boolean, onPick: (Long) -> Unit, onDismiss: 
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Text("${stateName(rule, on)} since…", style = Not.type.title)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Just now" to 0L, "5 min ago" to 5L, "15 min ago" to 15L, "30 min ago" to 30L, "1 hour ago" to 60L).forEach { (label, back) ->
+                (listOf("Just now" to 0L) + SINCE).forEach { (label, back) ->
                     Button(label, { onPick(now - back * MINUTE); close() }, kind = ButtonKind.Secondary)
                 }
             }

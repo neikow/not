@@ -113,6 +113,8 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
             if (toasts.show(stateName(rule, switched.on), action = "Earlier?")) earlier = switched
         }
     }
+    // The timed habit held without dragging: its menu is open.
+    var held by remember { mutableStateOf<String?>(null) }
     AddAction("New habit", enabled = !composing) { composing = true }
 
     val listState = rememberLazyListState()
@@ -144,10 +146,19 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
                     .reorderable(reorder, summary, summary.habit.id) {
                         reorder.start(summary, canSwap = { true }, onDrop = { order ->
                             viewModel.move(summary.habit.id, order.indexOfFirst { it.habit.id == summary.habit.id })
-                        })
+                        }, onHold = { if (summary.habit.isTimed && state.isToday) held = summary.habit.id })
                     }
                 if (summary.habit.isTimed) {
-                    TimedRow(summary, state, viewModel, onEarlier = { on -> earlier = Switched(summary.habit.id, on) }, modifier)
+                    TimedRow(
+                        summary,
+                        state,
+                        viewModel,
+                        onEarlier = { on -> earlier = Switched(summary.habit.id, on) },
+                        menu = held == summary.habit.id,
+                        onMenu = { held = if (it) summary.habit.id else null },
+                        wasHeld = { state.isToday && reorder.consumeHold(summary.habit.id) },
+                        modifier,
+                    )
                 } else {
                     HabitRow(summary, state.day, viewModel, modifier)
                 }
@@ -534,11 +545,11 @@ internal fun WeekdayPicker(days: UByte, onChange: (UByte) -> Unit) {
             Box(
                 Modifier
                     .size(40.dp)
-                    .clay(clay, CircleShape, ButtonDepth)
                     .pressable({
                         val next = (days.toInt() xor bit).toUByte()
                         if (next.toInt() != 0) onChange(next)
-                    }, role = Role.Checkbox, pressedScale = 0.88f, onClickLabel = day.getDisplayName(TextStyle.FULL, Locale.getDefault())),
+                    }, role = Role.Checkbox, pressedScale = 0.88f, onClickLabel = day.getDisplayName(TextStyle.FULL, Locale.getDefault()))
+                    .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -564,8 +575,8 @@ private fun PeriodPicker(period: HabitPeriod, onChange: (HabitPeriod) -> Unit) {
                 Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .clay(clay, CircleShape, ButtonDepth)
-                    .pressable({ if (!on) onChange(p) }, role = Role.RadioButton, pressedScale = 0.94f),
+                    .pressable({ if (!on) onChange(p) }, role = Role.RadioButton, pressedScale = 0.94f)
+                    .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("Per ${periodName(p)}", style = Not.type.label, color = if (on) colors.onAccent else colors.inkMuted)
@@ -621,8 +632,8 @@ private fun KindPicker(timed: Boolean, onChange: (Boolean) -> Unit, modifier: Mo
         listOf(false to "Check-ins", true to "Timed").forEach { (kind, label) ->
             val on = kind == timed
             Row(
-                Modifier.then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape))
-                    .pressable({ onChange(kind) }, role = Role.RadioButton, pressedScale = 0.94f)
+                Modifier.pressable({ onChange(kind) }, role = Role.RadioButton, pressedScale = 0.94f)
+                    .then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

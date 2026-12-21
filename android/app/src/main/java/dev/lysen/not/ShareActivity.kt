@@ -175,8 +175,8 @@ private fun ShareSheet(
                 listOf(true to "Task", false to "Note").forEach { (task, label) ->
                     val on = task == asTask
                     Row(
-                        Modifier.weight(1f).heightIn(min = 40.dp).then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape))
-                            .pressable({ if (!on) asTask = task }, role = Role.RadioButton, pressedScale = 0.95f),
+                        Modifier.weight(1f).heightIn(min = 40.dp).pressable({ if (!on) asTask = task }, role = Role.RadioButton, pressedScale = 0.95f)
+                            .then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape)),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -210,8 +210,8 @@ private fun Targets(options: List<Pair<String, String>>, chosen: String, onPick:
         options.forEach { (id, label) ->
             val on = id == chosen
             Box(
-                Modifier.heightIn(min = 36.dp).clay(if (on) colors.clay.accent else colors.clay.raised, CircleShape, 2.dp)
-                    .pressable({ onPick(id) }, role = Role.RadioButton, pressedScale = 0.94f)
+                Modifier.heightIn(min = 36.dp).pressable({ onPick(id) }, role = Role.RadioButton, pressedScale = 0.94f)
+                    .clay(if (on) colors.clay.accent else colors.clay.raised, CircleShape, 2.dp)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {

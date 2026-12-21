@@ -658,8 +658,8 @@ private fun AddExercise(
                         color = colors.ink,
                         maxLines = 1,
                         modifier = Modifier
-                            .clay(colors.clay.raised, CircleShape, 2.dp)
                             .pressable({ onAdd(name) }, pressedScale = 0.94f)
+                            .clay(colors.clay.raised, CircleShape, 2.dp)
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                     )
                 }
@@ -1394,7 +1394,6 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
             Box(Modifier.weight(1f, fill = false)) {
                 Row(
                     Modifier
-                        .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
                         .pressable(
                             { onStart(pin) },
                             pressedScale = 0.95f,
@@ -1405,6 +1404,7 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
                             },
                             onLongClickLabel = "Pin options",
                         )
+                        .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
                         .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1470,8 +1470,8 @@ private fun PinSheet(title: String, pins: List<WorkoutPin>, onPick: (PinIcon) ->
                             Column(
                                 Modifier
                                     .width(64.dp)
-                                    .clay(if (chosen) colors.clay.soft else colors.clay.raised, RoundedCornerShape(16.dp), 2.dp)
                                     .pressable({ onPick(icon); close() }, pressedScale = 0.92f, onClickLabel = "Pin with ${icon.label}")
+                                    .clay(if (chosen) colors.clay.soft else colors.clay.raised, RoundedCornerShape(16.dp), 2.dp)
                                     .padding(vertical = 10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {

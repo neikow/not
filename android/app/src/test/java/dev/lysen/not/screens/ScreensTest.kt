@@ -200,6 +200,212 @@ class ScreensTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun theListsSheetShowsAFewSmartListsAndTheRestOnRequest() {
+        val store = app.store
+        for (i in 1..7) store.createView("List $i", "#tag$i")
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNodeWithText("List 4").assertIsDisplayed()
+        assertTrue("the rest wait", compose.onAllNodesWithText("List 5").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Show all 7").performClick()
+        compose.onNodeWithText("List 7").performScrollTo().performClick()
+        compose.waitUntil(5_000) { tasks.state.value.selectedView?.title == "List 7" }
+        // The list being shown is there without asking for the rest.
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Switch list").performClick()
+        assertTrue(compose.onAllNodesWithText("List 6").fetchSemanticsNodes().isEmpty())
+        compose.onAllNodesWithText("List 7").onLast().assertIsDisplayed()
+        // The logbook opens from the header.
+        compose.onNodeWithContentDescription("Logbook").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Logbook").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aSmartListIsMadeByTappingWhatItShows() {
+        val store = app.store
+        store.setTags(store.addTask(INBOX_ID, "Call the bank", today()), listOf("work"))
+        store.setTags(store.addTask(INBOX_ID, "Water plants", today()), listOf("home"))
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNodeWithContentDescription("New smart list").performClick()
+        compose.waitForIdle()
+        fun chipsTop() = compose.onNodeWithText("#home").getUnclippedBoundsInRoot().top
+        val top = chipsTop()
+        // Too early: it says what's missing and stays open.
+        compose.onNodeWithText("Create").performClick()
+        compose.onNodeWithText("Pick at least one below first").assertIsDisplayed()
+        assertEquals("nothing moves", top, chipsTop())
+        compose.onNodeWithText("#home").performClick()
+        compose.onNodeWithText("#work").performClick()
+        // Either tag, not both at once.
+        compose.onNodeWithText("2 tasks now").assertIsDisplayed()
+        assertEquals("nothing moves", top, chipsTop())
+        // On and off again.
+        compose.onNodeWithText("Overdue").performScrollTo().performClick()
+        compose.onNodeWithText("0 tasks now").assertExists()
+        compose.onNodeWithText("Overdue").performClick()
+        compose.onNodeWithText("Create").performScrollTo().performClick()
+        compose.waitUntil(5_000) { tasks.state.value.selectedView?.builtIn == false }
+        val made = tasks.state.value.selectedView!!
+        assertEquals("#home or #work", made.query)
+        assertEquals("named after its choices", "Home or work", made.title)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aFilterTheChoicesCantSayOpensAsText() {
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        compose.setContent {
+            NotTheme {
+                dev.lysen.not.ViewEditor(dev.lysen.not.ViewDraft(title = "Reports", query = "report -#work"), tasks.state.value, tasks, onDone = {}, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("report -#work").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Pick from choices").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun holdingATaskMovesItToAnotherDayInOneTap() {
+        val store = app.store
+        val id = store.addTask(INBOX_ID, "Book flights", today())
+        dev.lysen.not.FirstRun.done(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithText("Book flights").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete").assertIsDisplayed()
+        compose.onNodeWithText("Tomorrow").performClick()
+        val tomorrow = java.time.LocalDate.parse(today()).plusDays(1).toString()
+        compose.waitUntil(5_000) { store.taskById(id).start == tomorrow }
+        compose.waitForIdle()
+        compose.onNodeWithText("Book flights").performTouchInput { longClick() }
+        compose.waitForIdle()
+        // The other days are one step further, in the same menu.
+        compose.onNodeWithText("Another day…").performClick()
+        compose.onNodeWithText("Next week").assertIsDisplayed()
+        compose.onAllNodesWithText("Someday").onLast().performClick()
+        compose.waitUntil(5_000) { store.taskById(id).someday }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun whatSlippedComesToTodayFromTheFloatingButton() {
+        val store = app.store
+        val yesterday = java.time.LocalDate.parse(today()).minusDays(1).toString()
+        val ids = listOf("Book flights", "Call the bank").map { title -> store.addTask(INBOX_ID, title, yesterday).also { store.reschedule(listOf(it), yesterday) } }
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(dev.lysen.not.TODAY_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        // Switching between Inbox and Today swaps it with Process, in the same place from the first frame on.
+        compose.waitForIdle()
+        fun shown(text: String) = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+        val settled = shown("Move 2 to today")!!.boundsInRoot.center.y
+        compose.mainClock.autoAdvance = false
+        for ((view, text) in listOf(INBOX_ID to "Process", dev.lysen.not.TODAY_ID to "Move 2 to today")) {
+            tasks.select(view)
+            val seen = (0 until 40).mapNotNull {
+                compose.mainClock.advanceTimeByFrame()
+                shown(text)?.boundsInRoot?.center?.y
+            }
+            assertTrue("$text shows", seen.size > 20)
+            seen.forEach { assertEquals("$text stays put", settled, it, 1f) }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Move 2 to today").performClick()
+        compose.waitUntil(5_000) { ids.all { store.taskById(it).start == today() } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Move 2 to today").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun habitsOnTodayDragIntoAnotherOrder() {
+        val store = app.store
+        val rule = TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u)
+        for (title in listOf("Wear retainer", "Stand", "Focus")) store.createTimedHabit(title, 120u, everyDay(), rule)
+        store.addTask(INBOX_ID, "Book flights today", today())
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(dev.lysen.not.TODAY_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        fun order() = store.habits(today(), nowMs(), 0).map { it.habit.title }
+        fun top(text: String) = compose.onNodeWithText(text).getUnclippedBoundsInRoot().top.value
+        val row = top("Stand") - top("Wear retainer")
+        compose.onNodeWithText("Wear retainer").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            // Past Stand, in steps as a finger would.
+            repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, row * density / 10)) }
+            up()
+        }
+        compose.waitUntil(5_000) { order() == listOf("Stand", "Wear retainer", "Focus") }
+        compose.waitForIdle()
+        assertTrue("shown in that order", top("Stand") < top("Wear retainer") && top("Wear retainer") < top("Focus"))
+        assertTrue("a drag opens no menu", compose.onAllNodesWithText("5 min ago").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun holdingATimedHabitSwitchesItAWhileBack() {
+        val store = app.store
+        val id = store.createTimedHabit("Wear retainer", 120u, everyDay(), TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u))
+        store.setHabitState(id, true, nowMs() - 5 * 3_600_000, null, nowMs())
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(dev.lysen.not.TODAY_ID)
+        val tab = MutableStateFlow<Tab?>(Tab.Tasks)
+        compose.setContent {
+            NotTheme { NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), tab, onTabShown = {}) }
+        }
+        fun on() = store.habits(today(), nowMs(), 0).first().timed?.on
+        fun since() = store.habits(today(), nowMs(), 0).first().timed!!.since!!
+        // On Today.
+        compose.onNodeWithText("Wear retainer").performTouchInput { longClick() }
+        compose.onNodeWithText("Paused since…").assertIsDisplayed()
+        compose.onNodeWithText("30 min ago").performClick()
+        compose.waitUntil(5_000) { on() == false }
+        assertEquals("half an hour back", 30.0, (nowMs() - since()) / 60_000.0, 1.0)
+        // On the Habits tab, where holding also drags: the menu, and not the habit's page.
+        tab.value = Tab.Habits
+        compose.waitForIdle()
+        compose.onNodeWithText("Wear retainer").performTouchInput { longClick() }
+        compose.onNodeWithText("5 min ago").performClick()
+        compose.waitUntil(5_000) { on() == true }
+        compose.waitForIdle()
+        assertEquals("back on five minutes ago", 5.0, (nowMs() - since()) / 60_000.0, 1.0)
+        assertTrue(compose.onAllNodesWithText("Normally").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun holdingATaskMakesItASubtaskOfAnother() {
         val store = app.store
         val trip = store.addTask(INBOX_ID, "Plan the trip", today())
@@ -215,7 +421,7 @@ class ScreensTest {
         compose.onNodeWithText("Make subtask of…").performClick()
         compose.onAllNodesWithText("Plan the trip").onLast().performClick()
         compose.waitUntil(5_000) { store.taskById(flights).parentId == trip }
-        // And back out from the hold sheet.
+        // And back out from the hold menu.
         compose.waitForIdle()
         compose.onNodeWithText("Book flights").performTouchInput { longClick() }
         compose.waitForIdle()

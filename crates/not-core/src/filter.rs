@@ -26,13 +26,13 @@ pub(crate) struct Query {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Term {
-    negated: bool,
-    atom: Atom,
+pub(crate) struct Term {
+    pub negated: bool,
+    pub atom: Atom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Atom {
+pub(crate) enum Atom {
     Tag(String),
     /// `None` = any priority.
     Priority(Option<u8>),
@@ -171,6 +171,11 @@ impl Query {
             available_only,
             shows_done,
         })
+    }
+
+    /// Alternatives, each a list of terms that must all match.
+    pub fn groups(&self) -> &[Vec<Term>] {
+        &self.groups
     }
 
     pub fn matches(&self, task: &Candidate<'_>, today: Date) -> bool {

@@ -1,0 +1,271 @@
+//! Smart list filters as choices to tap (tags, a date, a few switches) instead of a query to type.
+//! [`FilterPicks::query`] writes them as a [`crate::filter`] query, which is what's stored;
+//! [`FilterPicks::from_query`] reads a query back when these choices can say all of it.
+
+use crate::filter::{Atom, Query, Term};
+
+/// Which tasks by date; one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterWhen {
+    Today,
+    Week,
+    Overdue,
+    Upcoming,
+    NoDate,
+    Someday,
+}
+
+/// A filter as choices. Tasks need any of `tags`, and everything else that's set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilterPicks {
+    pub tags: Vec<String>,
+    /// No tag at all; `tags` win over it.
+    pub untagged: bool,
+    pub when: Option<FilterWhen>,
+    pub high_priority: bool,
+    pub deadline: bool,
+    pub repeating: bool,
+    /// Completed tasks instead of open ones.
+    pub done: bool,
+}
+
+impl FilterWhen {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Week => "week",
+            Self::Overdue => "overdue",
+            Self::Upcoming => "upcoming",
+            Self::NoDate => "nodate",
+            Self::Someday => "someday",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Week => "this week",
+            Self::NoDate => "no date",
+            other => other.word(),
+        }
+    }
+}
+
+impl FilterPicks {
+    /// The query for these choices; empty when nothing is picked. The language has no parentheses,
+    /// so with several tags the rest is repeated for each: `#home week or #work week`.
+    pub fn query(&self) -> String {
+        let mut rest: Vec<&str> = Vec::new();
+        if self.untagged && self.tags.is_empty() {
+            rest.push("untagged");
+        }
+        rest.extend(self.when.map(FilterWhen::word));
+        for (on, word) in [
+            (self.high_priority, "!1"),
+            (self.deadline, "deadline"),
+            (self.repeating, "repeating"),
+            (self.done, "done"),
+        ] {
+            if on {
+                rest.push(word);
+            }
+        }
+        let rest = rest.join(" ");
+        if self.tags.is_empty() {
+            return rest;
+        }
+        let groups: Vec<String> = self
+            .tags
+            .iter()
+            .map(|tag| format!("#{tag} {rest}").trim_end().to_owned())
+            .collect();
+        groups.join(" or ")
+    }
+
+    /// The choices that say exactly what `query` does; `None` when it's invalid or needs more than
+    /// they offer (words, `-`, tasks with several tags at once…).
+    pub fn from_query(query: &str) -> Option<Self> {
+        if query.trim().is_empty() {
+            return Some(Self::default());
+        }
+        let query = Query::parse(query).ok()?;
+        let mut groups = query.groups().iter().map(|group| Self::from_group(group));
+        let mut picks = groups.next()??;
+        for group in groups {
+            let mut group = group?;
+            // Alternatives may only differ in their tag.
+            if picks.tags.is_empty() || group.tags.is_empty() {
+                return None;
+            }
+            let tags = std::mem::take(&mut group.tags);
+            if group
+                != (Self {
+                    tags: Vec::new(),
+                    ..picks.clone()
+                })
+            {
+                return None;
+            }
+            picks.tags.extend(
+                tags.into_iter()
+                    .filter(|t| !picks.tags.contains(t))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        Some(picks)
+    }
+
+    fn from_group(group: &[Term]) -> Option<Self> {
+        let mut picks = Self::default();
+        for term in group {
+            if term.negated {
+                return None;
+            }
+            let when = match &term.atom {
+                Atom::Tag(tag) => {
+                    if picks.tags.iter().any(|t| t != tag) {
+                        return None;
+                    }
+                    picks.tags = vec![tag.clone()];
+                    continue;
+                }
+                Atom::Untagged => {
+                    picks.untagged = true;
+                    continue;
+                }
+                Atom::Priority(Some(3)) => {
+                    picks.high_priority = true;
+                    continue;
+                }
+                Atom::Deadline => {
+                    picks.deadline = true;
+                    continue;
+                }
+                Atom::Repeating => {
+                    picks.repeating = true;
+                    continue;
+                }
+                Atom::Done => {
+                    picks.done = true;
+                    continue;
+                }
+                Atom::Today => FilterWhen::Today,
+                Atom::Week => FilterWhen::Week,
+                Atom::Overdue => FilterWhen::Overdue,
+                Atom::Upcoming => FilterWhen::Upcoming,
+                Atom::NoDate => FilterWhen::NoDate,
+                Atom::Someday => FilterWhen::Someday,
+                _ => return None,
+            };
+            if picks.when.is_some_and(|w| w != when) {
+                return None;
+            }
+            picks.when = Some(when);
+        }
+        (!picks.untagged || picks.tags.is_empty()).then_some(picks)
+    }
+
+    /// A name for the list, for when none is typed: "Home or work, this week". Empty when nothing
+    /// is picked.
+    pub fn title(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if !self.tags.is_empty() {
+            parts.push(self.tags.join(" or "));
+        } else if self.untagged {
+            parts.push("untagged".into());
+        }
+        parts.extend(self.when.map(|w| w.label().to_owned()));
+        for (on, label) in [
+            (self.high_priority, "high priority"),
+            (self.deadline, "with a deadline"),
+            (self.repeating, "repeating"),
+            (self.done, "completed"),
+        ] {
+            if on {
+                parts.push(label.into());
+            }
+        }
+        let title = parts.join(", ");
+        let mut chars = title.chars();
+        chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&n| n.to_owned()).collect()
+    }
+
+    #[test]
+    fn several_tags_mean_any_of_them_with_the_rest() {
+        let picks = FilterPicks {
+            tags: tags(&["home", "work"]),
+            when: Some(FilterWhen::Week),
+            high_priority: true,
+            ..Default::default()
+        };
+        assert_eq!(picks.query(), "#home week !1 or #work week !1");
+        assert_eq!(picks.title(), "Home or work, this week, high priority");
+    }
+
+    #[test]
+    fn every_choice_reads_back_from_its_query() {
+        let whens = [
+            None,
+            Some(FilterWhen::Today),
+            Some(FilterWhen::Week),
+            Some(FilterWhen::Overdue),
+            Some(FilterWhen::Upcoming),
+            Some(FilterWhen::NoDate),
+            Some(FilterWhen::Someday),
+        ];
+        for tags in [tags(&[]), tags(&["home"]), tags(&["home", "work", "or"])] {
+            for when in whens {
+                for bits in 0..32u8 {
+                    let picks = FilterPicks {
+                        untagged: bits & 1 != 0 && tags.is_empty(),
+                        high_priority: bits & 2 != 0,
+                        deadline: bits & 4 != 0,
+                        repeating: bits & 8 != 0,
+                        done: bits & 16 != 0,
+                        tags: tags.clone(),
+                        when,
+                    };
+                    let query = picks.query();
+                    assert_eq!(FilterPicks::from_query(&query), Some(picks), "{query:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn queries_beyond_the_choices_stay_text() {
+        for query in [
+            "report",
+            "-#work",
+            "#home #work",
+            "#home today or #work",
+            "#home or today",
+            "today week",
+            "tomorrow",
+            "!2",
+            "#home untagged",
+            "all",
+            "#",
+        ] {
+            assert_eq!(FilterPicks::from_query(query), None, "{query:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_picked_is_empty() {
+        let none = FilterPicks::default();
+        assert_eq!((none.query(), none.title()), (String::new(), String::new()));
+        assert_eq!(FilterPicks::from_query("  "), Some(none));
+    }
+}

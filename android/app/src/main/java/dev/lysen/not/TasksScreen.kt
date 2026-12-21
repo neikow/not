@@ -65,7 +65,6 @@ import dev.lysen.not.core.TaskView
 import dev.lysen.not.core.TagInfo
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.CardDialog
-import dev.lysen.not.ui.Divider
 import dev.lysen.not.ui.EmptyState
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
@@ -112,8 +111,15 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     var processing by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var showsLogbook by rememberSaveable { mutableStateOf(false) }
-    // Held without dragging: quick actions for that task.
-    var held by remember { mutableStateOf<TaskItem?>(null) }
+    // Held without dragging: the task (its id) or timed habit whose menu is open, and what that menu went on to.
+    var held by remember { mutableStateOf<String?>(null) }
+    var tagging by remember { mutableStateOf<TaskItem?>(null) }
+    var nesting by remember { mutableStateOf<TaskItem?>(null) }
+    // A timed habit's switch that happened at a time still to pick.
+    var backdating by remember { mutableStateOf<Pair<HabitSummary, Boolean>?>(null) }
+    val taskMenu: @Composable (TaskItem) -> Unit = { task ->
+        TaskMenu(task, held == task.id, viewModel, onTags = { tagging = task }, onSubtask = { nesting = task }, onDismiss = { held = null })
+    }
     val calendar = rememberCalendarEvents(state.selectedViewId)
     val title = state.title
     val haptics = LocalHapticFeedback.current
@@ -130,11 +136,15 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
 
     val listState = rememberLazyListState()
     val reorder = rememberReorderState(listState, state.outline.open) { it.task.id }
+    // Today's habits drag among themselves; tasks stay out of it.
+    val habitReorder = rememberReorderState(listState, state.todayHabits) { "habit-${it.habit.id}" }
     // A level of subtasks, as rows draw it: how far a sideways drag goes for one level.
     val indentPx = with(androidx.compose.ui.platform.LocalDensity.current) { ROW_INDENT.toPx() }
 
     // One at a time through the Inbox: give each a day, a tag, or let it go.
     val offersProcess = state.isInbox && state.outline.open.isNotEmpty()
+    // What slipped comes to today in one tap.
+    val offersEarlier = state.earlier.isNotEmpty()
 
     Box(Modifier.fillMaxSize()) {
         LargeTitleScreen(
@@ -149,7 +159,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             },
             // Room for the list dots under the title, kept even when they're hidden.
             header = { Spacer(Modifier.height(4.dp)) },
-            bottomPadding = LocalBottomBarHeight.current + if (offersProcess) PROCESS_ROOM else 0.dp,
+            bottomPadding = LocalBottomBarHeight.current + if (offersProcess || offersEarlier) FLOATING_ROOM else 0.dp,
             pull = PullAction("Lists", R.drawable.ic_list) { showsLists = true },
             // Swiping the title bar or an empty spot steps through Inbox, Today, Upcoming… and the smart
             // lists, in the order the sheet shows them, round and round.
@@ -173,19 +183,32 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 ?.let { PagePosition(it, state.views.size) },
         ) {
             val outline = state.outline
-            if (state.earlier.isNotEmpty()) {
-                item(key = "earlier") {
-                    EarlierBanner(state.earlier.size, Modifier.animateItem()) { viewModel.moveToToday(state.earlier) }
-                }
-            }
             // The day's calendar, read only, above what there is to do.
             if (state.isToday) {
                 items(calendar.today(), key = { "event-${it.key}" }) { event -> EventRow(event, Modifier.animateItem()) }
             }
             // Today's habits lead, as rows like the tasks under them.
             if (state.isToday) {
-                items(state.todayHabits, key = { "habit-${it.habit.id}" }) { summary ->
-                    TodayHabitRow(summary, viewModel, Modifier.animateItem(), onOpen = { onOpenHabit(summary.habit.id) })
+                items(habitReorder.items, key = { "habit-${it.habit.id}" }) { summary ->
+                    val key = "habit-${summary.habit.id}"
+                    TodayHabitRow(
+                        summary,
+                        viewModel,
+                        (if (habitReorder.isDragging(summary)) Modifier else Modifier.animateItem())
+                            .reorderable(habitReorder, summary, key) {
+                                habitReorder.start(
+                                    summary,
+                                    canSwap = { true },
+                                    onDrop = { order -> viewModel.placeHabit(summary.habit.id, order.map { it.habit.id }) },
+                                    onHold = { if (summary.habit.isTimed) held = key },
+                                )
+                            },
+                        // The tap that ends a hold isn't one.
+                        onOpen = { if (!habitReorder.consumeHold(key)) onOpenHabit(summary.habit.id) },
+                        menu = held == key,
+                        onMenu = { held = if (it) key else null },
+                        onOtherTime = { on -> backdating = summary to on },
+                    )
                 }
             }
             if (outline.open.isEmpty() && !(state.isToday && (state.todayHabits.isNotEmpty() || calendar.today().isNotEmpty()))) {
@@ -220,7 +243,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             if (outline.open.isEmpty() && state.later.isNotEmpty()) {
                 item(key = "later") { DayHeader("Later", Modifier.animateItem()) }
                 items(state.later, key = { "later-${it.id}" }) { task ->
-                    TaskRow(OutlineRow(task, 0u, false, 0u, 0u), viewModel, Modifier.animateItem(), hideTag = state.selectedViewId.removePrefix("#").takeIf { state.isTag } ?: soleTag(state.selectedView?.query), onHold = { held = task })
+                    TaskRow(OutlineRow(task, 0u, false, 0u, 0u), viewModel, Modifier.animateItem(), hideTag = state.selectedViewId.removePrefix("#").takeIf { state.isTag } ?: soleTag(state.selectedView?.query), onHold = { held = task.id }, menu = taskMenu)
                 }
             }
             if (state.isUpcoming) {
@@ -228,7 +251,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                     item(key = "day-$label") { DayHeader(label, Modifier.animateItem()) }
                     items(events, key = { "event-${it.key}" }) { event -> EventRow(event, Modifier.animateItem()) }
                     items(rows, key = { it.task.id }) { row ->
-                        TaskRow(row, viewModel, Modifier.animateItem(), hideTag = null, onHold = { held = row.task })
+                        TaskRow(row, viewModel, Modifier.animateItem(), hideTag = null, onHold = { held = row.task.id }, menu = taskMenu)
                     }
                 }
             } else items(reorder.items, key = { it.task.id }) { row ->
@@ -237,11 +260,12 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                     viewModel,
                     (if (reorder.isDragging(row)) Modifier else Modifier.animateItem())
                         .reorderable(reorder, row, row.task.id, enabled = !row.done) {
-                            startDrag(reorder, outline.open, row, viewModel, indentPx, onLevel = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) }) { held = row.task }
+                            startDrag(reorder, outline.open, row, viewModel, indentPx, onLevel = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) }) { held = row.task.id }
                         },
                     // The tag a view is about goes without saying on its rows.
                     hideTag = state.selectedViewId.removePrefix("#").takeIf { state.isTag } ?: soleTag(state.selectedView?.query),
                     reorder = reorder,
+                    menu = taskMenu,
                 )
             }
             if (outline.completed.isNotEmpty()) {
@@ -272,12 +296,25 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
             ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-            AnimatedVisibility(
-                offersProcess && !composing,
-                Modifier.align(Alignment.CenterHorizontally),
-                enter = fadeIn() + scaleIn(initialScale = 0.9f),
-                exit = fadeOut(tween(100)),
-            ) { ProcessButton { processing = true } }
+            // One place for both, so switching lists swaps one for the other without a jump. Lists that
+            // offer one keep its room, so the toast above stays put when the button goes.
+            val keepsRoom = (state.isInbox || state.isToday) && !composing
+            Box(
+                Modifier.align(Alignment.CenterHorizontally).heightIn(min = if (keepsRoom) FLOATING_ROOM else 0.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Offer(offersProcess && !composing) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
+                Offer(offersEarlier && !composing) {
+                    // Keeps its count while it fades out.
+                    var count by remember { mutableStateOf(state.earlier.size) }
+                    if (offersEarlier) count = state.earlier.size
+                    FloatingButton(
+                        R.drawable.ic_history,
+                        "Move $count to today",
+                        clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
+                    ) { viewModel.moveToToday(state.earlier) }
+                }
+            }
             if (composing) {
                 TaskComposer(
                     when {
@@ -295,8 +332,18 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
         }
     }
 
-    held?.let { task ->
-        TaskActionsSheet(task, state, viewModel, onDismiss = { held = null })
+    tagging?.let { task ->
+        TagsDialog(task.tags, state, onSave = { viewModel.setTags(task.id, it) }, onDismiss = { tagging = null })
+    }
+    nesting?.let { task ->
+        ParentPicker(task, state, viewModel, onPick = { picked ->
+            nesting = null
+            viewModel.nest(task, picked.id, null, say = true)
+        }, onDismiss = { nesting = null })
+    }
+    backdating?.let { (summary, on) ->
+        val rule = summary.habit.timed ?: return@let
+        SinceSheet(rule, on, onPick = { viewModel.switchHabitSince(summary.habit.id, on, it) }, onDismiss = { backdating = null })
     }
     state.openTask?.let { task ->
         TaskDetailSheet(task, state, viewModel, onDismiss = { viewModel.openTask(null) })
@@ -466,29 +513,6 @@ private fun byDay(rows: List<OutlineRow>, calendar: CalendarEvents): List<Triple
     }
 }
 
-/** "3 from earlier days · Move to today": what slipped, dealt with in one tap. */
-@Composable
-private fun EarlierBanner(count: Int, modifier: Modifier, onMove: () -> Unit) {
-    val colors = Not.colors
-    Row(
-        modifier
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .fillMaxWidth()
-            .clay(colors.clay.well, RoundedCornerShape(18.dp))
-            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(R.drawable.ic_history, null, tint = colors.inkMuted, size = 20.dp)
-        Text(
-            if (count == 1) "1 from an earlier day" else "$count from earlier days",
-            style = Not.type.body,
-            color = colors.inkMuted,
-            modifier = Modifier.weight(1f).padding(start = 10.dp),
-        )
-        Button("Move to today", onMove, kind = ButtonKind.Quiet)
-    }
-}
-
 @Composable
 private fun DayHeader(label: String, modifier: Modifier) {
     Text(
@@ -499,23 +523,30 @@ private fun DayHeader(label: String, modifier: Modifier) {
     )
 }
 
-/** Floats over the Inbox, above the tab bar, in thumb reach. */
+/** Fades a [FloatingButton] in and out. */
 @Composable
-private fun ProcessButton(onClick: () -> Unit) {
+private fun Offer(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut(tween(100))) { content() }
+}
+
+/** What a list offers to do with its tasks: floats over it, above the tab bar, in thumb reach. */
+@Composable
+private fun FloatingButton(icon: Int, text: String, clickLabel: String? = null, onClick: () -> Unit) {
     val colors = Not.colors
     Row(
         // Room for its shadow, which the fade would cut off.
         Modifier
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+            // Around the shape, so all of it gives when pressed, not only the words on it.
+            .pressable(onClick, pressedScale = 0.95f, onClickLabel = clickLabel)
             .clay(colors.clay.soft, CircleShape, ButtonDepth, floating = colors.clay.shadow)
-            .pressable(onClick, pressedScale = 0.95f)
             .height(48.dp)
             .padding(start = 20.dp, end = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(R.drawable.ic_play, null, tint = colors.accentInk, size = 20.dp)
-        Text("Process", style = Not.type.bodyStrong, color = colors.ink)
+        Icon(icon, null, tint = colors.accentInk, size = 20.dp)
+        Text(text, style = Not.type.bodyStrong, color = colors.ink)
     }
 }
 
@@ -528,6 +559,7 @@ private fun TaskRow(
     hideTag: String?,
     onHold: (() -> Unit)? = null,
     reorder: ReorderState<OutlineRow>? = null,
+    menu: (@Composable (TaskItem) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val colors = Not.colors
@@ -572,6 +604,7 @@ private fun TaskRow(
                 if (preview != null) Text(preview, style = Not.type.caption, color = colors.inkMuted, maxLines = 1)
             }
         }
+        menu?.invoke(row.task)
     }
 }
 
@@ -581,12 +614,12 @@ private fun TaskRow(
  * stay, struck through, like ticked subtasks.
  */
 @Composable
-private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit) {
+private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit, menu: Boolean, onMenu: (Boolean) -> Unit, onOtherTime: (Boolean) -> Unit) {
     val haptics = LocalHapticFeedback.current
     val colors = Not.colors
     val habit = summary.habit
     val done = summary.doneToday
-    if (habit.timed != null) return TodayTimedRow(summary, viewModel, modifier, onOpen)
+    if (habit.timed != null) return TodayTimedRow(summary, viewModel, modifier, onOpen, menu, onMenu, onOtherTime)
     SwipeRow(
         start = SwipeAction(R.drawable.ic_check, colors.accent, colors.onAccent) {
             if (done) return@SwipeAction
@@ -629,9 +662,12 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
     }
 }
 
-/** A timed habit on Today: its ring, where it stands (counting live), and its switch. */
+/**
+ * A timed habit on Today: its ring, where it stands (counting live), and its switch. Holding it
+ * offers to switch it a while back ([menu]).
+ */
 @Composable
-private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit) {
+private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit, menu: Boolean, onMenu: (Boolean) -> Unit, onOtherTime: (Boolean) -> Unit) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
     val rule = summary.habit.timed ?: return
@@ -642,20 +678,31 @@ private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modi
         haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
         viewModel.toggleHabit(summary.habit.id)
     }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit")
-            .heightIn(min = 56.dp)
-            .padding(start = 12.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TimedRingButton(summary, live, 24.dp, onSwitch)
-        Column(Modifier.weight(1f).padding(start = 2.dp, end = 12.dp)) {
-            Text(summary.habit.title, style = Not.type.body, color = colors.ink, maxLines = 1)
-            Text(timedStatus(rule, live, now), style = Not.type.caption, color = if (live.atMostOff && live.leftMs < 0) colors.danger else colors.inkFaint, maxLines = 1)
+    Box(modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit")
+                .heightIn(min = 56.dp)
+                .padding(start = 12.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TimedRingButton(summary, live, 24.dp, onSwitch)
+            Column(Modifier.weight(1f).padding(start = 2.dp, end = 12.dp)) {
+                Text(summary.habit.title, style = Not.type.body, color = colors.ink, maxLines = 1)
+                Text(timedStatus(rule, live, now), style = Not.type.caption, color = if (live.atMostOff && live.leftMs < 0) colors.danger else colors.inkFaint, maxLines = 1)
+            }
+            SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onMenu(true) })
         }
-        SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = onOpen)
+        TimedMenu(
+            rule,
+            live.on,
+            menu,
+            onSwitch = onSwitch,
+            onSince = { viewModel.switchHabitSince(summary.habit.id, !live.on, it) },
+            onOtherTime = { onOtherTime(!live.on) },
+            onDismiss = { onMenu(false) },
+        )
     }
 }
 
@@ -746,6 +793,7 @@ private fun ListsSheet(
     var query by rememberSaveable { mutableStateOf("") }
     // Tags have a page of their own in the sheet: there can be many, and lists come first.
     var showsTags by rememberSaveable { mutableStateOf(false) }
+    var showsAll by rememberSaveable { mutableStateOf(false) }
     Sheet(onDismiss) { close ->
         BackHandler(showsTags) { showsTags = false }
         if (showsTags) {
@@ -767,7 +815,17 @@ private fun ListsSheet(
             return@Sheet
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
-            Text("Lists", style = Not.type.title, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 12.dp))
+            Row(Modifier.padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Lists", style = Not.type.title, modifier = Modifier.weight(1f))
+                IconButton(R.drawable.ic_review, "Weekly review", {
+                    close()
+                    onReview()
+                }, tint = Not.colors.inkMuted)
+                IconButton(R.drawable.ic_history, "Logbook", {
+                    close()
+                    onLogbook()
+                }, tint = Not.colors.inkMuted)
+            }
             Field(
                 query,
                 { query = it },
@@ -796,19 +854,18 @@ private fun ListsSheet(
                 onSelect(id)
                 close()
             }
-            state.views.filter { it.builtIn }.forEach { view ->
-                ListRow(
-                    icon = builtInIcon(view.id),
-                    title = view.title,
-                    count = view.openCount.toInt(),
-                    selected = view.id == state.selectedViewId,
-                    onClick = { pick(view.id) },
-                    menu = NoMenu,
-                )
+            state.views.filter { it.builtIn }.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { view -> ViewTile(view, selected = view.id == state.selectedViewId, onClick = { pick(view.id) }, Modifier.weight(1f)) }
+                }
             }
             val saved = state.views.filter { !it.builtIn }
-            SectionLabel("Smart lists")
-            saved.forEach { view ->
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Smart lists", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.weight(1f))
+                IconButton(R.drawable.ic_add, "New smart list", onNewList, tint = Not.colors.accentInk)
+            }
+            val shown = if (showsAll) saved else firstLists(saved, state.selectedViewId)
+            shown.forEach { view ->
                 ListRow(
                     icon = R.drawable.ic_list,
                     title = view.title,
@@ -828,7 +885,9 @@ private fun ListsSheet(
                     },
                 )
             }
-            ListRow(R.drawable.ic_add, "New smart list", accent = true, onClick = onNewList)
+            if (shown.size < saved.size) {
+                ListRow(R.drawable.ic_expand_more, "Show all ${saved.size}", onClick = { showsAll = true })
+            }
             if (state.tags.isNotEmpty()) {
                 val tagShown = state.selectedViewId.takeIf { it.startsWith("#") }?.removePrefix("#")
                 Spacer(Modifier.height(8.dp))
@@ -846,16 +905,6 @@ private fun ListsSheet(
                     },
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Divider(Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-            ListRow(R.drawable.ic_review, "Weekly review", onClick = {
-                close()
-                onReview()
-            })
-            ListRow(R.drawable.ic_history, "Logbook", onClick = {
-                close()
-                onLogbook()
-            })
         }
     }
 }
@@ -917,9 +966,31 @@ private fun TagsPage(
 /** Past this many tags, their page gets a filter field. */
 private const val TAG_FILTER_FROM = 8
 
+/** Smart lists shown before "Show all". */
+private const val FIRST_LISTS = 4
+
+/** The first few of [saved], and always the one being shown. All of them when only one would be left out. */
+internal fun firstLists(saved: List<TaskView>, selectedId: String): List<TaskView> =
+    if (saved.size <= FIRST_LISTS + 1) saved
+    else saved.filterIndexed { i, view -> i < FIRST_LISTS || view.id == selectedId }
+
+/** Inbox, Today, Upcoming or Someday in the lists sheet: half a row wide. */
 @Composable
-private fun SectionLabel(text: String) {
-    Text(text, style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, top = 16.dp, bottom = 4.dp))
+private fun ViewTile(view: TaskView, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = Not.colors
+    Row(
+        modifier
+            .pressable(onClick, pressedScale = 0.97f)
+            .clay(if (selected) colors.clay.soft else colors.clay.raised, RoundedCornerShape(18.dp), 2.dp)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(builtInIcon(view.id), null, tint = if (selected) colors.accentInk else colors.inkMuted)
+        Text(view.title, style = if (selected) Not.type.bodyStrong else Not.type.body, color = colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
+        if (view.openCount > 0u) Text(view.openCount.toString(), style = Not.type.label, color = colors.inkFaint)
+    }
 }
 
 fun builtInIcon(id: String): Int = when (id) {
@@ -970,8 +1041,8 @@ internal fun ListRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .pressable(onClick, pressedScale = 0.98f)
+            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .heightIn(min = 52.dp)
             .padding(start = 14.dp, end = if (menu != null) 2.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -989,9 +1060,6 @@ internal fun ListRow(
         menu?.invoke()
     }
 }
-
-/** Keeps a row's count in line with the rows that have a menu. */
-private val NoMenu: @Composable () -> Unit = { Spacer(Modifier.size(44.dp)) }
 
 @Composable
 private fun ListMenu(onEdit: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
@@ -1145,8 +1213,8 @@ fun TextPromptDialog(title: String, confirm: String, onConfirm: (String) -> Unit
 /** Empty space under a task list's last row: somewhere to swipe that isn't a row. */
 private val SWIPE_ROOM = 96.dp
 
-/** What the Process button takes above the tab bar. */
-private val PROCESS_ROOM = 72.dp
+/** What a [FloatingButton] takes above the tab bar. */
+private val FLOATING_ROOM = 72.dp
 
 /** How far each level of subtasks is indented. */
 private val ROW_INDENT = 28.dp

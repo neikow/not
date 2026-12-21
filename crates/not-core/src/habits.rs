@@ -237,6 +237,30 @@ impl Store {
         })
     }
 
+    /// Moves a habit within a list that shows only some of them (Today): `shown` is that list's order
+    /// after the drop, `id` included. It goes right before the habit it's now above, or right after
+    /// the one before it when it's last; the habits not shown keep their places.
+    pub fn place_habit(&self, id: &str, shown: &[String]) -> Result<()> {
+        let at = shown
+            .iter()
+            .position(|s| s == id)
+            .ok_or_else(|| Error::Invalid("the habit isn't in the list it was moved in".into()))?;
+        let node = self.habit_node(id)?;
+        let next = shown.get(at + 1).map(|s| self.habit_node(s)).transpose()?;
+        let previous = at
+            .checked_sub(1)
+            .map(|i| self.habit_node(&shown[i]))
+            .transpose()?;
+        self.transact(|| {
+            match (next, previous) {
+                (Some(next), _) => self.habits.mov_before(node, next)?,
+                (None, Some(previous)) => self.habits.mov_after(node, previous)?,
+                (None, None) => {}
+            }
+            Ok(())
+        })
+    }
+
     /// Hides the habit; its check-ins stay, so undo brings it back whole.
     pub fn delete_habit(&self, id: &str) -> Result<()> {
         let id = self.habit_node(id)?;
