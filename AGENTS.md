@@ -146,8 +146,8 @@ A tag that isn't on `main`, or isn't `vMAJOR.MINOR.PATCH`, fails before anything
 ## Server deploy (ghcr, Portainer)
 
 With a release (after it's published), CI's `server-image` job builds the Dockerfile and pushes
-`ghcr.io/neikow/not-server:latest` and `:X.Y.Z`, then POSTs the Portainer stack webhook
-(`PORTAINER_WEBHOOK_URL` secret; skipped with a warning if unset). Pushes to `main` don't deploy.
+`ghcr.io/neikow/not-server:latest` and `:X.Y.Z`. CI doesn't touch the server: to
+update it, re-pull the image and redeploy the stack in Portainer by hand.
 The stack is `deploy/portainer-stack.yml`: no published ports, joins the external `nginx` network,
 and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` with WebSockets on.
 `NOT_DB_KEY` lives in the stack's environment in Portainer; keep a copy with the backups.
