@@ -980,8 +980,8 @@ private fun ViewTile(view: TaskView, selected: Boolean, onClick: () -> Unit, mod
     val colors = Not.colors
     Row(
         modifier
-            .clay(if (selected) colors.clay.soft else colors.clay.raised, RoundedCornerShape(18.dp), 2.dp)
             .pressable(onClick, pressedScale = 0.97f)
+            .clay(if (selected) colors.clay.soft else colors.clay.raised, RoundedCornerShape(18.dp), 2.dp)
             .heightIn(min = 52.dp)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1041,8 +1041,8 @@ internal fun ListRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .pressable(onClick, pressedScale = 0.98f)
+            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .heightIn(min = 52.dp)
             .padding(start = 14.dp, end = if (menu != null) 2.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,

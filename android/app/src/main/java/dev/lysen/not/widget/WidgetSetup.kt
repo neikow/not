@@ -390,8 +390,8 @@ private fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
     val colors = Not.colors
     val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
     Box(
-        Modifier.heightIn(min = 38.dp).clay(clay, CircleShape, ButtonDepth)
-            .pressable(onClick, role = Role.RadioButton, pressedScale = 0.94f)
+        Modifier.heightIn(min = 38.dp).pressable(onClick, role = Role.RadioButton, pressedScale = 0.94f)
+            .clay(clay, CircleShape, ButtonDepth)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {

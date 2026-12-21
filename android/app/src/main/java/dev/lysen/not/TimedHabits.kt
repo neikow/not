@@ -166,8 +166,8 @@ fun SwitchPill(rule: TimedRule, on: Boolean, tracked: Boolean, onSwitch: () -> U
     Row(
         modifier
             .height(if (large) 52.dp else 40.dp)
-            .clay(clay, CircleShape, ButtonDepth)
             .pressable(onSwitch, pressedScale = 0.94f, onLongClick = onLongPress, onLongClickLabel = "It happened earlier")
+            .clay(clay, CircleShape, ButtonDepth)
             .padding(horizontal = if (large) 22.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -578,8 +578,8 @@ private fun ChoicePills(options: List<String>, selected: Int, onSelect: (Int) ->
             val on = i == selected
             val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
             Box(
-                Modifier.weight(1f).height(40.dp).clay(clay, CircleShape, ButtonDepth)
-                    .pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f),
+                Modifier.weight(1f).height(40.dp).pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f)
+                    .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, style = Not.type.label, color = if (on) colors.onAccent else colors.inkMuted, maxLines = 1)

@@ -438,8 +438,8 @@ fun DangerRow(icon: Int, text: String, onClick: () -> Unit, modifier: Modifier =
     Row(
         modifier
             .fillMaxWidth()
-            .clay(Not.colors.clay.danger, CircleShape, ButtonDepth)
             .pressable(onClick, pressedScale = 0.98f)
+            .clay(Not.colors.clay.danger, CircleShape, ButtonDepth)
             .heightIn(min = 48.dp)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

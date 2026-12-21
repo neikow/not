@@ -101,6 +101,7 @@ fun Icon(icon: Int, contentDescription: String?, modifier: Modifier = Modifier, 
 
 /**
  * Tap feedback for the whole app: a quick spring squeeze instead of a ripple, and a light tick.
+ * Put it before what paints the shape ([clay], a background): it squeezes only what comes after it.
  */
 fun Modifier.pressable(
     onClick: () -> Unit,
@@ -151,9 +152,9 @@ fun IconButton(
     Box(
         modifier
             .size(44.dp)
+            .pressable(onClick, pressedScale = 0.88f, onClickLabel = contentDescription)
             .clip(CircleShape)
-            .background(background)
-            .pressable(onClick, pressedScale = 0.88f, onClickLabel = contentDescription),
+            .background(background),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription, tint = tint)
@@ -181,6 +182,7 @@ fun Button(
     Row(
         modifier
             .defaultMinSize(minHeight = 44.dp)
+            .pressable(onClick, enabled = enabled)
             .then(
                 when {
                     clay == null -> Modifier.clip(CircleShape)
@@ -189,7 +191,6 @@ fun Button(
                     else -> Modifier.clay(clay, CircleShape, ButtonDepth)
                 },
             )
-            .pressable(onClick, enabled = enabled)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

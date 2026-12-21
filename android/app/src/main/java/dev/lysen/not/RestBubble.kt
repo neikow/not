@@ -109,8 +109,8 @@ fun RestBubble(timer: RestTimer, bottomInset: Dp, onOpen: () -> Unit) {
                         }
                     }
                 }
-                .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
                 .pressable(onOpen, pressedScale = 0.92f, onClickLabel = "Back to the workout")
+                .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
                 .semantics { contentDescription = "Resting, ${RestTimer.format(left)} left" },
             contentAlignment = Alignment.Center,
         ) {

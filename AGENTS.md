@@ -170,6 +170,8 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   a moment while switching pages, crashes the app ("already contains an item … SwiftUI.search").
 - Mac editor uses TextKit 1 (`usingTextLayoutManager: false`): asking a TextKit 2 view for
   `layoutManager` blanks the text.
+- Compose: `.pressable(…)` goes before `.clay(…)` or a background. After it, only the button's words
+  shrink when pressed (`PressedStateTest` checks).
 - Compose `OutputTransformation` paragraph styles: leave out the trailing `\n` (with it, the paragraph
   gets a second, empty line of the same height) and use `LineHeightStyle.Trim.None`.
 - Dev hooks — Android intent extras (pairing, demo data, pinning widgets) and Mac launch args

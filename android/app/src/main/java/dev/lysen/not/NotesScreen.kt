@@ -316,8 +316,8 @@ private fun FolderRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .pressable(onClick, pressedScale = 0.98f)
+            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .heightIn(min = 52.dp)
             .padding(start = (14 + 20 * depth).dp, end = if (menu != null) 2.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -399,8 +399,8 @@ internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: In
     }
     Row(
         Modifier
-            .then(if (quiet) Modifier.clip(CircleShape) else Modifier.clay(clay, CircleShape, ButtonDepth))
             .pressable(onClick, pressedScale = 0.94f, onLongClick = onHold, onLongClickLabel = if (onHold != null) "Folder options" else null)
+            .then(if (quiet) Modifier.clip(CircleShape) else Modifier.clay(clay, CircleShape, ButtonDepth))
             .heightIn(min = 40.dp)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -542,11 +542,11 @@ private fun MoveSheet(note: NoteSummary, folders: List<Folder>, viewModel: Notes
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .then(if (current) Modifier.clay(Not.colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                         .pressable({
                             viewModel.move(note, folder?.id)
                             close()
                         }, pressedScale = 0.98f)
+                        .then(if (current) Modifier.clay(Not.colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                         .heightIn(min = 52.dp)
                         .padding(start = (14 + 20 * (folder?.depth?.toInt() ?: 0)).dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -671,8 +671,8 @@ private fun FormatBar(editor: TextFieldState, checklist: NoteChecklist?, onMakeT
                 Row(
                     Modifier
                         .padding(end = 4.dp)
-                        .clay(Not.colors.clay.soft, CircleShape, 2.dp)
                         .pressable(onMakeTasks, pressedScale = 0.95f, onClickLabel = "Make tasks of the checklist")
+                        .clay(Not.colors.clay.soft, CircleShape, 2.dp)
                         .heightIn(min = 36.dp)
                         .padding(start = 10.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,

@@ -641,8 +641,8 @@ fun FloatingAddButton(label: String, onClick: () -> Unit, modifier: Modifier = M
     Box(
         modifier
             .size(64.dp)
-            .clay(colors.clay.accent, CircleShape, 4.dp, floating = colors.clay.shadow)
-            .pressable(onClick, pressedScale = 0.9f, onClickLabel = label, onLongClick = onHold, onLongClickLabel = holdLabel),
+            .pressable(onClick, pressedScale = 0.9f, onClickLabel = label, onLongClick = onHold, onLongClickLabel = holdLabel)
+            .clay(colors.clay.accent, CircleShape, 4.dp, floating = colors.clay.shadow),
         contentAlignment = Alignment.Center,
     ) {
         Icon(dev.lysen.not.R.drawable.ic_add, label, tint = colors.onAccent, size = 28.dp)

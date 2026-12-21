@@ -67,8 +67,8 @@ fun Composer(placeholder: String, onAdd: (String) -> Unit, onClose: () -> Unit, 
             Box(
                 Modifier
                     .size(36.dp)
-                    .clay(if (draft.isNotBlank()) colors.clay.accent else colors.clay.well, CircleShape, 2.dp)
-                    .pressable(::submit, enabled = draft.isNotBlank()),
+                    .pressable(::submit, enabled = draft.isNotBlank())
+                    .clay(if (draft.isNotBlank()) colors.clay.accent else colors.clay.well, CircleShape, 2.dp),
                 contentAlignment = Alignment.Center,
             ) { Icon(dev.lysen.not.R.drawable.ic_arrow_up, "Add", tint = if (draft.isNotBlank()) colors.onAccent else colors.inkFaint, size = 20.dp) }
         },
