@@ -53,6 +53,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -385,6 +387,8 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnSc
                     .clay(colors.clay.menu, shape, depth = 0.75.dp)
                     .widthIn(min = 196.dp, max = 280.dp)
                     .width(IntrinsicSize.Max)
+                    // Only when the screen is too short for all of it.
+                    .verticalScroll(rememberScrollState())
                     .padding(vertical = 6.dp),
                 content = content,
             )

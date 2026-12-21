@@ -292,7 +292,6 @@ class ScreensTest {
             }
         }
         compose.onNodeWithText("Book flights").performTouchInput { longClick() }
-        compose.onNodeWithText("Next week").assertIsDisplayed()
         compose.onNodeWithText("Delete").assertIsDisplayed()
         compose.onNodeWithText("Tomorrow").performClick()
         val tomorrow = java.time.LocalDate.parse(today()).plusDays(1).toString()
@@ -300,8 +299,62 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Book flights").performTouchInput { longClick() }
         compose.waitForIdle()
+        // The other days are one step further, in the same menu.
+        compose.onNodeWithText("Another day…").performClick()
+        compose.onNodeWithText("Next week").assertIsDisplayed()
         compose.onAllNodesWithText("Someday").onLast().performClick()
         compose.waitUntil(5_000) { store.taskById(id).someday }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun whatSlippedComesToTodayFromTheFloatingButton() {
+        val store = app.store
+        val yesterday = java.time.LocalDate.parse(today()).minusDays(1).toString()
+        val ids = listOf("Book flights", "Call the bank").map { title -> store.addTask(INBOX_ID, title, yesterday).also { store.reschedule(listOf(it), yesterday) } }
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(dev.lysen.not.TODAY_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.onNodeWithText("Move 2 to today").performClick()
+        compose.waitUntil(5_000) { ids.all { store.taskById(it).start == today() } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Move 2 to today").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun holdingATimedHabitSwitchesItAWhileBack() {
+        val store = app.store
+        val id = store.createTimedHabit("Wear retainer", 120u, everyDay(), TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u))
+        store.setHabitState(id, true, nowMs() - 5 * 3_600_000, null, nowMs())
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(dev.lysen.not.TODAY_ID)
+        val tab = MutableStateFlow<Tab?>(Tab.Tasks)
+        compose.setContent {
+            NotTheme { NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), tab, onTabShown = {}) }
+        }
+        fun on() = store.habits(today(), nowMs(), 0).first().timed?.on
+        fun since() = store.habits(today(), nowMs(), 0).first().timed!!.since!!
+        // On Today.
+        compose.onNodeWithText("Wear retainer").performTouchInput { longClick() }
+        compose.onNodeWithText("Paused since…").assertIsDisplayed()
+        compose.onNodeWithText("30 min ago").performClick()
+        compose.waitUntil(5_000) { on() == false }
+        assertEquals("half an hour back", 30.0, (nowMs() - since()) / 60_000.0, 1.0)
+        // On the Habits tab, where holding also drags: the menu, and not the habit's page.
+        tab.value = Tab.Habits
+        compose.waitForIdle()
+        compose.onNodeWithText("Wear retainer").performTouchInput { longClick() }
+        compose.onNodeWithText("5 min ago").performClick()
+        compose.waitUntil(5_000) { on() == true }
+        compose.waitForIdle()
+        assertEquals("back on five minutes ago", 5.0, (nowMs() - since()) / 60_000.0, 1.0)
+        assertTrue(compose.onAllNodesWithText("Normally").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -321,7 +374,7 @@ class ScreensTest {
         compose.onNodeWithText("Make subtask of…").performClick()
         compose.onAllNodesWithText("Plan the trip").onLast().performClick()
         compose.waitUntil(5_000) { store.taskById(flights).parentId == trip }
-        // And back out from the hold sheet.
+        // And back out from the hold menu.
         compose.waitForIdle()
         compose.onNodeWithText("Book flights").performTouchInput { longClick() }
         compose.waitForIdle()

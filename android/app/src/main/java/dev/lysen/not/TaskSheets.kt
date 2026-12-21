@@ -1,17 +1,13 @@
 package dev.lysen.not
 
-import dev.lysen.not.ui.DangerRow
-import dev.lysen.not.ui.RowGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +31,8 @@ import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.CardDialog
 import dev.lysen.not.ui.Field
+import dev.lysen.not.ui.Menu
+import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
@@ -167,59 +165,34 @@ private fun PickGroup(label: String, hint: String? = null, chips: @Composable ()
 }
 
 /**
- * Holding a task: put it off (snooze, Someday), bring it to today, change its tags, or delete it.
- * Everything confirms with Undo afterwards.
+ * Holding a task: the days it's most often moved to, the others one step further ("Another day…"),
+ * its tags and place, and Delete. Goes inside the task's row, which it opens next to. Everything
+ * confirms with Undo afterwards.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskActionsSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, onDismiss: () -> Unit) {
-    var tagging by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
-    val parent = remember(task.parentId) { task.parentId?.let(viewModel::taskById) }
-    Sheet(onDismiss) { close ->
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
-            Text(task.title, style = Not.type.title, maxLines = 2, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp))
-            Box(Modifier.padding(start = 14.dp)) { TaskMeta(task, done = task.completedAt != null) }
-            Text("Move to", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 8.dp))
-            // Every "when" as a chip, so the few other actions don't sit under a list of dates.
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                @Composable
-                fun When(icon: Int, label: String, move: () -> Unit) = Chip(icon, label, Modifier.heightIn(min = 44.dp), quiet = true, onClick = {
-                    close()
-                    move()
-                })
-                if (task.start == null || task.start!! < today()) When(R.drawable.ic_today, "Today") { viewModel.moveToToday(listOf(task)) }
-                for ((label, to) in SNOOZES) When(R.drawable.ic_snooze, label) { viewModel.snooze(listOf(task), to) }
-                if (!task.someday) When(R.drawable.ic_someday, "Someday") { viewModel.setSomeday(task) }
-            }
-            Spacer(Modifier.height(16.dp))
-            RowGroup {
-                ListRow(R.drawable.ic_tag, if (task.tags.isEmpty()) "Add tags" else task.tags.joinToString(" ") { "#$it" }, onClick = { tagging = true })
-                ListRow(R.drawable.ic_indent, "Make subtask of…", onClick = { picking = true })
-                parent?.let { p ->
-                    ListRow(R.drawable.ic_outdent, "Move out of “${p.title}”", onClick = {
-                        close()
-                        viewModel.moveOut(task)
-                    })
-                }
-            }
-            DangerRow(R.drawable.ic_delete, "Delete", onClick = {
-                close()
-                viewModel.delete(task)
-            }, modifier = Modifier.padding(top = 14.dp))
-        }
-    }
-    if (tagging) TagsDialog(task.tags, state, onSave = { viewModel.setTags(task.id, it) }, onDismiss = { tagging = false })
-    if (picking) {
-        ParentPicker(task, state, viewModel, onPick = { picked ->
-            picking = false
+fun TaskMenu(task: TaskItem, open: Boolean, viewModel: TasksViewModel, onTags: () -> Unit, onSubtask: () -> Unit, onDismiss: () -> Unit) {
+    Menu(open, onDismiss) {
+        // Forgotten when the menu closes: it opens on the first choices again.
+        var otherDays by remember { mutableStateOf(false) }
+        val parent = remember(task.parentId) { task.parentId?.let(viewModel::taskById) }
+
+        @Composable
+        fun Item(icon: Int, label: String, danger: Boolean = false, act: () -> Unit) = MenuItem(label, icon = icon, danger = danger, onClick = {
             onDismiss()
-            viewModel.nest(task, picked.id, null, say = true)
-        }, onDismiss = { picking = false })
+            act()
+        })
+        if (otherDays) {
+            for ((label, to) in SNOOZES) if (to != Snooze.TOMORROW) Item(R.drawable.ic_snooze, label) { viewModel.snooze(listOf(task), to) }
+            if (!task.someday) Item(R.drawable.ic_someday, "Someday") { viewModel.setSomeday(task) }
+        } else {
+            if (task.start == null || task.start!! < today()) Item(R.drawable.ic_today, "Today") { viewModel.moveToToday(listOf(task)) }
+            Item(R.drawable.ic_snooze, "Tomorrow") { viewModel.snooze(listOf(task), Snooze.TOMORROW) }
+            MenuItem("Another day…", icon = R.drawable.ic_calendar, onClick = { otherDays = true })
+            Item(R.drawable.ic_tag, "Tags…", act = onTags)
+            Item(R.drawable.ic_indent, "Make subtask of…", act = onSubtask)
+            parent?.let { Item(R.drawable.ic_outdent, "Move out of “${it.title}”") { viewModel.moveOut(task) } }
+            Item(R.drawable.ic_delete, "Delete", danger = true) { viewModel.delete(task) }
+        }
     }
 }
 

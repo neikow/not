@@ -171,6 +171,12 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         run { store.toggleHabit(id, today()) }
     }
 
+    /** A timed habit has been [on] since [from] (backdating a switch). */
+    fun switchHabitSince(id: String, on: Boolean, from: Long) {
+        run { store.setHabitState(id, on, from.coerceAtMost(nowMs()), null, nowMs()) }
+        app.timedAlerts.refresh()
+    }
+
     fun logHabit(id: String, delta: Long) {
         run { store.logHabit(id, today(), delta) }
     }

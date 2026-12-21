@@ -113,6 +113,8 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
             if (toasts.show(stateName(rule, switched.on), action = "Earlier?")) earlier = switched
         }
     }
+    // The timed habit held without dragging: its menu is open.
+    var held by remember { mutableStateOf<String?>(null) }
     AddAction("New habit", enabled = !composing) { composing = true }
 
     val listState = rememberLazyListState()
@@ -144,10 +146,19 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
                     .reorderable(reorder, summary, summary.habit.id) {
                         reorder.start(summary, canSwap = { true }, onDrop = { order ->
                             viewModel.move(summary.habit.id, order.indexOfFirst { it.habit.id == summary.habit.id })
-                        })
+                        }, onHold = { if (summary.habit.isTimed && state.isToday) held = summary.habit.id })
                     }
                 if (summary.habit.isTimed) {
-                    TimedRow(summary, state, viewModel, onEarlier = { on -> earlier = Switched(summary.habit.id, on) }, modifier)
+                    TimedRow(
+                        summary,
+                        state,
+                        viewModel,
+                        onEarlier = { on -> earlier = Switched(summary.habit.id, on) },
+                        menu = held == summary.habit.id,
+                        onMenu = { held = if (it) summary.habit.id else null },
+                        wasHeld = { state.isToday && reorder.consumeHold(summary.habit.id) },
+                        modifier,
+                    )
                 } else {
                     HabitRow(summary, state.day, viewModel, modifier)
                 }
