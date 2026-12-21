@@ -2,6 +2,7 @@ package dev.lysen.not
 
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import dev.lysen.not.widget.ADD_BUTTON_SIZE
 import dev.lysen.not.widget.HabitsOptions
 import dev.lysen.not.widget.LOOK_BACKGROUND
 import dev.lysen.not.widget.LOOK_HEADER
@@ -16,6 +17,7 @@ import dev.lysen.not.widget.WidgetLook
 import dev.lysen.not.widget.WidgetTheme
 import dev.lysen.not.widget.asLook
 import dev.lysen.not.widget.asPreferences
+import dev.lysen.not.widget.headerHeight
 import dev.lysen.not.widget.isOn
 import dev.lysen.not.widget.lookOver
 import dev.lysen.not.widget.setOverride
@@ -51,6 +53,13 @@ class WidgetSettingsTest {
     @Test
     fun defaultsRoundTripThroughPreferences() {
         assertEquals(defaults, defaults.asPreferences().asLook())
+    }
+
+    @Test
+    fun theHeaderIsNeverShorterThanItsButton() {
+        for (density in WidgetDensity.entries) {
+            assertTrue("$density clips the + button", headerHeight(density) >= ADD_BUTTON_SIZE)
+        }
     }
 
     @Test
