@@ -1,5 +1,7 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
+import androidx.compose.ui.text.font.FontWeight
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -219,14 +221,14 @@ private fun tokenLabel(token: ParsedToken, parsed: ParsedTask): Pair<Int, String
     TokenKind.TAG -> R.drawable.ic_tag to token.text.trimStart('#').lowercase()
 }
 
+/** A small pill for one fact; [quiet] ones aren't set yet. */
 @Composable
-fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? = null, background: Color? = null, onClick: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? = null, quiet: Boolean = false, onClick: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     val colors = Not.colors
-    val ink = tint ?: colors.accentInk
+    val ink = tint ?: if (quiet) colors.inkMuted else colors.accentInk
     Row(
         modifier
-            .clip(CircleShape)
-            .background(background ?: colors.accentSoft)
+            .clay(if (quiet) colors.clay.raised else colors.clay.soft, CircleShape, 2.dp)
             .then(if (onClick != null) Modifier.pressable(onClick, pressedScale = 0.96f) else Modifier)
             .heightIn(min = 32.dp)
             .padding(start = 10.dp, end = if (onRemove != null) 4.dp else 12.dp),
@@ -234,7 +236,7 @@ fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? =
     ) {
         Icon(icon, null, tint = ink, size = 16.dp)
         Spacer(Modifier.width(6.dp))
-        Text(label, style = Not.type.caption.merge(color = ink), maxLines = 1)
+        Text(label, style = Not.type.caption.merge(fontWeight = FontWeight.Medium), color = colors.ink, maxLines = 1)
         if (onRemove != null) {
             Box(Modifier.size(28.dp).clip(CircleShape).pressable(onRemove, onClickLabel = "Keep “$label” as text"), contentAlignment = Alignment.Center) {
                 Icon(R.drawable.ic_close, "Keep as text", tint = ink.copy(alpha = 0.7f), size = 14.dp)
@@ -270,9 +272,7 @@ fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (Stri
         modifier
             .padding(horizontal = 12.dp)
             .fillMaxWidth()
-            .shadow(14.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.14f), spotColor = Color.Black.copy(alpha = 0.14f))
-            .clip(RoundedCornerShape(24.dp))
-            .background(colors.surface)
+            .clay(colors.clay.card, RoundedCornerShape(24.dp), floating = colors.clay.shadow)
             .padding(8.dp),
     ) {
         TaskDraftField(
@@ -289,8 +289,7 @@ fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (Stri
                 Box(
                     Modifier
                         .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (ready) colors.accent else colors.sunken)
+                        .clay(if (ready) colors.clay.accent else colors.clay.well, CircleShape, 2.dp)
                         .pressable(::submit, enabled = ready),
                     contentAlignment = Alignment.Center,
                 ) { Icon(R.drawable.ic_arrow_up, "Add", tint = if (ready) colors.onAccent else colors.inkFaint, size = 20.dp) }

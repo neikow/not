@@ -1,10 +1,21 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -62,6 +73,10 @@ class ReorderState<T>(
     /** The row whose long press just ended: the tap its release makes isn't a tap. */
     private var heldKey: Any? = null
     private var scroller: Job? = null
+    /** The row just let go of, gliding from where the finger left it to its place. */
+    private var settlingKey: Any? by mutableStateOf(null)
+    private var settlingBy by mutableFloatStateOf(0f)
+    private var settling: Job? = null
 
     private class Session<T>(
         val canSwap: (T) -> Boolean,
@@ -78,7 +93,15 @@ class ReorderState<T>(
      */
     class Nest<T>(val indent: Float, val onLevel: () -> Unit, val onNest: (List<T>, Int) -> Unit)
 
-    internal fun update(source: List<T>) {
+    /**
+     * Takes the store's rows while composing, not after: a frame showing the old ones next to
+     * what else the store now lists (a completed task under Completed) has one key twice.
+     */
+    internal fun sync(source: List<T>) {
+        if (this.source != source) update(source)
+    }
+
+    private fun update(source: List<T>) {
         this.source = source
         // Mid-drag the local order stays, minus rows the store no longer shows here (completed or
         // deleted meanwhile, e.g. by sync): showing one would give the list a key twice.
@@ -119,6 +142,8 @@ class ReorderState<T>(
     ) {
         val key = keyOf(item)
         val info = find(key) ?: return
+        settling?.cancel()
+        settlingKey = null
         local = shown
         items = shown
         draggingKey = key
@@ -177,6 +202,7 @@ class ReorderState<T>(
         val changed = order.map(keyOf) != source.map(keyOf)
         val releveled = s.nest != null && targetDepth != startDepth
         val ended = draggingKey
+        glide(ended)
         draggingKey = null
         session = null
         scroller?.cancel()
@@ -199,8 +225,19 @@ class ReorderState<T>(
         }
     }
 
+    private fun glide(key: Any?) {
+        val from = key?.let(::translation) ?: return
+        settlingKey = key
+        settlingBy = from
+        settling = scope.launch {
+            animate(from, 0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { value, _ -> settlingBy = value }
+            settlingKey = null
+        }
+    }
+
     /** How far to draw the dragged row from where the list placed it. */
     internal fun translation(key: Any): Float {
+        if (settlingKey == key) return settlingBy
         if (draggingKey != key) return 0f
         val info = find(key) ?: return 0f
         return visualTop - info.offset
@@ -275,9 +312,7 @@ fun <T> rememberReorderState(listState: LazyListState, source: List<T>, keyOf: (
     val scope = rememberCoroutineScope()
     val edge = with(LocalDensity.current) { 72.dp.toPx() }
     val state = remember(listState) { ReorderState(listState, scope, edge, keyOf) }
-    // Before the first frame too, so the list never shows empty.
-    if (state.items.isEmpty() && source.isNotEmpty() && state.draggingKey == null) state.update(source)
-    LaunchedEffect(state, source) { state.update(source) }
+    state.sync(source)
     return state
 }
 
@@ -306,12 +341,21 @@ fun <T> Modifier.reorderHandle(state: ReorderState<T>, key: Any, onStart: () -> 
     }
 }
 
+/** A dragged row's card: rows reach both screen edges, it stays clear of them. */
+private object LiftedShape : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val inset = with(density) { 10.dp.toPx() }
+        val radius = with(density) { 18.dp.toPx() }
+        return Outline.Rounded(RoundRect(inset, 0f, size.width - inset, size.height, CornerRadius(radius)))
+    }
+}
+
 /**
  * Makes a row draggable after a long press; [onStart] calls [ReorderState.start]. Draws the dragged
  * row lifted above the others. Use in place of `animateItem()` (which it applies to other rows).
  */
 @Composable
-fun <T> Modifier.reorderable(state: ReorderState<T>, item: T, key: Any, enabled: Boolean = true, onStart: () -> Unit): Modifier {
+fun <T> Modifier.reorderable(state: ReorderState<T>, item: T, key: Any, enabled: Boolean = true, lift: Boolean = true, onStart: () -> Unit): Modifier {
     val haptics = LocalHapticFeedback.current
     // The gesture outlives recompositions: start from the row as it is now, not as first drawn.
     val start by rememberUpdatedState(onStart)
@@ -330,17 +374,22 @@ fun <T> Modifier.reorderable(state: ReorderState<T>, item: T, key: Any, enabled:
             onDragCancel = { state.end() },
         )
     }
+    // Picking up and letting go ease in and out.
+    val lifted by animateFloatAsState(if (dragging) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "lift")
+    val sideways by animateFloatAsState(state.translationX(key), if (dragging) spring(stiffness = Spring.StiffnessMedium) else snap(), label = "level")
+    val clay = Not.colors.clay
     return this
-        .then(if (dragging) Modifier.zIndex(1f) else Modifier)
+        .then(if (dragging || lifted > 0f) Modifier.zIndex(1f) else Modifier)
         .graphicsLayer {
             translationY = state.translation(key)
-            translationX = state.translationX(key)
-            if (state.draggingKey == key) {
-                scaleX = 1.02f
-                scaleY = 1.02f
-                shadowElevation = 12.dp.toPx()
-                shape = RoundedCornerShape(18.dp)
-            }
+            translationX = sideways
+            scaleX = 1f + 0.02f * lifted
+            scaleY = 1f + 0.02f * lifted
         }
         .then(gesture)
+        // Rows are see-through: a dragged one becomes a card, so what it passes doesn't show in it.
+        .then(
+            if (!lift || lifted <= 0.01f) Modifier
+            else Modifier.clay(clay.menu.faded(lifted.coerceAtMost(1f)), LiftedShape, floating = clay.shadow.faded(lifted.coerceAtMost(1f))),
+        )
 }

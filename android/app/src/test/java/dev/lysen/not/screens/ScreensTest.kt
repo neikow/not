@@ -6,7 +6,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -102,6 +104,69 @@ class ScreensTest {
         compose.onNodeWithText("Resume").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Pause").fetchSemanticsNodes().isNotEmpty() }
         assertEquals("on now, in the store too", true, store.habits(today(), nowMs(), 0).first().timed?.on)
+    }
+
+    @Test
+    fun tappingAPausedTimedHabitsRingResumesIt() {
+        val store = app.store
+        val id = store.createTimedHabit("Wear retainer", 120u, everyDay(), TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u))
+        val now = nowMs()
+        store.setHabitState(id, true, now - 5 * 3_600_000, null, now)
+        store.setHabitState(id, false, now - 25 * 60_000, null, now)
+        showApp(Tab.Habits)
+
+        compose.onNodeWithContentDescription("Paused", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Resume Wear retainer").performClick()
+        compose.waitUntil(5_000) { store.habits(today(), nowMs(), 0).first().timed?.on == true }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Paused", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun completingATaskWhileCompletedOnesShowMovesItThere() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val done = store.addTask(INBOX_ID, "Buy milk", today())
+        store.setCompleted(done, true, today())
+        store.addTask(INBOX_ID, "Write release notes", today())
+        store.addTask(INBOX_ID, "Call the bank", today())
+        val tasks = TasksViewModel(app)
+        tasks.select(INBOX_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Completed").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Completed").performClick()
+        compose.onNodeWithText("Buy milk").assertIsDisplayed()
+
+        // One key can't be in the list twice, not even for a frame: that crashes.
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.waitUntil(5_000) { store.viewOutline(INBOX_ID, today()).open.size == 1 }
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithText("Write release notes").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun processIsOfferedInTheInboxOnlyWhileItHasTasks() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val id = store.addTask(INBOX_ID, "Call the bank", today())
+        val tasks = TasksViewModel(app)
+        tasks.select(INBOX_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Process").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Process").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Process Inbox").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(5_000) { store.viewOutline(INBOX_ID, today()).open.none { it.task.id == id } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Process").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
@@ -280,6 +345,30 @@ class ScreensTest {
         // Inside the workout its own timer shows, not the bubble.
         assertTrue(compose.onAllNodesWithContentDescription("Resting", substring = true).fetchSemanticsNodes().isEmpty())
         app.restTimer.stop()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aFinishedExerciseFoldsItsSetsAwayAndUntickingBringsThemBack() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val id = store.createWorkout("2026-11-08", "Pull")
+        store.addExercise(id, "Row", "E 18kg x 10\n26kg x 10 x 2\n26kg x 8\nfelt strong")
+        store.addExercise(id, "Curl", "")
+        val workouts = WorkoutsViewModel(app)
+        workouts.open(id)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("8 reps").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription("Mark done").onFirst().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("8 reps").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("felt strong").assertIsDisplayed()
+        compose.onNodeWithText("1 of 2").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Mark not done").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("8 reps").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

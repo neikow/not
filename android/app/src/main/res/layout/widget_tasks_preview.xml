@@ -3,7 +3,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_preview_background"
+    android:background="@drawable/widget_clay_card"
     android:orientation="vertical"
     android:paddingHorizontal="16dp"
     android:paddingVertical="8dp">
@@ -38,7 +38,7 @@
         <ImageView
             android:layout_width="34dp"
             android:layout_height="34dp"
-            android:background="@drawable/widget_preview_add"
+            android:background="@drawable/widget_clay_accent"
             android:importantForAccessibility="no"
             android:padding="7dp"
             android:src="@drawable/ic_add"

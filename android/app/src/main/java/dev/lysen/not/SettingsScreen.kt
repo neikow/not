@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.key
@@ -572,8 +573,7 @@ private fun Card(content: @Composable ColumnScope.() -> Unit) {
             .padding(horizontal = 16.dp)
             .padding(top = 8.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Not.colors.surface),
+            .clay(Not.colors.clay.card, RoundedCornerShape(24.dp)),
         content = content,
     )
 }
@@ -585,8 +585,7 @@ private fun Section(title: String?, padded: Boolean = true, content: @Composable
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Not.colors.surface)
+                .clay(Not.colors.clay.card, RoundedCornerShape(24.dp))
                 .padding(if (padded) 20.dp else 0.dp),
             verticalArrangement = if (padded) Arrangement.spacedBy(12.dp) else Arrangement.Top,
             content = content,
@@ -814,7 +813,7 @@ private fun LazyListScope.trashPage(toasts: ToastState) {
                         },
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().background(colors.background).heightIn(min = 60.dp).padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {

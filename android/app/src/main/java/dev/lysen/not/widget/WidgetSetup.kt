@@ -1,5 +1,9 @@
 package dev.lysen.not.widget
 
+import dev.lysen.not.ui.page
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.animateClay
+import dev.lysen.not.ui.clay
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
@@ -237,7 +241,7 @@ private fun WidgetSetupScreen(
     }
     val colors = Not.colors
 
-    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().page(colors).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button("Cancel", onCancel, kind = ButtonKind.Quiet)
             Text(kind.title, style = Not.type.heading, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -384,9 +388,9 @@ fun ChoiceRow(label: String, options: List<Pair<String, String>>, selected: Stri
 @Composable
 private fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
     val colors = Not.colors
-    val bg by animateColorAsState(if (on) colors.accent else colors.sunken, label = "pill")
+    val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
     Box(
-        Modifier.heightIn(min = 38.dp).clip(CircleShape).background(bg)
+        Modifier.heightIn(min = 38.dp).clay(clay, CircleShape, ButtonDepth)
             .pressable(onClick, role = Role.RadioButton, pressedScale = 0.94f)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
@@ -420,7 +424,7 @@ private fun SizeGallery(kind: WidgetKind) {
         "4×3" to DpSize(330.dp, 270.dp),
     )
     Column(
-        Modifier.fillMaxSize().background(Not.colors.background).statusBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp),
+        Modifier.fillMaxSize().page(Not.colors).statusBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         sizes.forEach { (label, size) ->

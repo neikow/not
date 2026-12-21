@@ -1,6 +1,9 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.DangerRow
+import dev.lysen.not.ui.RowGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -97,39 +100,43 @@ fun TaskActionsSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, 
     Sheet(onDismiss) { close ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             Text(task.title, style = Not.type.title, maxLines = 2, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp))
-            TaskMeta(task, done = task.completedAt != null)
+            Box(Modifier.padding(start = 14.dp)) { TaskMeta(task, done = task.completedAt != null) }
             Text("Snooze", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
-            for ((label, to) in SNOOZES) {
-                ListRow(R.drawable.ic_snooze, label, onClick = {
-                    close()
-                    viewModel.snooze(listOf(task), to)
-                })
+            RowGroup {
+                for ((label, to) in SNOOZES) {
+                    ListRow(R.drawable.ic_snooze, label, onClick = {
+                        close()
+                        viewModel.snooze(listOf(task), to)
+                    })
+                }
             }
-            if (task.start == null || task.start!! < today()) {
-                ListRow(R.drawable.ic_today, "Today", onClick = {
-                    close()
-                    viewModel.moveToToday(listOf(task))
-                })
+            Spacer(Modifier.height(14.dp))
+            RowGroup {
+                if (task.start == null || task.start!! < today()) {
+                    ListRow(R.drawable.ic_today, "Today", onClick = {
+                        close()
+                        viewModel.moveToToday(listOf(task))
+                    })
+                }
+                if (!task.someday) {
+                    ListRow(R.drawable.ic_someday, "Someday", onClick = {
+                        close()
+                        viewModel.setSomeday(task)
+                    })
+                }
+                ListRow(R.drawable.ic_indent, "Make subtask of…", onClick = { picking = true })
+                parent?.let { p ->
+                    ListRow(R.drawable.ic_outdent, "Move out of “${p.title}”", onClick = {
+                        close()
+                        viewModel.moveOut(task)
+                    })
+                }
+                ListRow(R.drawable.ic_tag, if (task.tags.isEmpty()) "Add tags" else task.tags.joinToString(" ") { "#$it" }, onClick = { tagging = true })
             }
-            if (!task.someday) {
-                ListRow(R.drawable.ic_someday, "Someday", onClick = {
-                    close()
-                    viewModel.setSomeday(task)
-                })
-            }
-            Spacer(Modifier.height(8.dp))
-            ListRow(R.drawable.ic_indent, "Make subtask of…", onClick = { picking = true })
-            parent?.let { p ->
-                ListRow(R.drawable.ic_outdent, "Move out of “${p.title}”", onClick = {
-                    close()
-                    viewModel.moveOut(task)
-                })
-            }
-            ListRow(R.drawable.ic_tag, if (task.tags.isEmpty()) "Add tags" else task.tags.joinToString(" ") { "#$it" }, onClick = { tagging = true })
-            ListRow(R.drawable.ic_delete, "Delete", onClick = {
+            DangerRow(R.drawable.ic_delete, "Delete", onClick = {
                 close()
                 viewModel.delete(task)
-            })
+            }, modifier = Modifier.padding(top = 14.dp))
         }
     }
     if (tagging) TagsDialog(task.tags, state, onSave = { viewModel.setTags(task.id, it) }, onDismiss = { tagging = false })
@@ -227,8 +234,7 @@ fun TagsDialog(current: List<String>, state: UiState, onSave: (List<String>) -> 
                 Chip(
                     R.drawable.ic_tag,
                     tag,
-                    tint = if (on) null else Not.colors.inkMuted,
-                    background = if (on) null else Not.colors.sunken,
+                    quiet = !on,
                     onClick = { chosen = if (on) chosen - tag else chosen + tag },
                 )
             }

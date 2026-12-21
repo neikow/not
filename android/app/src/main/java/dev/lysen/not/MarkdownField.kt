@@ -69,7 +69,7 @@ import androidx.compose.ui.unit.sp
 import dev.lysen.not.core.MarkdownSpan
 import dev.lysen.not.core.MarkdownStyle
 import dev.lysen.not.core.markdownSpans
-import dev.lysen.not.ui.Bricolage
+import dev.lysen.not.ui.DmSans
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.NotColors
 
@@ -374,7 +374,7 @@ private class MarkdownStyling(
 
     private fun style(style: MarkdownStyle): SpanStyle = when (style) {
         is MarkdownStyle.Heading -> SpanStyle(
-            fontFamily = Bricolage,
+            fontFamily = DmSans,
             fontSize = when (style.level.toInt()) {
                 1 -> 26.sp
                 2 -> 21.sp
@@ -395,7 +395,7 @@ private class MarkdownStyling(
 }
 
 /** How a note's first line, its title, reads. */
-private val TitleStyle = TextStyle(fontFamily = Bricolage, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, lineHeight = 36.sp)
+private val TitleStyle = TextStyle(fontFamily = DmSans, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, lineHeight = 36.sp)
 
 /** "01/09/2026": what an untitled note is called when Return is pressed on its title. */
 private fun todayTitle(): String =

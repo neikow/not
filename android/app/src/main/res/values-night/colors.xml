@@ -2,10 +2,18 @@
 <resources>
     <!-- Behind the app before Compose draws (launch, splash). Matches ui/Theme.kt. -->
     <color name="app_background">#FF181A26</color>
-    <color name="widget_preview_background">#FF23263A</color>
     <color name="widget_preview_content">#FFECEEF5</color>
-    <color name="widget_preview_muted">#FF9CA1B6</color>
-    <color name="widget_preview_faint">#FF636881</color>
-    <color name="widget_preview_card">#FF2B2F45</color>
+    <color name="widget_preview_muted">#FFA9AFDB</color>
+    <color name="widget_preview_faint">#FF8A92C6</color>
     <color name="widget_preview_on_accent">#FF16231B</color>
+
+    <!-- Widgets' clay (drawable/widget_clay_*). -->
+    <color name="widget_card_top">#FF343B66</color>
+    <color name="widget_card_bottom">#FF2B3156</color>
+    <color name="widget_card_light">#FF4F5894</color>
+    <color name="widget_card_dark">#FF232847</color>
+    <color name="widget_raised_top">#FF444D88</color>
+    <color name="widget_raised_bottom">#FF3A427A</color>
+    <color name="widget_raised_light">#FF636DB0</color>
+    <color name="widget_raised_dark">#FF2A3059</color>
 </resources>

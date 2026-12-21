@@ -11,20 +11,34 @@ pub struct Release {
 }
 
 /// Newest first.
-pub const RELEASES: &[Release] = &[Release {
-    version: "0.2.2",
-    highlights: &[
-        "Widgets update right away when you tick something on them.",
-        "Repeating tasks with subtasks: each round is logged with its checklist, repeating subtasks no longer pile up, and dated subtasks move along.",
-        "Steadier dragging and nesting of subtasks; in Upcoming, subtasks stay under their task's day.",
-        "The web companion has Habits (check in from the browser), Workouts, search, tags and Upcoming by day.",
-        "Bring your tasks from Todoist or TickTick: Settings → Import, export and backup.",
-        "New “done” filter word: a smart list like “done #work” keeps everything you finished.",
-        "A first run that starts fresh, with a few example tasks that show the basics.",
-        "About: request a feature, report a bug, see what's new and the open-source licenses.",
-        "Settings are simpler: the Archive is now the Logbook and “done” lists.",
-    ],
-}];
+pub const RELEASES: &[Release] = &[
+    Release {
+        version: "0.3.0",
+        highlights: &[
+            "A new look on Android: soft, moulded surfaces, a new typeface, and widgets and light mode to match.",
+            "Android: pin up to three workouts above the tab bar and start them in one tap.",
+            "Android: ticking off the last exercise wraps up the workout, or offers one more. Finished exercises fold away.",
+            "Android: the rest countdown follows you around the app as a bubble, and can sit in the workout's top bar.",
+            "Android: a timed habit's ring shows whether it's on, paused or stopped; tap it to switch.",
+            "Android: menus open under what you hold, dragging is smoother, and Process sits in thumb reach in the Inbox.",
+            "Fixed on Android: a crash when completing a task while Completed was open, and the rest notification's bar starting almost full.",
+        ],
+    },
+    Release {
+        version: "0.2.2",
+        highlights: &[
+            "Widgets update right away when you tick something on them.",
+            "Repeating tasks with subtasks: each round is logged with its checklist, repeating subtasks no longer pile up, and dated subtasks move along.",
+            "Steadier dragging and nesting of subtasks; in Upcoming, subtasks stay under their task's day.",
+            "The web companion has Habits (check in from the browser), Workouts, search, tags and Upcoming by day.",
+            "Bring your tasks from Todoist or TickTick: Settings → Import, export and backup.",
+            "New “done” filter word: a smart list like “done #work” keeps everything you finished.",
+            "A first run that starts fresh, with a few example tasks that show the basics.",
+            "About: request a feature, report a bug, see what's new and the open-source licenses.",
+            "Settings are simpler: the Archive is now the Logbook and “done” lists.",
+        ],
+    },
+];
 
 /// Releases newer than `since` and no newer than `current`, newest first. Nothing when `since`
 /// is empty (a fresh install has nothing to catch up on) or a version doesn't parse.

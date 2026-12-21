@@ -59,9 +59,7 @@ fun Composer(placeholder: String, onAdd: (String) -> Unit, onClose: () -> Unit, 
         modifier = modifier
             .padding(horizontal = 12.dp)
             .fillMaxWidth()
-            .shadow(14.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.14f), spotColor = Color.Black.copy(alpha = 0.14f))
-            .clip(RoundedCornerShape(24.dp))
-            .background(colors.surface)
+            .clay(colors.clay.card, RoundedCornerShape(24.dp), floating = colors.clay.shadow)
             .padding(horizontal = 8.dp, vertical = 8.dp)
             .focusRequester(focus),
         leading = { Spacer(Modifier.width(4.dp)); RoundCheckPlaceholder() },
@@ -69,8 +67,7 @@ fun Composer(placeholder: String, onAdd: (String) -> Unit, onClose: () -> Unit, 
             Box(
                 Modifier
                     .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (draft.isNotBlank()) colors.accent else colors.sunken)
+                    .clay(if (draft.isNotBlank()) colors.clay.accent else colors.clay.well, CircleShape, 2.dp)
                     .pressable(::submit, enabled = draft.isNotBlank()),
                 contentAlignment = Alignment.Center,
             ) { Icon(dev.lysen.not.R.drawable.ic_arrow_up, "Add", tint = if (draft.isNotBlank()) colors.onAccent else colors.inkFaint, size = 20.dp) }

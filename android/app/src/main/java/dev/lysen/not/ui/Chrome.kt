@@ -1,5 +1,8 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -144,7 +147,7 @@ fun LargeTitleScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(colors.background)
+            .page(colors)
             .then(if (pull != null) Modifier.nestedScroll(pulling.connection) else Modifier)
             // The whole screen swipes, wherever nothing else takes the drag: rows with their own
             // swipe actions claim it first, and so does scrolling.
@@ -269,8 +272,29 @@ private fun ProfileButton(onClick: () -> Unit) {
             .pressable(onClick, pressedScale = 0.88f, onClickLabel = "Settings"),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(dev.lysen.not.R.drawable.ic_account_circle, "Settings", tint = colors.inkMuted, size = 30.dp)
+        Column(
+            Modifier.semantics { contentDescription = "Settings" },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.5.dp),
+        ) {
+            Box(Modifier.size(13.dp).clay(colors.clay.figure, CircleShape, 1.5.dp))
+            Box(Modifier.size(22.dp, 9.6.dp).clay(colors.clay.figure, Shoulders, 1.5.dp))
+        }
     }
+}
+
+/** The profile figure's shoulders: a lens, blunt at both ends. */
+private val Shoulders = GenericShape { size, _ ->
+    val x = size.width / 22f
+    val y = size.height / 9.6f
+    moveTo(11f * x, 0f)
+    cubicTo(14.7f * x, 0f, 18.1f * x, 1.1f * y, 21.1f * x, 2.9f * y)
+    cubicTo(22.1f * x, 3.5f * y, 22.2f * x, 4.8f * y, 21.4f * x, 5.6f * y)
+    cubicTo(18.3f * x, 8.4f * y, 14.4f * x, 9.6f * y, 11f * x, 9.6f * y)
+    cubicTo(7.6f * x, 9.6f * y, 3.7f * x, 8.4f * y, 0.6f * x, 5.6f * y)
+    cubicTo(-0.2f * x, 4.8f * y, -0.1f * x, 3.5f * y, 0.9f * x, 2.9f * y)
+    cubicTo(3.9f * x, 1.1f * y, 7.3f * x, 0f, 11f * x, 0f)
+    close()
 }
 
 /**
@@ -380,7 +404,7 @@ private fun PullHint(pull: PullAction, state: PullDown, modifier: Modifier) {
     val colors = Not.colors
     // Only crossing the line recomposes; the pull itself is read while drawing.
     val reached by remember(state) { derivedStateOf { state.reached } }
-    val bg by animateColorAsState(if (reached) colors.accent else colors.surface, label = "pull hint")
+    val clay = animateClay(if (reached) colors.clay.accent else colors.clay.floating)
     val fg = if (reached) colors.onAccent else colors.inkMuted
     Row(
         modifier
@@ -391,8 +415,7 @@ private fun PullHint(pull: PullAction, state: PullDown, modifier: Modifier) {
                 scaleX = 0.9f + 0.1f * progress
                 scaleY = scaleX
             }
-            .clip(CircleShape)
-            .background(bg)
+            .clay(clay, CircleShape)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -461,9 +484,7 @@ fun FloatingTabBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, 
     LaunchedEffect(hovered) { if (hovered != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) }
     Box(
         modifier
-            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(CircleShape)
-            .background(colors.surface)
+            .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
             .pointerInput(slot, maxX, flingSpeed) {
                 val velocity = VelocityTracker()
                 fun under(x: Float) = (x - inset - slot / 2).coerceIn(0f, maxX)
@@ -497,7 +518,7 @@ fun FloatingTabBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, 
             }
             .padding(TabBarPadding),
     ) {
-        Box(Modifier.offset { IntOffset(capsuleX.roundToInt(), 0) }.size(TabWidth, TabHeight).clip(CircleShape).background(colors.accent))
+        Box(Modifier.offset { IntOffset(capsuleX.roundToInt(), 0) }.size(TabWidth, TabHeight).clay(colors.clay.accent, CircleShape, ButtonDepth))
         Row {
             tabs.forEachIndexed { index, tab ->
                 val isSelected = index == (hovered ?: selected)
@@ -620,9 +641,7 @@ fun FloatingAddButton(label: String, onClick: () -> Unit, modifier: Modifier = M
     Box(
         modifier
             .size(64.dp)
-            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(CircleShape)
-            .background(colors.accent)
+            .clay(colors.clay.accent, CircleShape, 4.dp, floating = colors.clay.shadow)
             .pressable(onClick, pressedScale = 0.9f, onClickLabel = label, onLongClick = onHold, onLongClickLabel = holdLabel),
         contentAlignment = Alignment.Center,
     ) {

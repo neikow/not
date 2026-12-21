@@ -161,7 +161,7 @@ private fun HabitRing(summary: HabitSummary, size: androidx.compose.ui.unit.Dp) 
         Image(
             ImageProvider(if (done) R.drawable.widget_ring_done else R.drawable.widget_ring),
             contentDescription = if (done) "Done" else "Check in",
-            colorFilter = ColorFilter.tint(if (done || started) WidgetColors.accent else WidgetColors.inkFaint),
+            colorFilter = if (done) null else ColorFilter.tint(if (started) WidgetColors.accent else WidgetColors.inkFaint),
             modifier = GlanceModifier.size(size),
         )
         if (done) {
@@ -249,7 +249,7 @@ private fun WeekDots(summary: HabitSummary) {
         paint.color = when {
             met -> colors.accent
             partly -> colors.accent.copy(alpha = 0.4f)
-            else -> colors.sunken
+            else -> colors.widgetTrack
         }.toArgb()
         canvas.drawCircle(i * (dot + gap) + dot / 2, dot / 2, dot / 2, paint)
     }

@@ -1,5 +1,9 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.page
+import dev.lysen.not.ui.ringBrush
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.clay
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import dev.lysen.not.ui.OnTabGesture
@@ -204,7 +208,6 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
 private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (String) -> Unit) {
     LargeTitleScreen(
         title = "Workouts",
-        header = { WeekHeader(state) },
         // Room for the pins above the tab bar, so the last card can scroll clear of them.
         bottomPadding = LocalBottomBarHeight.current + if (state.pins.isEmpty()) 0.dp else PinBarHeight,
     ) {
@@ -215,25 +218,6 @@ private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, onPi
         }
         items(state.workouts, key = { it.id }) { w ->
             WorkoutCard(w, state.today, viewModel, onPin, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 5.dp))
-        }
-    }
-}
-
-/** "2 this week · 9 this month"; keeps its line when empty so nothing jumps. */
-@Composable
-private fun WeekHeader(state: WorkoutsState) {
-    val monday = state.today.minusDays(state.today.dayOfWeek.value - 1L)
-    val dates = state.workouts.filter { it.exerciseNames.isNotEmpty() }.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
-    val week = dates.count { !it.isBefore(monday) }
-    val month = dates.count { it.year == state.today.year && it.month == state.today.month }
-    Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(if (dates.isEmpty()) " " else "$week this week · $month this month", style = Not.type.body, color = Not.colors.inkMuted)
-        if (state.weekMuscles.isNotEmpty()) {
-            Text(
-                "Sets: " + state.weekMuscles.take(6).joinToString(" · ") { "${it.muscle} ${it.sets}" },
-                style = Not.type.caption,
-                color = Not.colors.inkFaint,
-            )
         }
     }
 }
@@ -260,8 +244,7 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(colors.surface)
+                .clay(colors.clay.card, RoundedCornerShape(24.dp))
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -423,7 +406,7 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
     LaunchedEffect(workout.id) { if (workout.exercises.isEmpty()) addFocus.requestFocus() }
 
     val restAtTop by viewModel.timer.atTop.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize().background(colors.background)) {
+    Box(Modifier.fillMaxSize().page(colors)) {
         Column(Modifier.fillMaxSize().onFocusChanged { editing = it.hasFocus }) {
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
@@ -471,7 +454,6 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                     }
                 }
             }
-            if (workout.exercises.isNotEmpty()) SessionProgress(workout.exercises)
             LazyColumn(
                 Modifier.weight(1f).imePadding(),
                 state = listState,
@@ -479,23 +461,29 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "title") {
-                    // Untitled sessions are known by their date: shown as a real title, not a hint.
-                    Field(
-                        title,
-                        { title = it },
-                        if (titleFocused) "Name this workout" else dayLabel(workout.date, state.today),
-                        style = Not.type.display,
-                        placeholderColor = if (titleFocused) colors.inkFaint else colors.ink,
-                        onDone = { viewModel.update(workout, title = title) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 6.dp)
-                            .onFocusChanged {
-                                if (titleFocused && !it.isFocused && title != workout.title) viewModel.update(workout, title = title)
-                                titleFocused = it.isFocused
-                            },
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        // Untitled sessions are known by their date: shown as a real title, not a hint.
+                        Field(
+                            title,
+                            { title = it },
+                            if (titleFocused) "Name this workout" else dayLabel(workout.date, state.today),
+                            style = Not.type.display,
+                            placeholderColor = if (titleFocused) colors.inkFaint else colors.ink,
+                            onDone = { viewModel.update(workout, title = title) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged {
+                                    if (titleFocused && !it.isFocused && title != workout.title) viewModel.update(workout, title = title)
+                                    titleFocused = it.isFocused
+                                },
+                        )
+                        // Typing a name gets the whole line.
+                        if (workout.exercises.isNotEmpty() && !titleFocused) SessionProgress(workout.exercises)
+                    }
                 }
                 itemsIndexed(reorder.items, key = { _, e -> e.id }) { index, exercise ->
                     ExerciseCard(
@@ -510,7 +498,7 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                         // Drawn lifted while dragged; only the header starts a drag, so holding a set
                         // opens that set's menu without moving the card.
                         modifier = (if (reorder.isDragging(exercise)) Modifier else Modifier.animateItem())
-                            .reorderable(reorder, exercise, exercise.id, enabled = false) {}
+                            .reorderable(reorder, exercise, exercise.id, enabled = false, lift = false) {}
                             .padding(horizontal = 16.dp),
                         dragHandle = Modifier.reorderHandle(reorder, exercise.id) {
                             reorder.start(exercise, canSwap = { true }, onDrop = { order ->
@@ -578,7 +566,7 @@ private fun FinishedScreen(done: Finished?, onEnd: () -> Unit, onMore: (String?)
         Column(
             Modifier
                 .fillMaxSize()
-                .background(colors.background)
+                .page(colors)
                 // Taps stay here, not on the session underneath.
                 .pointerInput(Unit) { detectTapGestures {} }
                 .statusBarsPadding()
@@ -591,7 +579,7 @@ private fun FinishedScreen(done: Finished?, onEnd: () -> Unit, onMore: (String?)
             ) {
                 Spacer(Modifier.height(48.dp))
                 Box(
-                    Modifier.size(96.dp).scale(tick.value).clip(CircleShape).background(colors.accent),
+                    Modifier.size(96.dp).scale(tick.value).clay(colors.clay.accent, CircleShape, 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = 52.dp)
@@ -670,8 +658,7 @@ private fun AddExercise(
                         color = colors.ink,
                         maxLines = 1,
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.surface)
+                            .clay(colors.clay.raised, CircleShape, 2.dp)
                             .pressable({ onAdd(name) }, pressedScale = 0.94f)
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                     )
@@ -753,20 +740,22 @@ private fun ExerciseCard(
         }
     }
 
+    // Done, with nothing written about it: only its name is left to show.
+    val folded = exercise.done && exercise.lines.all { it.parsed && it.note == null }
     // Ticked-off exercises step back so what's left stands out.
     val fade by animateFloatAsState(if (exercise.done) 0.45f else 1f, label = "done")
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(colors.surface)
-            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 12.dp),
+            .clay(colors.clay.card, RoundedCornerShape(24.dp))
+            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = if (folded) 8.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(dragHandle, verticalAlignment = Alignment.CenterVertically) {
             RoundCheck(
                 exercise.done,
                 { viewModel.setDone(exercise, !exercise.done) },
+                size = 34.dp,
                 contentDescription = if (exercise.done) "Mark not done" else "Mark done",
             )
             if (editingName) {
@@ -818,7 +807,7 @@ private fun ExerciseCard(
         }
 
         // Lined up under the name, past the check.
-        Column(Modifier.padding(start = 46.dp).alpha(fade), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!folded) Column(Modifier.padding(start = 46.dp).alpha(fade), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // Last time: only until the first set is in, as one line with a copy button. After that
         // the history (chart icon) has it, and the card shows just today.
         val previous = exercise.previous
@@ -827,8 +816,7 @@ private fun ExerciseCard(
                 Modifier
                     .padding(end = 12.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.sunken)
+                    .clay(colors.clay.well, RoundedCornerShape(12.dp))
                     .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -867,6 +855,13 @@ private fun ExerciseCard(
             val line = exercise.lines[i]
             val counts = line.parsed && !line.warmup && line.reps.isNotEmpty()
             if (counts) number++
+            // Done: just the name and any notes; unticking brings the sets back.
+            if (exercise.done && line.parsed) {
+                line.note?.takeIf { k == null || k == line.reps.lastIndex }?.let {
+                    Text(it, style = Not.type.body.merge(fontStyle = FontStyle.Italic), color = colors.inkMuted, modifier = Modifier.padding(vertical = 4.dp))
+                }
+                return@forEachIndexed
+            }
             if (editing == row) {
                 LineEditor(
                     line.raw,
@@ -957,7 +952,7 @@ private fun ExerciseCard(
     }
 }
 
-/** How far through the session: a thin bar under the top bar with "2 of 5" beside it. */
+/** How far through the session: a thin bar with "2 of 5" beside it, sharing the title's line. */
 @Composable
 private fun SessionProgress(exercises: List<WorkoutExercise>) {
     val colors = Not.colors
@@ -968,15 +963,14 @@ private fun SessionProgress(exercises: List<WorkoutExercise>) {
         label = "progress",
     )
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(colors.surface)) {
-            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(colors.accent))
+        Box(Modifier.width(120.dp).height(6.dp).clip(CircleShape).background(colors.track)) {
+            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clay(colors.clay.accent, CircleShape, 1.dp))
         }
         Text(
-            if (done == exercises.size) "All done" else "$done of ${exercises.size} done",
+            if (done == exercises.size) "All done" else "$done of ${exercises.size}",
             style = Not.type.caption,
             color = if (done == exercises.size) colors.accentInk else colors.inkMuted,
         )
@@ -1026,7 +1020,6 @@ private fun SetRow(line: SetLine, rep: Int?, number: Int?, isLast: Boolean, onTo
 private fun SetCheck(done: Boolean, label: String, onToggle: () -> Unit) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
-    val fill by animateColorAsState(if (done) colors.accent else Color.Transparent, label = "set fill")
     Box(
         Modifier
             .size(36.dp)
@@ -1041,9 +1034,7 @@ private fun SetCheck(done: Boolean, label: String, onToggle: () -> Unit) {
         Box(
             Modifier
                 .size(26.dp)
-                .clip(CircleShape)
-                .background(fill)
-                .border(1.5.dp, if (done) colors.accent else colors.inkFaint, CircleShape),
+                .then(if (done) Modifier.clay(colors.clay.accent, CircleShape) else Modifier.border(2.5.dp, ringBrush(colors.inkFaint), CircleShape)),
             contentAlignment = Alignment.Center,
         ) {
             if (done) Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = 16.dp)
@@ -1254,7 +1245,7 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier, compact: B
     val ends = endsAt
     if (compact) {
         Row(
-            modifier.clip(CircleShape).background(if (ends != null) colors.accent else colors.surface),
+            modifier.clay(if (ends != null) colors.clay.accent else colors.clay.floating, CircleShape),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (ends != null) {
@@ -1288,9 +1279,7 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier, compact: B
         }
     } else Row(
         modifier
-            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(CircleShape)
-            .background(if (ends != null) colors.accent else colors.surface)
+            .clay(if (ends != null) colors.clay.accent else colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1405,9 +1394,7 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
             Box(Modifier.weight(1f, fill = false)) {
                 Row(
                     Modifier
-                        .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.16f))
-                        .clip(CircleShape)
-                        .background(colors.surface)
+                        .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
                         .pressable(
                             { onStart(pin) },
                             pressedScale = 0.95f,
@@ -1483,8 +1470,7 @@ private fun PinSheet(title: String, pins: List<WorkoutPin>, onPick: (PinIcon) ->
                             Column(
                                 Modifier
                                     .width(64.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (chosen) colors.accentSoft else colors.sunken)
+                                    .clay(if (chosen) colors.clay.soft else colors.clay.raised, RoundedCornerShape(16.dp), 2.dp)
                                     .pressable({ onPick(icon); close() }, pressedScale = 0.92f, onClickLabel = "Pin with ${icon.label}")
                                     .padding(vertical = 10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,

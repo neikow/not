@@ -44,7 +44,6 @@ import dev.lysen.not.ui.NotColors
 object WidgetColors {
     // Read through the widget's look: its theme can pin light or dark.
     val surface: ColorProvider @Composable get() = pick({ surface }, LocalWidgetLook.current.background.alpha)
-    val sunken: ColorProvider @Composable get() = pick({ sunken })
     val ink: ColorProvider @Composable get() = pick({ ink })
     val inkMuted: ColorProvider @Composable get() = pick({ inkMuted })
     // Over the wallpaper (translucent or clear), faint text would vanish: it reads as muted.
@@ -56,6 +55,34 @@ object WidgetColors {
     val accentSoft: ColorProvider @Composable get() = pick({ accentSoft })
 }
 
+/**
+ * The app's clay for widgets, which can only show drawables: a [Card] for the widget itself, a
+ * [Tile] on it, [Raised] and [Accent] for buttons and discs. Follows the look's theme.
+ */
+enum class WidgetClay(private val system: Int, private val light: Int, private val dark: Int) {
+    Card(R.drawable.widget_clay_card, R.drawable.widget_clay_card_light, R.drawable.widget_clay_card_dark),
+    Tile(R.drawable.widget_clay_tile, R.drawable.widget_clay_tile_light, R.drawable.widget_clay_tile_dark),
+    Raised(R.drawable.widget_clay_raised, R.drawable.widget_clay_raised_light, R.drawable.widget_clay_raised_dark),
+    Accent(R.drawable.widget_clay_accent, R.drawable.widget_clay_accent, R.drawable.widget_clay_accent),
+    ;
+
+    fun drawable(theme: WidgetTheme) = when (theme) {
+        WidgetTheme.System -> system
+        WidgetTheme.Light -> light
+        WidgetTheme.Dark -> dark
+    }
+}
+
+@Composable
+fun GlanceModifier.clay(kind: WidgetClay): GlanceModifier = background(ImageProvider(kind.drawable(LocalWidgetLook.current.theme)))
+
+/** The unfilled part of rings and bars: pressed into the card, which the app's own track would match on dark. */
+val NotColors.widgetTrack: Color get() = if (isDark) sunken else track
+
+/** One cell tall: room for the title row and its button, not for a list under it. */
+@Composable
+fun isOneRow() = LocalWidgetLook.current.header && androidx.glance.LocalSize.current.height < 100.dp
+
 /** The widget's card: brand surface, the launcher's corner radius, room around the content. */
 @Composable
 fun WidgetSurface(content: @Composable ColumnScope.() -> Unit) {
@@ -63,7 +90,8 @@ fun WidgetSurface(content: @Composable ColumnScope.() -> Unit) {
         GlanceModifier
             .fillMaxSize()
             .appWidgetBackground()
-            .background(WidgetColors.surface)
+            // See-through ones stay flat: clay is solid.
+            .let { if (LocalWidgetLook.current.background == WidgetBackground.Solid) it.clay(WidgetClay.Card) else it.background(WidgetColors.surface) }
             .cornerRadius(android.R.dimen.system_app_widget_background_radius)
             .padding(start = 10.wdp, end = 10.wdp, top = 8.wdp, bottom = 4.wdp),
         content = content,
@@ -77,6 +105,12 @@ fun WidgetSurface(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun WidgetHeader(title: String, open: Action?, detail: String? = null, detailAccent: Boolean = false, add: Action? = null, addLabel: String? = null) {
     if (!LocalWidgetLook.current.header) return
+    // A single cell: just the button, or the title where there's none.
+    val narrow = isOneRow() && androidx.glance.LocalSize.current.width < 100.dp
+    if (narrow && add != null) {
+        Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) { AddButton(add, addLabel) }
+        return
+    }
     Row(
         GlanceModifier.fillMaxWidth().height(48.wdp).padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -104,18 +138,23 @@ fun WidgetHeader(title: String, open: Action?, detail: String? = null, detailAcc
             }
         }
         if (add != null) {
-            Box(
-                GlanceModifier.size(34.dp).cornerRadius(17.dp).background(WidgetColors.accent).clickable(add),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    ImageProvider(R.drawable.ic_add),
-                    contentDescription = addLabel,
-                    colorFilter = ColorFilter.tint(WidgetColors.onAccent),
-                    modifier = GlanceModifier.size(20.dp),
-                )
-            }
+            AddButton(add, addLabel)
         }
+    }
+}
+
+@Composable
+private fun AddButton(add: Action, label: String?) {
+    Box(
+        GlanceModifier.size(36.dp).cornerRadius(18.dp).clay(WidgetClay.Accent).clickable(add),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            ImageProvider(R.drawable.ic_add),
+            contentDescription = label,
+            colorFilter = ColorFilter.tint(WidgetColors.onAccent),
+            modifier = GlanceModifier.size(20.dp),
+        )
     }
 }
 
@@ -135,7 +174,7 @@ fun WidgetCheck(checked: Boolean, onClick: Action, size: Dp = 22.dp, box: Boolea
         Image(
             ImageProvider(shape),
             contentDescription = label ?: if (checked) "Done" else "Not done",
-            colorFilter = ColorFilter.tint(if (checked) WidgetColors.accent else WidgetColors.inkFaint),
+            colorFilter = if (checked) null else ColorFilter.tint(WidgetColors.inkFaint),
             modifier = GlanceModifier.size(size),
         )
         if (checked) {
@@ -157,7 +196,7 @@ fun WidgetEmpty(icon: Int, title: String, hint: String? = null, open: Action? = 
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(GlanceModifier.size(40.dp).cornerRadius(20.dp).background(WidgetColors.sunken), contentAlignment = Alignment.Center) {
+        Box(GlanceModifier.size(40.dp).cornerRadius(20.dp).clay(WidgetClay.Raised), contentAlignment = Alignment.Center) {
             Image(
                 ImageProvider(icon),
                 contentDescription = null,

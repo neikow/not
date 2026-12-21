@@ -1,10 +1,24 @@
-<!-- Widget check, checked: a disc (tinted in code); the check is drawn on top. -->
+<!-- Widget check, checked: a disc of mint clay; the check is drawn on top. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#FF000000"
-        android:pathData="M12,1a11,11 0,1 1,0 22a11,11 0,1 1,0 -22z" />
+        android:pathData="M12,1a11,11 0,1 1,0 22a11,11 0,1 1,0 -22z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="4"
+                android:startY="3"
+                android:endX="20"
+                android:endY="21"
+                android:type="linear">
+                <item android:color="#FFD6F5E0" android:offset="0" />
+                <item android:color="#FF8BE9A8" android:offset="0.3" />
+                <item android:color="#FF8BE9A8" android:offset="0.7" />
+                <item android:color="#FF4DC977" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

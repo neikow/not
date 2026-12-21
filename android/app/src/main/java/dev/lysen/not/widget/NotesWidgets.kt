@@ -111,6 +111,7 @@ private fun NotesWidgetContent(content: NotesContent, previews: Boolean) {
             add = actionStartActivity(MainActivity.newNote(context, content.folderId)),
             addLabel = "New note",
         )
+        if (isOneRow()) return@WidgetSurface
         if (content.notes.isEmpty()) {
             WidgetEmpty(R.drawable.ic_note, "No notes yet", "Tap + to write one.", open)
         } else {
@@ -137,7 +138,7 @@ private fun NoteCard(note: NoteSummary, previews: Boolean) {
         Column(
             GlanceModifier
                 .fillMaxWidth()
-                .background(WidgetColors.sunken)
+                .clay(WidgetClay.Tile)
                 .cornerRadius(14.dp)
                 .padding(horizontal = 12.dp, vertical = 9.wdp)
                 .clickable(actionStartActivity(MainActivity.openNote(context, note.id))),
@@ -167,7 +168,7 @@ private fun NoteCard(note: NoteSummary, previews: Boolean) {
                                 Image(
                                     ImageProvider(if (line.checked) R.drawable.widget_box_done else R.drawable.widget_box),
                                     contentDescription = if (line.checked) "Done" else null,
-                                    colorFilter = ColorFilter.tint(if (line.checked) WidgetColors.accent else WidgetColors.inkFaint),
+                                    colorFilter = if (line.checked) null else ColorFilter.tint(WidgetColors.inkFaint),
                                     modifier = GlanceModifier.size(12.dp),
                                 )
                                 if (line.checked) {

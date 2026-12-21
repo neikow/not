@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -191,8 +192,7 @@ private fun MetricChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = Not.colors
     Box(
         Modifier
-            .clip(CircleShape)
-            .background(if (selected) colors.accentSoft else colors.sunken)
+            .clay(if (selected) colors.clay.soft else colors.clay.raised, CircleShape, 2.dp)
             .pressable(onClick, pressedScale = 0.96f)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {

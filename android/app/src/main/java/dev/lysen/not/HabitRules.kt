@@ -150,6 +150,27 @@ data class TimedLive(
         get() = if (goalMs <= 0) 0f else if (atMostOff) (leftMs.toFloat() / goalMs).coerceIn(0f, 1f) else (countedMs.toFloat() / goalMs).coerceIn(0f, 1f)
 }
 
+/** What a timed habit is doing right now, which its ring shows first. */
+enum class TimedPhase { NotStarted, On, Paused, Stopped }
+
+fun TimedLive.phase(rule: TimedRule): TimedPhase = when {
+    !tracked -> TimedPhase.NotStarted
+    on -> TimedPhase.On
+    rule.usualOn -> TimedPhase.Paused
+    else -> TimedPhase.Stopped
+}
+
+/**
+ * 0..1 for the ring of a habit as it is now. With an allowance, a full ring while on; the break
+ * drains it, and it's full again (in red) once over. Toward a goal, what's done so far.
+ */
+val TimedLive.ringNow: Float
+    get() = when {
+        !tracked -> 0f
+        atMostOff && (on || leftMs < 0) -> 1f
+        else -> ringFraction
+    }
+
 fun HabitSummary.timedLive(now: Long, loadedAt: Long, isToday: Boolean = true): TimedLive? {
     val rule = habit.timed ?: return null
     val state = timed ?: return null

@@ -1,5 +1,9 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.page
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.animateClay
+import dev.lysen.not.ui.clay
 import dev.lysen.not.core.imageMarkup
 import dev.lysen.not.core.noteChecklist
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -312,8 +316,7 @@ private fun FolderRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(CircleShape)
-            .background(if (selected) colors.accentSoft else Color.Transparent)
+            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .pressable(onClick, pressedScale = 0.98f)
             .heightIn(min = 52.dp)
             .padding(start = (14 + 20 * depth).dp, end = if (menu != null) 2.dp else 14.dp),
@@ -387,14 +390,7 @@ private fun FolderChips(state: NotesState, viewModel: NotesViewModel, onNewFolde
 @Composable
 private fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Int? = null, quiet: Boolean = false, onHold: (() -> Unit)? = null) {
     val colors = Not.colors
-    val bg by animateColorAsState(
-        when {
-            selected -> colors.accent
-            quiet -> Color.Transparent
-            else -> colors.surface
-        },
-        label = "chip",
-    )
+    val clay = animateClay(if (selected) colors.clay.accent else colors.clay.raised)
     val fg = when {
         selected -> colors.onAccent
         quiet -> colors.accentInk
@@ -402,10 +398,9 @@ private fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Int
     }
     Row(
         Modifier
-            .clip(CircleShape)
-            .background(bg)
+            .then(if (quiet) Modifier.clip(CircleShape) else Modifier.clay(clay, CircleShape, ButtonDepth))
             .pressable(onClick, pressedScale = 0.94f, onLongClick = onHold, onLongClickLabel = if (onHold != null) "Folder options" else null)
-            .heightIn(min = 38.dp)
+            .heightIn(min = 40.dp)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -440,8 +435,7 @@ private fun NoteCard(
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(colors.surface)
+                .clay(colors.clay.card, RoundedCornerShape(24.dp))
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -547,8 +541,7 @@ private fun MoveSheet(note: NoteSummary, folders: List<Folder>, viewModel: Notes
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(if (current) Not.colors.accentSoft else Color.Transparent)
+                        .then(if (current) Modifier.clay(Not.colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                         .pressable({
                             viewModel.move(note, folder?.id)
                             close()
@@ -618,7 +611,7 @@ private fun NoteEditor(note: NoteSummary, state: NotesState, viewModel: NotesVie
     }
     LaunchedEffect(note.id) { if (text.isEmpty()) focus.requestFocus() }
 
-    Column(Modifier.fillMaxSize().background(colors.background)) {
+    Column(Modifier.fillMaxSize().page(colors)) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -677,8 +670,7 @@ private fun FormatBar(editor: TextFieldState, checklist: NoteChecklist?, onMakeT
                 Row(
                     Modifier
                         .padding(end = 4.dp)
-                        .clip(CircleShape)
-                        .background(Not.colors.accentSoft)
+                        .clay(Not.colors.clay.soft, CircleShape, 2.dp)
                         .pressable(onMakeTasks, pressedScale = 0.95f, onClickLabel = "Make tasks of the checklist")
                         .heightIn(min = 36.dp)
                         .padding(start = 10.dp, end = 12.dp),

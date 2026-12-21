@@ -38,7 +38,6 @@ data class WorkoutsState(
     val exerciseNames: List<String> = emptyList(),
     val today: LocalDate = LocalDate.now(),
     /** Working sets per muscle since Monday. */
-    val weekMuscles: List<MuscleSets> = emptyList(),
     /** Every exercise of the open session just got ticked off: the completion sheet. */
     val finished: Finished? = null,
     /** Pinned workouts, at most three (ADR 0022). */
@@ -278,9 +277,8 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
         val openId = _state.value.openId?.takeIf { id -> workouts.any { it.id == id } }
         val open = openId?.let { run { store.workout(it) } }
         val today = _state.value.today
-        val muscles = run { store.muscleSets(today.minusDays(today.dayOfWeek.value - 1L).toString(), today.toString()) }.orEmpty()
         val pins = store.workoutPins()
-        _state.update { it.copy(workouts = workouts, exerciseNames = names, openId = openId, open = open, weekMuscles = muscles, pins = pins, revision = it.revision + 1) }
+        _state.update { it.copy(workouts = workouts, exerciseNames = names, openId = openId, open = open, pins = pins, revision = it.revision + 1) }
     }
 
     private fun <T> run(body: () -> T): T? =

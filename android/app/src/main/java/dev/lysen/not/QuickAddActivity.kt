@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -97,8 +98,7 @@ private fun QuickAddDialog(listTitle: String, onAdd: (TaskDraft) -> Unit, onDism
             onSubmit = submit,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Not.colors.sunken)
+                .clay(Not.colors.clay.well, RoundedCornerShape(16.dp))
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .focusRequester(focus),
         )

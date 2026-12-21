@@ -1,5 +1,11 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.NotColors
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.animateClay
+import dev.lysen.not.ui.clay
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -81,28 +87,25 @@ fun rememberNow(stepMs: Long = 1_000L): Long {
 private fun dayStart(date: LocalDate): Long = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
 /**
- * Progress for a timed habit: time toward the goal fills the ring; for an allowance ("at most"),
- * what's left of it, turning amber under a quarter and red once over. A mint disc once a goal
- * of time on is met.
+ * A timed habit's ring. With a [phase] it shows what the habit is doing now: mint with a dot while
+ * on, amber with a pause sign on a break, grey when stopped, empty before it starts; how full it is
+ * follows [ringNow]. Without one (a past day) it shows how the day went. A mint disc once a goal of
+ * time on is met and it's no longer running.
  */
 @Composable
-fun TimedRing(live: TimedLive?, size: Dp, center: String? = null) {
+fun TimedRing(live: TimedLive?, size: Dp, center: String? = null, phase: TimedPhase? = null) {
     val colors = Not.colors
-    val fraction by animateFloatAsState(live?.ringFraction ?: 0f, label = "timed")
+    val target = if (phase == null) live?.ringFraction else live?.ringNow
+    val fraction by animateFloatAsState(target ?: 0f, label = "timed")
     val over = live != null && live.atMostOff && live.leftMs < 0
-    val met = live != null && !live.atMostOff && live.met
-    val arc = when {
-        over -> colors.danger
-        live != null && live.atMostOff && fraction < 0.25f -> Amber
-        else -> colors.accent
-    }
-    val fill by animateColorAsState(if (met) colors.accent else Color.Transparent, label = "met")
-    Box(Modifier.size(size).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+    val met = live != null && !live.atMostOff && live.met && phase != TimedPhase.On
+    val arc by animateColorAsState(ringColor(colors, phase, over, low = phase == null && live?.atMostOff == true && fraction < 0.25f), label = "state")
+    Box(Modifier.size(size).then(if (met) Modifier.clay(colors.clay.accent, CircleShape) else Modifier), contentAlignment = Alignment.Center) {
         if (!met) {
             Canvas(Modifier.fillMaxSize()) {
                 val stroke = (size.value * 0.09f).coerceAtLeast(3f).dp.toPx()
-                drawCircle(colors.sunken, radius = (this.size.minDimension - stroke) / 2, style = Stroke(stroke))
-                val sweep = if (over) 360f else 360f * fraction
+                drawCircle(colors.track, radius = (this.size.minDimension - stroke) / 2, style = Stroke(stroke))
+                val sweep = if (phase == null && over) 360f else 360f * fraction
                 if (sweep > 0f) {
                     drawArc(
                         arc, -90f, sweep, useCenter = false,
@@ -113,12 +116,38 @@ fun TimedRing(live: TimedLive?, size: Dp, center: String? = null) {
                 }
             }
         }
-        if (center != null) {
-            Text(center, style = Not.type.label.merge(fontSize = (size.value * 0.19f).sp), color = if (met) colors.onAccent else colors.ink, maxLines = 1)
-        } else if (met) {
-            Icon(R.drawable.ic_check, "Goal met", tint = colors.onAccent, size = size * 0.55f)
+        when {
+            center != null ->
+                Text(center, style = Not.type.label.merge(fontSize = (size.value * 0.19f).sp), color = if (met) colors.onAccent else colors.ink, maxLines = 1)
+            met -> Icon(R.drawable.ic_check, "Goal met", tint = colors.onAccent, size = size * 0.55f)
+            phase == TimedPhase.On -> Box(Modifier.size(size * 0.34f).clay(colors.clay.accent, CircleShape, 1.dp).semantics { contentDescription = "On" })
+            phase == TimedPhase.Paused -> Icon(R.drawable.ic_pause, "Paused", tint = arc, size = size * 0.55f)
         }
     }
+}
+
+/** The ring's colour, here and in the widget: the state's, red for a break that's over its allowance. */
+fun ringColor(colors: NotColors, phase: TimedPhase?, over: Boolean, low: Boolean = false): Color = when {
+    phase == TimedPhase.On -> colors.accent
+    over -> colors.danger
+    phase == TimedPhase.Paused || low -> Amber
+    phase == TimedPhase.Stopped -> colors.inkFaint
+    else -> colors.accent
+}
+
+/** A row's ring, which switches the habit like its pill does. */
+@Composable
+fun TimedRingButton(summary: HabitSummary, live: TimedLive, size: Dp, onSwitch: () -> Unit) {
+    val rule = summary.habit.timed ?: return
+    val label = switchLabel(rule, live.on)
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .pressable(onSwitch, pressedScale = 0.88f, onClickLabel = label)
+            .semantics { contentDescription = "$label ${summary.habit.title}" },
+        contentAlignment = Alignment.Center,
+    ) { TimedRing(live, size, phase = live.phase(rule)) }
 }
 
 /**
@@ -130,13 +159,12 @@ fun SwitchPill(rule: TimedRule, on: Boolean, tracked: Boolean, onSwitch: () -> U
     val colors = Not.colors
     val primary = !tracked || on != rule.usualOn || (!rule.usualOn && !on)
     val leavingUsual = tracked && on == rule.usualOn
-    val bg by animateColorAsState(if (primary && !leavingUsual) colors.accent else colors.sunken, label = "pill")
+    val clay = animateClay(if (primary && !leavingUsual) colors.clay.accent else colors.clay.raised)
     val fg = if (primary && !leavingUsual) colors.onAccent else colors.ink
     Row(
         modifier
             .height(if (large) 52.dp else 40.dp)
-            .clip(CircleShape)
-            .background(bg)
+            .clay(clay, CircleShape, ButtonDepth)
             .pressable(onSwitch, pressedScale = 0.94f, onLongClick = onLongPress, onLongClickLabel = "It happened earlier")
             .padding(horizontal = if (large) 22.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -156,17 +184,22 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
     val colors = Not.colors
     val now = rememberNow()
     val live = summary.timedLive(now, state.loadedAt, state.isToday) ?: return
+    val onSwitch = {
+        haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+        viewModel.switchNow(habit.id, !live.on)
+    }
     Row(
         modifier
             .fillMaxWidth()
-            .background(colors.background)
             .pressable({ viewModel.open(habit.id) }, pressedScale = 0.985f)
-            .padding(start = 22.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TimedRing(live, 32.dp)
-        Column(Modifier.weight(1f)) {
+        // Switching is about now: only on today.
+        if (state.isToday) TimedRingButton(summary, live, 32.dp, onSwitch)
+        else Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { TimedRing(live, 32.dp) }
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
             Text(habit.title, style = Not.type.body, color = if (summary.due) colors.ink else colors.inkMuted, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val unusual = live.tracked && live.on != rule.usualOn
@@ -182,7 +215,7 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
                     style = Not.type.caption,
                     color = when {
                         live.atMostOff && live.leftMs < 0 -> colors.danger
-                        unusual && state.isToday -> colors.accentInk
+                        unusual && live.on && state.isToday -> colors.accentInk
                         else -> colors.inkMuted
                     },
                     maxLines = 1,
@@ -190,13 +223,7 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
                 if (summary.streak > 0u) Streak(summary.streak, habit.period)
             }
         }
-        // Switching is about now: only on today.
-        if (state.isToday) {
-            SwitchPill(rule, live.on, live.tracked, onSwitch = {
-                haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
-                viewModel.switchNow(habit.id, !live.on)
-            }, onLongPress = { onEarlier(!live.on) })
-        }
+        if (state.isToday) SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onEarlier(!live.on) })
     }
 }
 
@@ -242,11 +269,11 @@ fun TimedSheet(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewM
 
             // Today, big: the ring with the number that matters, where it stands, the switch.
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(colors.background).padding(18.dp),
+                Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(28.dp)).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    TimedRing(live, 92.dp, center = ringCenter(live))
+                    TimedRing(live, 92.dp, center = ringCenter(live), phase = live.phase(rule).takeIf { state.isToday })
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             when {
@@ -444,7 +471,7 @@ private fun Timeline(segments: List<TimeSegment>, dayStart: Long, now: Long?, ru
     val colors = Not.colors
     val day = 24 * HOUR
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Canvas(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(8.dp)).background(colors.sunken.copy(alpha = 0.5f))) {
+        Canvas(Modifier.fillMaxWidth().height(28.dp).clay(colors.clay.well, RoundedCornerShape(8.dp))) {
             val w = size.width
             for (s in segments) {
                 val x0 = w * ((s.start - dayStart).toFloat() / day)
@@ -503,9 +530,9 @@ private fun ChoicePills(options: List<String>, selected: Int, onSelect: (Int) ->
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
-            val bg by animateColorAsState(if (on) colors.accent else colors.sunken, label = "pill")
+            val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
             Box(
-                Modifier.weight(1f).height(40.dp).clip(CircleShape).background(bg)
+                Modifier.weight(1f).height(40.dp).clay(clay, CircleShape, ButtonDepth)
                     .pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f),
                 contentAlignment = Alignment.Center,
             ) {
@@ -638,7 +665,7 @@ fun TimeStepper(value: Long, onChange: (Long) -> Unit, min: Long, max: Long, mod
         onChange(snapped.coerceIn(min, max))
     }
     Row(
-        modifier.clip(CircleShape).background(colors.sunken).padding(4.dp),
+        modifier.clay(colors.clay.well, CircleShape).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StepButton("−1h") { step(-HOUR) }

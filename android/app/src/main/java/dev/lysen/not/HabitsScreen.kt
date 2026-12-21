@@ -1,5 +1,9 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.ringBrush
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.animateClay
+import dev.lysen.not.ui.clay
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.lysen.not.ui.OnTabGesture
 import dev.lysen.not.ui.TabGesture
@@ -129,7 +133,7 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        LargeTitleScreen(title = "Habits", state = listState, header = { DayHeader(state, onSelect = viewModel::selectDay) }) {
+        LargeTitleScreen(title = "Habits", state = listState, header = { DayPicker(state.day, state.today, onSelect = viewModel::selectDay, Modifier.padding(top = 2.dp)) }) {
             if (state.habits.isEmpty()) {
                 item(key = "empty") {
                     EmptyState(R.drawable.ic_repeat, "No habits yet", "Tap + to add one, then check it off each day to build a streak.")
@@ -198,31 +202,6 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
     }
 }
 
-/**
- * "Monday, November 2" and "1 of 3 done" for the day shown, over the last days to pick one from
- * (to catch up on check-ins). Keeps its height when empty so nothing jumps.
- */
-@Composable
-private fun DayHeader(state: HabitsState, onSelect: (LocalDate) -> Unit) {
-    // Timed habits keep counting between reloads, so judge them as of now.
-    val now = rememberNow(10_000L)
-    val due = state.habits.filter { it.inDayCount }
-    val done = due.count { it.doneAt(now, state.loadedAt, state.isToday) }
-    val progress = when {
-        due.isEmpty() -> if (state.isToday) "Nothing due today" else "Nothing was due"
-        done == due.size -> if (state.isToday) "All done for today" else "All done"
-        else -> "$done of ${due.size} done"
-    }
-    Column {
-        Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(state.day.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")), style = Not.type.body, color = Not.colors.inkMuted)
-            Box(Modifier.size(3.dp).clip(CircleShape).background(Not.colors.inkFaint))
-            Text(progress, style = Not.type.body, color = if (due.isNotEmpty() && done == due.size) Not.colors.accentInk else Not.colors.inkMuted)
-        }
-        DayPicker(state.day, state.today, onSelect, Modifier.padding(top = 14.dp))
-    }
-}
-
 /** The last [PAST_DAYS] days, oldest first: weekday over date, the shown one filled in. */
 @Composable
 private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) -> Unit, modifier: Modifier = Modifier) {
@@ -232,7 +211,6 @@ private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) ->
         for (back in PAST_DAYS - 1 downTo 0) {
             val date = today.minusDays(back.toLong())
             val selected = date == day
-            val bg by animateColorAsState(if (selected) colors.accent else Color.Transparent, label = "day")
             Column(
                 Modifier
                     .weight(1f)
@@ -251,7 +229,7 @@ private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) ->
                     color = if (back == 0) colors.accentInk else colors.inkFaint,
                     maxLines = 1,
                 )
-                Box(Modifier.size(36.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp).then(if (selected) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier), contentAlignment = Alignment.Center) {
                     Text(
                         date.dayOfMonth.toString(),
                         style = if (selected) Not.type.bodyStrong else Not.type.body,
@@ -276,7 +254,7 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
             haptics.performHapticFeedback(if (completes) HapticFeedbackType.Confirm else HapticFeedbackType.ToggleOn)
             viewModel.log(habit.id, 1)
         },
-        end = SwipeAction(R.drawable.ic_remove, colors.sunken, colors.ink) {
+        end = SwipeAction(R.drawable.ic_remove, colors.track, colors.ink) {
             if (summary.count == 0u) return@SwipeAction
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
             viewModel.log(habit.id, -1)
@@ -286,7 +264,6 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
     Row(
         Modifier
             .fillMaxWidth()
-            .background(colors.background)
             .pressable({ viewModel.open(habit.id) }, pressedScale = 0.985f)
             .padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -364,11 +341,11 @@ fun CheckRing(count: UInt, goal: UInt, due: Boolean, onClick: () -> Unit, size: 
             .toggleable(done || checkedToday, remember { MutableInteractionSource() }, indication = null, role = Role.Checkbox) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(size).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).then(if (done) Modifier.clay(colors.clay.accent, CircleShape) else Modifier.background(fill, CircleShape)), contentAlignment = Alignment.Center) {
             if (!done) {
                 Canvas(Modifier.fillMaxSize()) {
                     val stroke = 3.dp.toPx()
-                    drawCircle(colors.inkFaint.copy(alpha = if (due) 0.7f else 0.35f), radius = (this.size.minDimension - stroke) / 2, style = Stroke(1.75.dp.toPx()))
+                    drawCircle(ringBrush(colors.inkFaint.copy(alpha = if (due) 1f else 0.45f)), radius = (this.size.minDimension - stroke) / 2, style = Stroke(stroke))
                     drawArc(
                         colors.accent,
                         startAngle = -90f,
@@ -410,8 +387,8 @@ internal fun DayDot(count: UInt, goal: UInt, scheduled: Boolean, size: Dp, ringe
     val fill = when {
         count >= goal -> colors.accent
         count > 0u -> colors.accent.copy(alpha = 0.4f)
-        scheduled -> colors.sunken
-        else -> colors.sunken.copy(alpha = 0.4f)
+        scheduled -> colors.track
+        else -> colors.track.copy(alpha = 0.4f)
     }
     Box(
         Modifier
@@ -445,7 +422,7 @@ private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, 
             // The day shown, in a soft card: the ring and a stepper for extra or mistaken check-ins.
             val onDay = if (day == today) "today" else "on ${day.format(DateTimeFormatter.ofPattern("EEEE d"))}"
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.background).padding(12.dp),
+                Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(24.dp)).padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -529,7 +506,7 @@ internal fun Stepper(
     plusEnabled: Boolean = true,
 ) {
     val colors = Not.colors
-    Row(Modifier.clip(CircleShape).background(colors.sunken), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.clay(colors.clay.raised, CircleShape, ButtonDepth), verticalAlignment = Alignment.CenterVertically) {
         IconButton(R.drawable.ic_remove, minusLabel, { if (minusEnabled) onMinus() }, tint = if (minusEnabled) colors.ink else colors.inkFaint)
         Box(Modifier.size(width = 1.dp, height = 20.dp).background(colors.line))
         IconButton(R.drawable.ic_add, plusLabel, { if (plusEnabled) onPlus() }, tint = if (plusEnabled) colors.ink else colors.inkFaint)
@@ -538,7 +515,7 @@ internal fun Stepper(
 
 @Composable
 internal fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(20.dp)).background(Not.colors.background).padding(16.dp)) {
+    Column(modifier.clay(Not.colors.clay.well, RoundedCornerShape(20.dp)).padding(16.dp)) {
         Text(value, style = Not.type.title)
         Text(label, style = Not.type.caption, color = Not.colors.inkMuted)
     }
@@ -553,12 +530,11 @@ internal fun WeekdayPicker(days: UByte, onChange: (UByte) -> Unit) {
         DayOfWeek.entries.forEach { day ->
             val bit = 1 shl day.ordinal
             val on = isScheduled(days, day)
-            val bg by animateColorAsState(if (on) colors.accent else colors.sunken, label = "day")
+            val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
             Box(
                 Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
-                    .background(bg)
+                    .clay(clay, CircleShape, ButtonDepth)
                     .pressable({
                         val next = (days.toInt() xor bit).toUByte()
                         if (next.toInt() != 0) onChange(next)
@@ -583,13 +559,12 @@ private fun PeriodPicker(period: HabitPeriod, onChange: (HabitPeriod) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HabitPeriod.entries.forEach { p ->
             val on = p == period
-            val bg by animateColorAsState(if (on) colors.accent else colors.sunken, label = "period")
+            val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
             Box(
                 Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .clip(CircleShape)
-                    .background(bg)
+                    .clay(clay, CircleShape, ButtonDepth)
                     .pressable({ if (!on) onChange(p) }, role = Role.RadioButton, pressedScale = 0.94f),
                 contentAlignment = Alignment.Center,
             ) {
@@ -640,14 +615,13 @@ internal fun scheduleText(habit: Habit, summary: HabitSummary): String {
 private fun KindPicker(timed: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val colors = Not.colors
     Row(
-        modifier.clip(CircleShape).background(colors.surface).padding(4.dp),
+        modifier.clay(colors.clay.well, CircleShape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         listOf(false to "Check-ins", true to "Timed").forEach { (kind, label) ->
             val on = kind == timed
-            val bg by animateColorAsState(if (on) colors.accent else Color.Transparent, label = "kind")
             Row(
-                Modifier.clip(CircleShape).background(bg)
+                Modifier.then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                     .pressable({ onChange(kind) }, role = Role.RadioButton, pressedScale = 0.94f)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
