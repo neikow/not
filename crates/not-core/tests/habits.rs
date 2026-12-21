@@ -105,6 +105,38 @@ fn habits_survive_reopen_and_keep_order() {
 }
 
 #[test]
+fn a_habit_moved_among_those_shown_leaves_the_others_in_place() {
+    let store = Store::open_in_memory().unwrap();
+    let ids: Vec<String> = ["A", "hidden", "B", "C"]
+        .iter()
+        .map(|t| store.create_habit(t, 1, EVERY_DAY).unwrap())
+        .collect();
+    let (a, b, c) = (ids[0].clone(), ids[2].clone(), ids[3].clone());
+    let titles = || {
+        store
+            .habits(MON)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.habit.title)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Down one, to the end, and back to the top.
+    store.place_habit(&a, &[b.clone(), a.clone(), c.clone()]).unwrap();
+    assert_eq!(titles(), "hidden B A C");
+    store.place_habit(&a, &[b.clone(), c.clone(), a.clone()]).unwrap();
+    assert_eq!(titles(), "hidden B C A");
+    store.place_habit(&a, &[a.clone(), b.clone(), c.clone()]).unwrap();
+    assert_eq!(titles(), "hidden A B C");
+    store.undo().unwrap();
+    assert_eq!(titles(), "hidden B C A");
+    // Alone, there's nowhere to go; and it has to be one of those shown.
+    store.place_habit(&a, std::slice::from_ref(&a)).unwrap();
+    assert_eq!(titles(), "hidden B C A");
+    assert!(store.place_habit(&a, &[b, c]).is_err());
+}
+
+#[test]
 fn rejects_bad_input() {
     let store = Store::open_in_memory().unwrap();
     assert!(store.create_habit("x", 0, EVERY_DAY).is_err());

@@ -1273,6 +1273,12 @@ impl NotStore {
         Ok(self.store.move_habit(&id, index as usize)?)
     }
 
+    /// Moves a habit within a list that shows only some of them: `shown` is that list's ids in their
+    /// new order. The habits not shown keep their places.
+    pub fn place_habit(&self, id: String, shown: Vec<String>) -> Result<(), NotError> {
+        Ok(self.store.place_habit(&id, &shown)?)
+    }
+
     /// Undoable; check-ins are kept.
     pub fn delete_habit(&self, id: String) -> Result<(), NotError> {
         Ok(self.store.delete_habit(&id)?)

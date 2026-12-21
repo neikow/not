@@ -171,6 +171,11 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         run { store.toggleHabit(id, today()) }
     }
 
+    /** Drag and drop among today's habits: [order] is their ids after the drop. */
+    fun placeHabit(id: String, order: List<String>) {
+        run { store.placeHabit(id, order) }
+    }
+
     /** A timed habit has been [on] since [from] (backdating a switch). */
     fun switchHabitSince(id: String, on: Boolean, from: Long) {
         run { store.setHabitState(id, on, from.coerceAtMost(nowMs()), null, nowMs()) }

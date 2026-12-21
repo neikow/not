@@ -342,6 +342,38 @@ class ScreensTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun habitsOnTodayDragIntoAnotherOrder() {
+        val store = app.store
+        val rule = TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u)
+        for (title in listOf("Wear retainer", "Stand", "Focus")) store.createTimedHabit(title, 120u, everyDay(), rule)
+        store.addTask(INBOX_ID, "Book flights today", today())
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(dev.lysen.not.TODAY_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        fun order() = store.habits(today(), nowMs(), 0).map { it.habit.title }
+        fun top(text: String) = compose.onNodeWithText(text).getUnclippedBoundsInRoot().top.value
+        val row = top("Stand") - top("Wear retainer")
+        compose.onNodeWithText("Wear retainer").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            // Past Stand, in steps as a finger would.
+            repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, row * density / 10)) }
+            up()
+        }
+        compose.waitUntil(5_000) { order() == listOf("Stand", "Wear retainer", "Focus") }
+        compose.waitForIdle()
+        assertTrue("shown in that order", top("Stand") < top("Wear retainer") && top("Wear retainer") < top("Focus"))
+        assertTrue("a drag opens no menu", compose.onAllNodesWithText("5 min ago").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun holdingATimedHabitSwitchesItAWhileBack() {
         val store = app.store
         val id = store.createTimedHabit("Wear retainer", 120u, everyDay(), TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u))

@@ -111,7 +111,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     var processing by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var showsLogbook by rememberSaveable { mutableStateOf(false) }
-    // Held without dragging: the id of the task whose menu is open, and what that menu went on to.
+    // Held without dragging: the task (its id) or timed habit whose menu is open, and what that menu went on to.
     var held by remember { mutableStateOf<String?>(null) }
     var tagging by remember { mutableStateOf<TaskItem?>(null) }
     var nesting by remember { mutableStateOf<TaskItem?>(null) }
@@ -136,6 +136,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
 
     val listState = rememberLazyListState()
     val reorder = rememberReorderState(listState, state.outline.open) { it.task.id }
+    // Today's habits drag among themselves; tasks stay out of it.
+    val habitReorder = rememberReorderState(listState, state.todayHabits) { "habit-${it.habit.id}" }
     // A level of subtasks, as rows draw it: how far a sideways drag goes for one level.
     val indentPx = with(androidx.compose.ui.platform.LocalDensity.current) { ROW_INDENT.toPx() }
 
@@ -187,8 +189,26 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             }
             // Today's habits lead, as rows like the tasks under them.
             if (state.isToday) {
-                items(state.todayHabits, key = { "habit-${it.habit.id}" }) { summary ->
-                    TodayHabitRow(summary, viewModel, Modifier.animateItem(), onOpen = { onOpenHabit(summary.habit.id) }, onOtherTime = { on -> backdating = summary to on })
+                items(habitReorder.items, key = { "habit-${it.habit.id}" }) { summary ->
+                    val key = "habit-${summary.habit.id}"
+                    TodayHabitRow(
+                        summary,
+                        viewModel,
+                        (if (habitReorder.isDragging(summary)) Modifier else Modifier.animateItem())
+                            .reorderable(habitReorder, summary, key) {
+                                habitReorder.start(
+                                    summary,
+                                    canSwap = { true },
+                                    onDrop = { order -> viewModel.placeHabit(summary.habit.id, order.map { it.habit.id }) },
+                                    onHold = { if (summary.habit.isTimed) held = key },
+                                )
+                            },
+                        // The tap that ends a hold isn't one.
+                        onOpen = { if (!habitReorder.consumeHold(key)) onOpenHabit(summary.habit.id) },
+                        menu = held == key,
+                        onMenu = { held = if (it) key else null },
+                        onOtherTime = { on -> backdating = summary to on },
+                    )
                 }
             }
             if (outline.open.isEmpty() && !(state.isToday && (state.todayHabits.isNotEmpty() || calendar.today().isNotEmpty()))) {
@@ -593,12 +613,12 @@ private fun TaskRow(
  * stay, struck through, like ticked subtasks.
  */
 @Composable
-private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit, onOtherTime: (Boolean) -> Unit) {
+private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit, menu: Boolean, onMenu: (Boolean) -> Unit, onOtherTime: (Boolean) -> Unit) {
     val haptics = LocalHapticFeedback.current
     val colors = Not.colors
     val habit = summary.habit
     val done = summary.doneToday
-    if (habit.timed != null) return TodayTimedRow(summary, viewModel, modifier, onOpen, onOtherTime)
+    if (habit.timed != null) return TodayTimedRow(summary, viewModel, modifier, onOpen, menu, onMenu, onOtherTime)
     SwipeRow(
         start = SwipeAction(R.drawable.ic_check, colors.accent, colors.onAccent) {
             if (done) return@SwipeAction
@@ -643,10 +663,10 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
 
 /**
  * A timed habit on Today: its ring, where it stands (counting live), and its switch. Holding it
- * offers to switch it a while back.
+ * offers to switch it a while back ([menu]).
  */
 @Composable
-private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit, onOtherTime: (Boolean) -> Unit) {
+private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modifier: Modifier, onOpen: () -> Unit, menu: Boolean, onMenu: (Boolean) -> Unit, onOtherTime: (Boolean) -> Unit) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
     val rule = summary.habit.timed ?: return
@@ -657,16 +677,11 @@ private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modi
         haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
         viewModel.toggleHabit(summary.habit.id)
     }
-    var menu by remember { mutableStateOf(false) }
-    val hold = {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        menu = true
-    }
     Box(modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit", onLongClick = hold, onLongClickLabel = "Switch earlier")
+                .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit")
                 .heightIn(min = 56.dp)
                 .padding(start = 12.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -676,7 +691,7 @@ private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modi
                 Text(summary.habit.title, style = Not.type.body, color = colors.ink, maxLines = 1)
                 Text(timedStatus(rule, live, now), style = Not.type.caption, color = if (live.atMostOff && live.leftMs < 0) colors.danger else colors.inkFaint, maxLines = 1)
             }
-            SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = hold)
+            SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onMenu(true) })
         }
         TimedMenu(
             rule,
@@ -685,7 +700,7 @@ private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modi
             onSwitch = onSwitch,
             onSince = { viewModel.switchHabitSince(summary.habit.id, !live.on, it) },
             onOtherTime = { onOtherTime(!live.on) },
-            onDismiss = { menu = false },
+            onDismiss = { onMenu(false) },
         )
     }
 }
