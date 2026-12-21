@@ -1,5 +1,5 @@
 # Production stack for Portainer (Stacks → Add stack → Web editor). The image is built and pushed
-# by CI on every green push to main; CI then calls the stack webhook so Portainer pulls :latest.
+# by CI with each release; to update, re-pull the image and redeploy the stack by hand.
 #
 # Stack environment variables to set in Portainer:
 #   NOT_DB_KEY   encrypts the databases at rest (e.g. `openssl rand -hex 32`). Keep a copy with

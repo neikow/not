@@ -1,7 +1,6 @@
 # Tests every push to main and every pull request. A version tag (`v0.2.0`) releases: once its
 # tests pass, it builds the signed APK and the Mac installer, publishes them as a GitHub release
-# (Obtainium picks up the APK), pushes the server image and redeploys the server. See AGENTS.md,
-# "Releases".
+# (Obtainium picks up the APK), and pushes the server image. See AGENTS.md, "Releases".
 name: CI
 
 on:
@@ -216,10 +215,3 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/not-server:${{ needs.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # Portainer pulls :latest and recreates the stack (deploy/portainer-stack.yml).
-      - name: Redeploy on the server
-        env:
-          WEBHOOK: ${{ secrets.PORTAINER_WEBHOOK_URL }}
-        run: |
-          if [ -z "$WEBHOOK" ]; then echo "::warning::PORTAINER_WEBHOOK_URL not set, skipping redeploy"; exit 0; fi
-          curl -fsS -X POST "$WEBHOOK"
