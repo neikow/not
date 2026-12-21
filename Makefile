@@ -15,6 +15,8 @@ PHONE ?= $(shell adb devices 2>/dev/null | awk 'NR>1 && $$2=="device" && $$1 !~ 
 EMULATOR ?= emulator-5554
 
 RUST_SRC := $(shell find crates -name '*.rs' -o -name Cargo.toml) Cargo.toml Cargo.lock
+# What local builds call themselves: this checkout next to its last release tag.
+LOCAL_VERSION = $(or $(patsubst v%,%,$(shell git describe --tags --match "v[0-9]*" 2>/dev/null)),dev)
 APPLE_CORE := apple/NotCore/Sources/NotCore/Generated.swift
 ANDROID_CORE := android/app/src/main/jniLibs/arm64-v8a/libnot_ffi.so
 MAC_APP := build/xcode/Build/Products/Debug/not.app
@@ -57,12 +59,12 @@ $(APPLE_CORE): $(RUST_SRC)
 mac: $(APPLE_CORE) ## Build the Mac app (rebuilds the Rust core when it changed)
 	cd apple && xcodegen generate --quiet
 	xcodebuild -project apple/Not.xcodeproj -scheme NotMac -configuration Debug \
-		-destination platform=macOS,arch=arm64 -derivedDataPath build/xcode -quiet build
+		-destination platform=macOS,arch=arm64 -derivedDataPath build/xcode MARKETING_VERSION="$(LOCAL_VERSION)" -quiet build
 
 dmg: $(APPLE_CORE) ## Release build of the Mac app as a drag-and-drop installer, build/not.dmg
 	cd apple && xcodegen generate --quiet
 	xcodebuild -project apple/Not.xcodeproj -scheme NotMac -configuration Release \
-		-destination platform=macOS,arch=arm64 -derivedDataPath build/xcode -quiet build
+		-destination platform=macOS,arch=arm64 -derivedDataPath build/xcode MARKETING_VERSION="$(LOCAL_VERSION)" -quiet build
 	codesign --force --deep --sign - build/xcode/Build/Products/Release/not.app
 	./scripts/make-dmg.sh build/xcode/Build/Products/Release/not.app build/not.dmg
 

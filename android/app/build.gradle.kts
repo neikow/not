@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/** This checkout next to its last release tag, or "dev" without one (CI's shallow checkouts). */
+val localVersion: String = providers.exec {
+    commandLine("git", "describe", "--tags", "--match", "v[0-9]*")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim().removePrefix("v").ifEmpty { "dev" }
+
 android {
     namespace = "dev.lysen.not"
     compileSdk = 37
@@ -14,9 +20,10 @@ android {
         minSdk = 29
         targetSdk = 36
         // A release tag vX.Y.Z makes CI pass -PversionName=X.Y.Z -PversionCode=X·10000 + Y·100 + Z,
-        // so every release installs over the last one; local builds stay at 1.
+        // so every release installs over the last one; local builds stay at 1, and are named after the
+        // release they come from ("0.3.0-16-g1a2b3c4": 16 commits past v0.3.0).
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("versionName") as String?) ?: "0.1.0"
+        versionName = (findProperty("versionName") as String?) ?: localVersion
 
         // Where this build goes: "sideload" (GitHub releases, Obtainium; the default) or "play"
         // (-Pstore=play). Play's payments policy doesn't clearly allow linking out to tip the

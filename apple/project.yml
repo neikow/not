@@ -11,7 +11,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    # Real ones come from the command line: the tag (CI), or git describe (make).
+    MARKETING_VERSION: "dev"
     CURRENT_PROJECT_VERSION: "1"
     NOT_SUPPORT_URL: "https://ko-fi.com/vitalyn"
 targets:

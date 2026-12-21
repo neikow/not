@@ -58,6 +58,9 @@ jobs:
           # Only what's on main gets released.
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$TAG isn't on main"; exit 1; }
+          # The apps' What's new needs its entry.
+          grep -qF "version: \"$major.$minor.$patch\"" crates/not-core/src/changelog.rs \
+            || { echo "::error::no entry for $major.$minor.$patch in crates/not-core/src/changelog.rs"; exit 1; }
 
   android:
     name: Android (unit tests, APK)
@@ -106,6 +109,10 @@ jobs:
           ./gradlew assembleRelease -PversionCode="$CODE" -PversionName="$VERSION"
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify \
             app/build/outputs/apk/release/app-release.apk
+          # What About shows has to be the tag's version.
+          built=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump badging \
+            app/build/outputs/apk/release/app-release.apk | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
+          test "$built" = "$VERSION" || { echo "::error::the APK says $built, not $VERSION"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
           mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/not-$VERSION.apk"
           rm "$NOT_KEYSTORE"
@@ -147,6 +154,8 @@ jobs:
             -destination platform=macOS,arch=arm64 -derivedDataPath build/xcode \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$CODE" -quiet build
           app=build/xcode/Build/Products/Release/not.app
+          built=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+          test "$built" = "$VERSION" || { echo "::error::the Mac app says $built, not $VERSION"; exit 1; }
           # Ad-hoc: no paid developer account (ADR 0005).
           codesign --force --deep --sign - "$app"
           codesign --verify --verbose "$app"

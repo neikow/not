@@ -132,7 +132,9 @@ core build and unit tests). A `vMAJOR.MINOR.PATCH` tag, once its tests pass, run
   every commit since the previous tag. Obtainium picks up the APK;
 - **server-image**: see below.
 
-A tag that isn't on `main`, or isn't `vMAJOR.MINOR.PATCH`, fails before anything is built.
+A tag that isn't on `main`, isn't `vMAJOR.MINOR.PATCH`, or has no entry in `changelog.rs` fails before
+anything is built. The version is written nowhere in the code: the apps get it from the tag, and CI
+checks that the built APK and Mac app say it before publishing them.
 `mac.yml` (run by hand) rebuilds the installer for an existing release.
 
 - Signing secrets (repo settings → Secrets → Actions): `NOT_KEYSTORE_BASE64`, `NOT_KEYSTORE_PASSWORD`,
@@ -141,7 +143,8 @@ A tag that isn't on `main`, or isn't `vMAJOR.MINOR.PATCH`, fails before anything
 - Obtainium: add the GitHub repo URL as the source; the repo is private, so give Obtainium a GitHub
   token with read access to it (Obtainium settings → GitHub personal access token).
 - Versions only go up: never reuse or lower a tag (the last push-based release was v0.1.11).
-- Local builds keep versionCode 1 and the debug key, so they don't install over a release build.
+- Local builds are named after the last tag (`git describe`: `0.3.0-16-g1a2b3c4` in About), and keep
+  versionCode 1 and the debug key, so they don't install over a release build.
 
 ## Server deploy (ghcr, Portainer)
 
