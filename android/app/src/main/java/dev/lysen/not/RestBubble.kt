@@ -1,5 +1,7 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.clay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -107,9 +109,7 @@ fun RestBubble(timer: RestTimer, bottomInset: Dp, onOpen: () -> Unit) {
                         }
                     }
                 }
-                .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.2f))
-                .clip(CircleShape)
-                .background(colors.surface)
+                .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
                 .pressable(onOpen, pressedScale = 0.92f, onClickLabel = "Back to the workout")
                 .semantics { contentDescription = "Resting, ${RestTimer.format(left)} left" },
             contentAlignment = Alignment.Center,

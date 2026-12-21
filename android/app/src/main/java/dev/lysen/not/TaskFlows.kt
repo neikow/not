@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -77,8 +78,7 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Not.colors.sunken)
+                            .clay(Not.colors.clay.well, RoundedCornerShape(20.dp))
                             .heightIn(min = 96.dp)
                             .padding(18.dp),
                     ) {
@@ -211,7 +211,7 @@ private fun ReviewRow(task: TaskItem, actions: @Composable () -> Unit) {
 
 @Composable
 private fun ReviewAction(label: String, onClick: () -> Unit) {
-    Chip(R.drawable.ic_check, label, tint = Not.colors.ink, background = Not.colors.sunken, onClick = onClick)
+    Chip(R.drawable.ic_check, label, tint = Not.colors.ink, quiet = true, onClick = onClick)
 }
 
 /** Everything completed, by day, latest first; tapping the check reopens one. */

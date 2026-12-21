@@ -1,5 +1,8 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.ButtonDepth
+import dev.lysen.not.ui.page
+import dev.lysen.not.ui.clay
 import android.Manifest
 import android.content.Context
 import android.os.Build
@@ -101,13 +104,13 @@ fun Onboarding(viewModel: TasksViewModel, onDone: () -> Unit) {
     if (step > 0) BackHandler { step-- }
     val colors = Not.colors
 
-    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().page(colors).statusBarsPadding().navigationBarsPadding()) {
         // Fixed height, so the dots don't move when Skip goes away on the last step.
         Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             // Where we are: one dot per step.
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 steps.indices.forEach { i ->
-                    Box(Modifier.size(if (i == step) 20.dp else 7.dp, 7.dp).clip(CircleShape).background(if (i <= step) colors.accent else colors.sunken))
+                    Box(Modifier.size(if (i == step) 20.dp else 7.dp, 7.dp).clip(CircleShape).background(if (i <= step) colors.accent else colors.track))
                 }
             }
             if (step < steps.lastIndex) Button("Skip", { FirstRun.done(context); onDone() }, kind = ButtonKind.Quiet)
@@ -148,7 +151,7 @@ fun Onboarding(viewModel: TasksViewModel, onDone: () -> Unit) {
 private fun StepHeader(icon: Int, title: String, text: String) {
     val colors = Not.colors
     Spacer(Modifier.height(24.dp))
-    Box(Modifier.size(64.dp).clip(CircleShape).background(colors.accentSoft), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(64.dp).clay(colors.clay.soft, CircleShape, ButtonDepth), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = colors.accentInk, size = 30.dp)
     }
     Text(title, style = Not.type.display)

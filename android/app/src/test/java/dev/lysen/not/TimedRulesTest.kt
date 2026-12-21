@@ -104,6 +104,24 @@ class TimedRulesTest {
     }
 
     @Test
+    fun theRingShowsWhatTheHabitIsDoingNow() {
+        fun wearing(on: Boolean, off: Long) = summary(wear, 60u, on = on, since = 0, onMs = 0, offMs = off * min).timedLive(0, 0)!!
+        // On: full, whatever is left of the allowance. A break drains it; over, it's full again.
+        assertEquals(TimedPhase.On, wearing(true, 45).phase(wear))
+        assertEquals(1f, wearing(true, 45).ringNow)
+        assertEquals(TimedPhase.Paused, wearing(false, 45).phase(wear))
+        assertEquals(0.25f, wearing(false, 45).ringNow, 0.001f)
+        assertEquals(1f, wearing(false, 70).ringNow)
+
+        fun reading(on: Boolean, since: Long?) = summary(read, 30u, on = on, since = since, onMs = 12 * min, offMs = 0).timedLive(0, 0)!!
+        assertEquals(TimedPhase.On, reading(true, 0).phase(read))
+        assertEquals(TimedPhase.Stopped, reading(false, 0).phase(read))
+        assertEquals("toward a goal: what's done, running or not", 0.4f, reading(false, 0).ringNow, 0.001f)
+        assertEquals(TimedPhase.NotStarted, reading(false, null).phase(read))
+        assertEquals(0f, reading(false, null).ringNow)
+    }
+
+    @Test
     fun allowancesGoOverAndGoalsGetMet() {
         val over = summary(wear, 60u, on = false, since = 0, onMs = 0, offMs = 70 * min).timedLive(0, 0)!!
         assertFalse(over.met)

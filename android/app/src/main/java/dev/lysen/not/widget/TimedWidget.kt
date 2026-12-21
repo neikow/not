@@ -51,6 +51,10 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
+import dev.lysen.not.TimedPhase
+import dev.lysen.not.ringColor
+import dev.lysen.not.ringNow
+import dev.lysen.not.phase
 import dev.lysen.not.MainActivity
 import dev.lysen.not.NotApp
 import dev.lysen.not.R
@@ -184,7 +188,7 @@ private fun TimedRingBox(t: Timed, ring: androidx.compose.ui.unit.Dp, modifier: 
     val context = LocalContext.current
     Box(modifier.size(ring), contentAlignment = Alignment.Center) {
         if (t.secured) {
-            Box(GlanceModifier.fillMaxSize().cornerRadius(ring / 2).background(WidgetColors.accent), contentAlignment = Alignment.Center) {
+            Box(GlanceModifier.fillMaxSize().cornerRadius(ring / 2).clay(WidgetClay.Accent), contentAlignment = Alignment.Center) {
                 Image(
                     ImageProvider(R.drawable.ic_check),
                     contentDescription = "Goal met",
@@ -194,7 +198,7 @@ private fun TimedRingBox(t: Timed, ring: androidx.compose.ui.unit.Dp, modifier: 
             }
         } else {
             Image(
-                ImageProvider(ringBitmap(LocalWidgetLook.current.palette(context), t.live, (ring.value * 3).toInt(), t.showsLeft)),
+                ImageProvider(ringBitmap(LocalWidgetLook.current.palette(context), t.live, t.live.phase(t.rule), (ring.value * 3).toInt(), t.showsLeft)),
                 contentDescription = null,
                 modifier = GlanceModifier.fillMaxSize(),
             )
@@ -273,7 +277,7 @@ private fun TimedStrip(t: Timed, open: androidx.glance.action.Action) {
             // Too narrow for a button: tapping the ring area opens, the rest switches.
             Spacer(GlanceModifier.width(4.dp))
             val loud = !t.secured && (!t.live.tracked || t.live.on != t.rule.usualOn)
-            Box(GlanceModifier.size(40.dp).cornerRadius(20.dp).background(if (loud) WidgetColors.accent else WidgetColors.sunken).clickable(t.switch), contentAlignment = Alignment.Center) {
+            Box(GlanceModifier.size(40.dp).cornerRadius(20.dp).clay(if (loud) WidgetClay.Accent else WidgetClay.Raised).clickable(t.switch), contentAlignment = Alignment.Center) {
                 Image(
                     ImageProvider(if (t.live.on) R.drawable.ic_pause else R.drawable.ic_play),
                     contentDescription = switchLabel(t.rule, t.live.on),
@@ -348,7 +352,7 @@ private fun DayBar(t: Timed, segments: List<TimeSegment>, width: androidx.compos
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val start = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     val day = 24 * 3_600_000f
-    paint.color = colors.sunken.toArgb()
+    paint.color = colors.widgetTrack.toArgb()
     canvas.drawRoundRect(RectF(0f, 0f, pxW.toFloat(), pxH.toFloat()), 12f, 12f, paint)
     for (s in segments) {
         val x0 = pxW * ((s.start - start) / day)
@@ -400,7 +404,7 @@ private fun SwitchButton(t: Timed, compact: Boolean, iconOnly: Boolean = false) 
             .fillMaxWidth()
             .height(if (compact) 36.dp else 42.dp)
             .cornerRadius(21.dp)
-            .background(if (loud) WidgetColors.accent else WidgetColors.sunken)
+            .clay(if (loud) WidgetClay.Accent else WidgetClay.Raised)
             .clickable(t.switch),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -478,9 +482,11 @@ private fun centerText(live: TimedLive, showsLeft: Boolean): String = when {
     else -> durationText(live.leftMs)
 }
 
-/** The app's ring, drawn: a faint track and a mint arc (amber when an allowance runs low, red when over). */
-/** [showsLeft]: the arc is what's left (of the allowance, or to go) rather than what's done. */
-private fun ringBitmap(colors: NotColors, live: TimedLive, px: Int, showsLeft: Boolean): Bitmap {
+/**
+ * The app's ring, drawn: coloured by what the habit is doing now, like [dev.lysen.not.TimedRing].
+ * [showsLeft]: the arc is what's left (of the allowance, or to go) rather than what's done.
+ */
+private fun ringBitmap(colors: NotColors, live: TimedLive, phase: TimedPhase, px: Int, showsLeft: Boolean): Bitmap {
     val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
     val stroke = px * 0.09f
@@ -491,15 +497,16 @@ private fun ringBitmap(colors: NotColors, live: TimedLive, px: Int, showsLeft: B
         strokeCap = Paint.Cap.ROUND
     }
     val left = if (live.goalMs > 0) (live.leftMs.toFloat() / live.goalMs).coerceIn(0f, 1f) else 0f
-    val fraction = if (showsLeft) left else 1f - left
-    paint.color = colors.sunken.toArgb()
-    canvas.drawArc(rect, 0f, 360f, false, paint)
-    paint.color = when {
-        live.atMostOff && live.leftMs < 0 -> colors.danger.toArgb()
-        live.atMostOff && left < 0.25f -> 0xFFE29A2D.toInt()
-        else -> colors.accent.toArgb()
+    val fraction = when {
+        !live.tracked -> 0f
+        live.atMostOff && showsLeft -> live.ringNow
+        showsLeft -> left
+        else -> 1f - left
     }
-    val sweep = if (live.atMostOff && live.leftMs < 0) 360f else 360f * fraction
+    paint.color = colors.widgetTrack.toArgb()
+    canvas.drawArc(rect, 0f, 360f, false, paint)
+    paint.color = ringColor(colors, phase, over = live.atMostOff && live.leftMs < 0).toArgb()
+    val sweep = 360f * fraction
     if (sweep > 0f) canvas.drawArc(rect, -90f, sweep, false, paint)
     return bitmap
 }

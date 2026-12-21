@@ -54,6 +54,8 @@ internal val TASK_ID = ActionParameters.Key<String>("task_id")
 
 /** Open tasks of one list with checkboxes; the title opens the list in the app, + adds a task. */
 class TasksWidget : GlanceAppWidget() {
+    override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.applicationContext as NotApp
         provideContent { WidgetLookProvider {
@@ -126,7 +128,7 @@ private fun TasksWidgetContent(content: WidgetContent, showMeta: Boolean, showAd
             add = if (showAdd) actionStartActivity(QuickAddActivity.intent(context, content.listId)) else null,
             addLabel = context.getString(R.string.add_task),
         )
-        when {
+        if (!isOneRow()) when {
             content.rows.isNotEmpty() -> WidgetItems(content.rows, { it.task.id.hashCode().toLong() }) { row ->
                     val meta = if (!showMeta) null else listOfNotNull(
                         row.task.start?.let { scheduleLabel(it, row.task.time, null) },

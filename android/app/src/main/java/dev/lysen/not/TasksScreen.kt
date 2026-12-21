@@ -1,5 +1,11 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.ButtonDepth
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
+import dev.lysen.not.ui.clay
 import dev.lysen.not.ui.AddAction
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.lysen.not.ui.ReorderState
@@ -127,6 +133,9 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     // A level of subtasks, as rows draw it: how far a sideways drag goes for one level.
     val indentPx = with(androidx.compose.ui.platform.LocalDensity.current) { ROW_INDENT.toPx() }
 
+    // One at a time through the Inbox: give each a day, a tag, or let it go.
+    val offersProcess = state.isInbox && state.outline.open.isNotEmpty()
+
     Box(Modifier.fillMaxSize()) {
         LargeTitleScreen(
             title = title,
@@ -139,7 +148,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 if (!state.isUpcoming) SortMenu(state.sort) { viewModel.setSort(state.selectedViewId, it) }
             },
             // Room for the list dots under the title, kept even when they're hidden.
-            header = { Box(Modifier.padding(top = 6.dp)) { Subtitle(state, onProcess = { processing = true }) } },
+            header = { Spacer(Modifier.height(4.dp)) },
+            bottomPadding = LocalBottomBarHeight.current + if (offersProcess) PROCESS_ROOM else 0.dp,
             pull = PullAction("Lists", R.drawable.ic_list) { showsLists = true },
             // Swiping the title bar or an empty spot steps through Inbox, Today, Upcoming… and the smart
             // lists, in the order the sheet shows them, round and round.
@@ -262,6 +272,12 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
             ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
+            AnimatedVisibility(
+                offersProcess && !composing,
+                Modifier.align(Alignment.CenterHorizontally),
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut(tween(100)),
+            ) { ProcessButton { processing = true } }
             if (composing) {
                 TaskComposer(
                     when {
@@ -458,8 +474,7 @@ private fun EarlierBanner(count: Int, modifier: Modifier, onMove: () -> Unit) {
         modifier
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.sunken)
+            .clay(colors.clay.well, RoundedCornerShape(18.dp))
             .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -484,21 +499,23 @@ private fun DayHeader(label: String, modifier: Modifier) {
     )
 }
 
+/** Floats over the Inbox, above the tab bar, in thumb reach. */
 @Composable
-private fun Subtitle(state: UiState, onProcess: () -> Unit) {
-    val open = state.outline.open.count { it.depth == 0u }
-    val sort = state.sort.takeUnless { state.isUpcoming || it == TaskSort.MANUAL || (state.isToday && it == TaskSort.DUE) }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp).alpha(if (open == 0) 0f else 1f)) {
-        Text(
-            (if (open == 1) "1 task" else "$open tasks") + (sort?.let { " · by ${it.label.lowercase()}" } ?: ""),
-            style = Not.type.body,
-            color = Not.colors.inkMuted,
-        )
-        // One at a time through the Inbox: give each a day, a tag, or let it go.
-        if (state.isInbox && open > 0) {
-            Spacer(Modifier.width(10.dp))
-            Chip(R.drawable.ic_play, "Process", onClick = onProcess)
-        }
+private fun ProcessButton(onClick: () -> Unit) {
+    val colors = Not.colors
+    Row(
+        // Room for its shadow, which the fade would cut off.
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+            .clay(colors.clay.soft, CircleShape, ButtonDepth, floating = colors.clay.shadow)
+            .pressable(onClick, pressedScale = 0.95f)
+            .height(48.dp)
+            .padding(start = 20.dp, end = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(R.drawable.ic_play, null, tint = colors.accentInk, size = 20.dp)
+        Text("Process", style = Not.type.bodyStrong, color = colors.ink)
     }
 }
 
@@ -526,7 +543,6 @@ private fun TaskRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(colors.background)
                 .pressable(
                     { if (reorder?.consumeHold(row.task.id) != true) viewModel.openTask(row.task.id) },
                     pressedScale = 0.985f,
@@ -577,7 +593,7 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
             viewModel.logHabit(habit.id, 1)
         },
-        end = SwipeAction(R.drawable.ic_remove, colors.sunken, colors.ink) {
+        end = SwipeAction(R.drawable.ic_remove, colors.track, colors.ink) {
             if (summary.count == 0u) return@SwipeAction
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
             viewModel.logHabit(habit.id, -1)
@@ -587,7 +603,6 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(colors.background)
                 .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit")
                 .heightIn(min = 56.dp)
                 .padding(start = 12.dp, end = 24.dp, top = 2.dp, bottom = 2.dp),
@@ -623,25 +638,24 @@ private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modi
     val loadedAt = androidx.compose.runtime.remember(summary) { nowMs() }
     val now = rememberNow()
     val live = summary.timedLive(now, loadedAt) ?: return
+    val onSwitch = {
+        haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+        viewModel.toggleHabit(summary.habit.id)
+    }
     Row(
         modifier
             .fillMaxWidth()
-            .background(colors.background)
             .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit")
             .heightIn(min = 56.dp)
-            .padding(start = 22.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 12.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TimedRing(live, 24.dp)
-        Column(Modifier.weight(1f)) {
+        TimedRingButton(summary, live, 24.dp, onSwitch)
+        Column(Modifier.weight(1f).padding(start = 2.dp, end = 12.dp)) {
             Text(summary.habit.title, style = Not.type.body, color = colors.ink, maxLines = 1)
             Text(timedStatus(rule, live, now), style = Not.type.caption, color = if (live.atMostOff && live.leftMs < 0) colors.danger else colors.inkFaint, maxLines = 1)
         }
-        SwitchPill(rule, live.on, live.tracked, onSwitch = {
-            haptics.performHapticFeedback(if (live.on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
-            viewModel.toggleHabit(summary.habit.id)
-        }, onLongPress = onOpen)
+        SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = onOpen)
     }
 }
 
@@ -956,8 +970,7 @@ internal fun ListRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(CircleShape)
-            .background(if (selected) colors.accentSoft else Color.Transparent)
+            .then(if (selected) Modifier.clay(colors.clay.soft, CircleShape, 2.dp) else Modifier.clip(CircleShape))
             .pressable(onClick, pressedScale = 0.98f)
             .heightIn(min = 52.dp)
             .padding(start = 14.dp, end = if (menu != null) 2.dp else 14.dp),
@@ -1131,6 +1144,9 @@ fun TextPromptDialog(title: String, confirm: String, onConfirm: (String) -> Unit
 
 /** Empty space under a task list's last row: somewhere to swipe that isn't a row. */
 private val SWIPE_ROOM = 96.dp
+
+/** What the Process button takes above the tab bar. */
+private val PROCESS_ROOM = 72.dp
 
 /** How far each level of subtasks is indented. */
 private val ROW_INDENT = 28.dp

@@ -232,7 +232,7 @@ fun PlacePill(task: TaskItem) {
             reminder!!.arriving -> "At ${place.name}"
             else -> "Leaving ${place.name}"
         },
-        tint = if (place == null) Not.colors.inkMuted else null,
+        quiet = place == null,
         onClick = { editing = true },
     )
     if (editing) {
@@ -284,8 +284,8 @@ private fun PlaceDialog(task: TaskItem, places: Places, onChanged: () -> Unit, o
             Button("Allow all the time", { background.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }, kind = ButtonKind.Secondary, modifier = Modifier.padding(vertical = 8.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-            Chip(R.drawable.ic_place, "Arriving", tint = if (arriving) null else Not.colors.inkMuted, background = if (arriving) null else Not.colors.sunken, onClick = { arriving = true })
-            Chip(R.drawable.ic_place, "Leaving", tint = if (!arriving) null else Not.colors.inkMuted, background = if (!arriving) null else Not.colors.sunken, onClick = { arriving = false })
+            Chip(R.drawable.ic_place, "Arriving", quiet = !arriving, onClick = { arriving = true })
+            Chip(R.drawable.ic_place, "Leaving", quiet = arriving, onClick = { arriving = false })
         }
         saved.forEach { place ->
             ListRow(R.drawable.ic_place, place.name, selected = current?.placeId == place.id, onClick = { pick(place) })

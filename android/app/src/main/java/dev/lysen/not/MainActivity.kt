@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -25,6 +26,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The splash melts into the page instead of blinking out.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                splash.iconView?.animate()?.scaleX(1.15f)?.scaleY(1.15f)?.setDuration(240)?.start()
+                splash.animate().alpha(0f).setDuration(240).withEndAction { splash.remove() }.start()
+            }
+        }
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             NotTheme { NotAppUi(viewModel, habits, notes, workouts, requestedTab, onTabShown = { requestedTab.value = null }) }

@@ -1,5 +1,18 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.innerShadow
 import dev.lysen.not.R
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -195,13 +208,14 @@ fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> 
             if (!opened) {
                 opened = true
                 offset.snapTo(offset.value.coerceAtMost(height))
-                launch { scrim.animateTo(1f, tween(220)) }
                 offset.animateTo(peek(), spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
             } else if (offset.value > peek()) {
                 // Grown or shrunk while resting: back to its rest.
                 offset.animateTo(peek(), spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
             }
         }
+        // On its own: the effect above starts over when the content settles on its size.
+        LaunchedEffect(opened) { if (opened) scrim.animateTo(1f, tween(220)) }
         // Typing needs the whole sheet in view, above the keyboard.
         LaunchedEffect(keyboard) {
             if (keyboard && opened && !closing) offset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
@@ -222,8 +236,10 @@ fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> 
                     .offset { IntOffset(0, (offset.value + pull).roundToInt()) }
                     .onSizeChanged { height = it.height.toFloat() }
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(Not.colors.surface)
+                    .clip(SheetShape)
+                    .background(Brush.verticalGradient(listOf(Not.colors.clay.card.top, Not.colors.clay.card.bottom)))
+                    // Lit along the top only: the other edges run off the screen.
+                    .innerShadow(SheetShape, Shadow(radius = 2.5.dp, color = Not.colors.clay.card.light, offset = DpOffset(0.dp, 1.5.dp)))
                     .nestedScroll(nested)
                     .draggable(
                         drag,
@@ -235,13 +251,15 @@ fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> 
                     .imePadding(),
             ) {
                 Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Not.colors.line))
+                    Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Not.colors.inkFaint))
                 }
                 content(::close)
             }
         }
     }
 }
+
+private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 /** A centred card dialog with a title, optional body, and buttons. */
 @Composable
@@ -267,8 +285,7 @@ fun CardDialog(
                         .padding(28.dp)
                         .widthIn(max = 420.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Not.colors.surface)
+                        .clay(Not.colors.clay.card, RoundedCornerShape(28.dp))
                         .clickable(remember { MutableInteractionSource() }, indication = null) {}
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -316,25 +333,58 @@ fun PromptDialog(
     }
 }
 
-/** A floating menu anchored to the top end of its parent. Put [MenuItem]s in it. */
+/** Room around a menu for its shadow, inside its window. */
+private val MenuShadowRoom = 28.dp
+
+/**
+ * Where a menu opens: just under what it's about, ends lined up, or above when there's no room
+ * below, so the thing held or tapped stays in view.
+ */
+private class MenuPosition(private val room: Int, private val gap: Int, private val margin: Int, private val onPlaced: (above: Boolean) -> Unit) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        // The menu itself, without the room for its shadow.
+        val width = popupContentSize.width - 2 * room
+        val height = popupContentSize.height - 2 * room
+        val x = (anchorBounds.right - width).coerceIn(margin, (windowSize.width - width - margin).coerceAtLeast(margin))
+        val below = anchorBounds.bottom + gap
+        val above = anchorBounds.top - gap - height
+        val opensAbove = below + height > windowSize.height - margin && above >= margin
+        onPlaced(opensAbove)
+        val y = (if (opensAbove) above else below).coerceIn(margin, (windowSize.height - height - margin).coerceAtLeast(margin))
+        return IntOffset(x - room, y - room)
+    }
+}
+
+/** A floating menu for its parent, opening under it. Put [MenuItem]s in it. */
 @Composable
 fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val state = remember { MutableTransitionState(false) }
     state.targetState = expanded
     if (!state.currentState && !state.targetState) return
-    Popup(alignment = Alignment.TopEnd, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    var above by remember { mutableStateOf(false) }
+    val position = with(LocalDensity.current) {
+        val room = MenuShadowRoom.roundToPx()
+        val gap = 4.dp.roundToPx()
+        val margin = 12.dp.roundToPx()
+        remember(room, gap, margin) { MenuPosition(room, gap, margin) { above = it } }
+    }
+    // It unrolls from the corner nearest what it's about.
+    val origin = TransformOrigin(0.9f, if (above) 1f else 0f)
+    Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true, clippingEnabled = false)) {
         AnimatedVisibility(
             state,
-            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f, transformOrigin = TransformOrigin(1f, 0f), animationSpec = spring(0.8f, Spring.StiffnessMedium)),
-            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.9f, transformOrigin = TransformOrigin(1f, 0f)),
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.9f, transformOrigin = origin, animationSpec = spring(0.8f, Spring.StiffnessMediumLow)),
+            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.95f, transformOrigin = origin),
         ) {
+            val colors = Not.colors
+            val shape = RoundedCornerShape(20.dp)
             Column(
                 Modifier
-                    .padding(8.dp)
-                    .width(220.dp)
-                    .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.2f))
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Not.colors.surface)
+                    .padding(MenuShadowRoom)
+                    .dropShadow(shape, Shadow(radius = 24.dp, color = colors.clay.shadow, offset = DpOffset(0.dp, 8.dp)))
+                    .clay(colors.clay.menu, shape, depth = 0.75.dp)
+                    .widthIn(min = 196.dp, max = 280.dp)
+                    .width(IntrinsicSize.Max)
                     .padding(vertical = 6.dp),
                 content = content,
             )
@@ -342,25 +392,57 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnSc
     }
 }
 
+/** One choice in a [Menu]; a [danger] one is red, set apart by a line. */
 @Composable
 fun MenuItem(text: String, onClick: () -> Unit, icon: Int? = null, danger: Boolean = false, enabled: Boolean = true, checked: Boolean = false) {
+    val colors = Not.colors
     val color = when {
-        !enabled -> Not.colors.inkFaint
-        danger -> Not.colors.danger
-        else -> Not.colors.ink
+        !enabled -> colors.inkFaint.copy(alpha = 0.5f)
+        danger -> colors.danger
+        else -> colors.ink
     }
+    val touches = remember { MutableInteractionSource() }
+    val pressed by touches.collectIsPressedAsState()
+    if (danger) Box(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(colors.ink.copy(alpha = 0.1f)))
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .clickable(enabled = enabled, onClick = onClick, interactionSource = remember { MutableInteractionSource() }, indication = null)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (pressed) colors.ink.copy(alpha = 0.08f) else Color.Transparent)
+            .heightIn(min = 44.dp)
+            .clickable(enabled = enabled, onClick = onClick, interactionSource = touches, indication = null)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) Icon(icon, null, tint = color, size = 20.dp)
+        if (icon != null) Icon(icon, null, tint = if (enabled && !danger) colors.inkMuted else color, size = 20.dp)
         Text(text, style = Not.type.body, color = color, maxLines = 1, modifier = Modifier.weight(1f))
-        if (checked) Icon(R.drawable.ic_check, "Selected", tint = Not.colors.accentInk, size = 20.dp)
+        if (checked) Icon(R.drawable.ic_check, "Selected", tint = colors.accentInk, size = 20.dp)
+    }
+}
+
+/** Rows that belong together, in a panel pressed into the sheet they're on. */
+@Composable
+fun RowGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().clay(Not.colors.clay.well, RoundedCornerShape(22.dp)), content = content)
+}
+
+/** The full-width way to delete what a sheet is about. */
+@Composable
+fun DangerRow(icon: Int, text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clay(Not.colors.clay.danger, CircleShape, ButtonDepth)
+            .pressable(onClick, pressedScale = 0.98f)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, null, tint = Not.colors.danger)
+        Text(text, style = Not.type.bodyStrong, color = Not.colors.danger, maxLines = 1)
     }
 }
 
@@ -459,6 +541,11 @@ fun SwipeRow(
             Box(
                 Modifier
                     .matchParentSize()
+                    // Only where the row has moved away: rows are see-through, the page shows behind them.
+                    .drawWithContent {
+                        val x = offset
+                        clipRect(left = if (x > 0) 0f else size.width + x, right = if (x > 0) x else size.width) { this@drawWithContent.drawContent() }
+                    }
                     .background(if (armed) action.color else action.color.copy(alpha = 0.35f + 0.4f * progress))
                     .padding(horizontal = 28.dp),
                 contentAlignment = if (offset > 0) Alignment.CenterStart else Alignment.CenterEnd,

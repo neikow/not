@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -114,8 +115,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                 Modifier
                     .padding(start = 12.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.background)
+                    .clay(colors.clay.well, RoundedCornerShape(22.dp))
                     .padding(vertical = 6.dp),
             ) {
                 Text("Subtasks", style = Not.type.label, color = colors.inkMuted, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp))
@@ -179,7 +179,7 @@ private fun SchedulePill(task: TaskItem, viewModel: TasksViewModel) {
             else -> R.drawable.ic_calendar
         },
         label ?: "When",
-        tint = if (task.start == null && !task.someday) colors.inkMuted else colors.accentInk,
+        quiet = task.start == null && !task.someday,
         onClick = { editing = true },
     )
     if (editing) ScheduleDialog(task, viewModel, onDismiss = { editing = false })
@@ -196,10 +196,11 @@ private fun DeadlinePill(task: TaskItem, viewModel: TasksViewModel) {
         R.drawable.ic_deadline,
         deadline?.let { "Due " + (scheduleLabel(it, null, task.repeat.takeIf { task.start == null }) ?: it) } ?: "Deadline",
         tint = when {
-            deadline == null -> colors.inkMuted
+            deadline == null -> null
             deadline < today -> colors.danger
             else -> colors.accentInk
         },
+        quiet = deadline == null,
         onClick = { editing = true },
     )
     if (editing) {
@@ -214,7 +215,7 @@ private fun TagsPill(task: TaskItem, state: UiState, viewModel: TasksViewModel) 
     Chip(
         R.drawable.ic_tag,
         if (task.tags.isEmpty()) "Tags" else task.tags.joinToString(" ") { "#$it" },
-        tint = if (task.tags.isEmpty()) Not.colors.inkMuted else null,
+        quiet = task.tags.isEmpty(),
         onClick = { editing = true },
     )
     if (editing) TagsDialog(task.tags, state, onSave = { viewModel.setTags(task.id, it) }, onDismiss = { editing = false })
@@ -226,7 +227,7 @@ private fun ParentPill(task: TaskItem, state: UiState, viewModel: TasksViewModel
     var picking by remember { mutableStateOf(false) }
     val parent = remember(task.parentId) { task.parentId?.let(viewModel::taskById) }
     if (parent == null) {
-        Chip(R.drawable.ic_indent, "Make subtask", tint = Not.colors.inkMuted, onClick = { picking = true })
+        Chip(R.drawable.ic_indent, "Make subtask", quiet = true, onClick = { picking = true })
     } else {
         Chip(
             R.drawable.ic_indent,
@@ -301,8 +302,7 @@ private fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss:
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 12.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Not.colors.sunken)
+                .clay(Not.colors.clay.well, RoundedCornerShape(16.dp))
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .focusRequester(focus),
         )
@@ -318,7 +318,8 @@ private fun PriorityPill(task: TaskItem, viewModel: TasksViewModel) {
         Chip(
             R.drawable.ic_flag,
             if (task.priority > 0u) priorityName(task.priority) else "Priority",
-            tint = colors.priority(task.priority) ?: colors.inkMuted,
+            tint = colors.priority(task.priority),
+            quiet = task.priority == 0u.toUByte(),
             onClick = { open = true },
         )
         Menu(open, onDismiss = { open = false }) {

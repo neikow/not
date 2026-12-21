@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Clay for widgets (ui/Clay.kt draws the app's): lit along the top left, shaded along the bottom right. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:angle="315" android:startColor="#FFCDF7DA" android:centerColor="#FF93EDAF" android:endColor="#FF4DC977" />
+            <corners android:radius="100dp" />
+        </shape>
+    </item>
+    <item android:bottom="1.5dp" android:left="1.5dp" android:right="1.5dp" android:top="1.5dp">
+        <shape>
+            <gradient android:angle="270" android:startColor="#FF93EDAF" android:endColor="#FF83E3A1" />
+            <corners android:radius="100dp" />
+        </shape>
+    </item>
+</layer-list>

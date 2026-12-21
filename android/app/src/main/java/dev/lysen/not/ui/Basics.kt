@@ -172,17 +172,23 @@ fun Button(
     enabled: Boolean = true,
 ) {
     val colors = Not.colors
-    val (bg, fg) = when (kind) {
-        ButtonKind.Primary -> colors.accent to colors.onAccent
-        ButtonKind.Secondary -> colors.sunken to colors.ink
-        ButtonKind.Danger -> colors.dangerSoft to colors.danger
-        ButtonKind.Quiet -> Color.Transparent to colors.accentInk
+    val (clay, fg) = when (kind) {
+        ButtonKind.Primary -> colors.clay.accent to colors.onAccent
+        ButtonKind.Secondary -> colors.clay.raised to colors.ink
+        ButtonKind.Danger -> colors.clay.danger to colors.danger
+        ButtonKind.Quiet -> null to colors.accentInk
     }
     Row(
         modifier
             .defaultMinSize(minHeight = 44.dp)
-            .clip(CircleShape)
-            .background(if (enabled) bg else colors.sunken)
+            .then(
+                when {
+                    clay == null -> Modifier.clip(CircleShape)
+                    // Nothing to press: flat, sunk in.
+                    !enabled -> Modifier.clay(colors.clay.well, CircleShape)
+                    else -> Modifier.clay(clay, CircleShape, ButtonDepth)
+                },
+            )
             .pressable(onClick, enabled = enabled)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -207,7 +213,6 @@ fun RoundCheck(
 ) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
-    val fill by animateColorAsState(if (checked) colors.accent else Color.Transparent, label = "fill")
     val ring by animateColorAsState(if (checked) colors.accent else ring ?: colors.inkFaint, label = "ring")
     val tick by animateFloatAsState(
         if (checked) 1f else 0f,
@@ -235,8 +240,10 @@ fun RoundCheck(
         Box(
             Modifier
                 .size(size)
-                .border(1.75.dp, ring, CircleShape)
-                .background(fill, CircleShape),
+                .then(
+                    if (checked) Modifier.clay(colors.clay.accent, CircleShape)
+                    else Modifier.border(size / 9, ringBrush(ring), CircleShape),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (tick > 0.01f) {
@@ -253,8 +260,7 @@ fun Badge(count: Int, modifier: Modifier = Modifier) {
         modifier
             .defaultMinSize(minWidth = 18.dp)
             .height(18.dp)
-            .clip(CircleShape)
-            .background(Not.colors.accent)
+            .clay(Not.colors.clay.accent, CircleShape)
             .padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -320,7 +326,7 @@ fun Field(
         decorationBox = { inner ->
             Row(
                 Modifier
-                    .then(if (filled) Modifier.clip(shape).background(colors.sunken) else Modifier)
+                    .then(if (filled) Modifier.clay(colors.clay.well, shape) else Modifier)
                     .padding(horizontal = if (filled) 16.dp else 0.dp, vertical = if (filled) 12.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -348,8 +354,8 @@ fun EmptyState(icon: Int, title: String, hint: String, modifier: Modifier = Modi
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.padding(bottom = 14.dp).size(88.dp).clip(CircleShape).background(colors.accentSoft), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(52.dp).clip(CircleShape).background(colors.accent), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(bottom = 14.dp).size(88.dp).clay(colors.clay.soft, CircleShape, ButtonDepth), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(52.dp).clay(colors.clay.accent, CircleShape, ButtonDepth), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = colors.onAccent, size = 26.dp)
             }
         }

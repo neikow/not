@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.clay
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -170,12 +171,11 @@ private fun ShareSheet(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             // Task or note: the default picked from what came in, one tap from the other.
-            Row(Modifier.fillMaxWidth().clip(CircleShape).background(colors.sunken).padding(4.dp)) {
+            Row(Modifier.fillMaxWidth().clay(colors.clay.well, CircleShape).padding(4.dp)) {
                 listOf(true to "Task", false to "Note").forEach { (task, label) ->
                     val on = task == asTask
-                    val bg by animateColorAsState(if (on) colors.accent else colors.sunken, label = "kind")
                     Row(
-                        Modifier.weight(1f).heightIn(min = 40.dp).clip(CircleShape).background(bg)
+                        Modifier.weight(1f).heightIn(min = 40.dp).then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                             .pressable({ if (!on) asTask = task }, role = Role.RadioButton, pressedScale = 0.95f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
@@ -186,13 +186,13 @@ private fun ShareSheet(
                 }
             }
             if (asTask) {
-                Field(title, { title = it }, "Task", modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.sunken).padding(horizontal = 14.dp, vertical = 6.dp))
+                Field(title, { title = it }, "Task", modifier = Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp))
                 if (body.isNotBlank()) {
                     Text(body, style = Not.type.caption, color = colors.inkMuted, maxLines = 2)
                 }
                 Targets(views, view) { view = it }
             } else {
-                Field(body, { body = it }, "Note", singleLine = false, minLines = 3, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.sunken).padding(horizontal = 14.dp, vertical = 6.dp))
+                Field(body, { body = it }, "Note", singleLine = false, minLines = 3, modifier = Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp))
                 if (images > 0) {
                     Text(if (images == 1) "With 1 picture" else "With $images pictures", style = Not.type.caption, color = colors.inkMuted)
                 }
@@ -210,7 +210,7 @@ private fun Targets(options: List<Pair<String, String>>, chosen: String, onPick:
         options.forEach { (id, label) ->
             val on = id == chosen
             Box(
-                Modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (on) colors.accent else colors.sunken)
+                Modifier.heightIn(min = 36.dp).clay(if (on) colors.clay.accent else colors.clay.raised, CircleShape, 2.dp)
                     .pressable({ onPick(id) }, role = Role.RadioButton, pressedScale = 0.94f)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
