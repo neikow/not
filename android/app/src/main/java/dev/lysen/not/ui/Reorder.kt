@@ -8,7 +8,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.Spring
@@ -70,6 +69,8 @@ class ReorderState<T>(
     var targetDepth by mutableStateOf(0)
         private set
     private var dx = 0f
+    /** The row dropped at another level, and that level, until the store's rows say so too. */
+    private var dropped: Pair<Any, Int>? by mutableStateOf(null)
     /** The row whose long press just ended: the tap its release makes isn't a tap. */
     private var heldKey: Any? = null
     private var scroller: Job? = null
@@ -103,6 +104,7 @@ class ReorderState<T>(
 
     private fun update(source: List<T>) {
         this.source = source
+        dropped = null
         // Mid-drag the local order stays, minus rows the store no longer shows here (completed or
         // deleted meanwhile, e.g. by sync): showing one would give the list a key twice.
         local = if (draggingKey == null) null else local?.let { stillShown(it, source, keyOf) }
@@ -120,6 +122,7 @@ class ReorderState<T>(
             if (draggingKey == null && local === order) {
                 local = null
                 items = source
+                dropped = null
             }
         }
     }
@@ -188,11 +191,14 @@ class ReorderState<T>(
         }
     }
 
-    /** How far sideways to draw the dragged row: its new level's indent. */
-    internal fun translationX(key: Any): Float {
-        if (draggingKey != key) return 0f
-        val nest = session?.nest ?: return 0f
-        return (targetDepth - startDepth) * nest.indent
+    /**
+     * The level to draw a row at when it isn't its own: where the drag has taken it, and where it was
+     * dropped until the store catches up. Rows ease their indent to it, so there's no way back and
+     * forth in between.
+     */
+    fun level(key: Any): Int? = when {
+        draggingKey == key -> targetDepth.takeIf { session?.nest != null }
+        else -> dropped?.takeIf { it.first == key }?.second
     }
 
     internal fun end() {
@@ -212,6 +218,7 @@ class ReorderState<T>(
             if (heldKey == ended) heldKey = null
         }
         if (moved && releveled) {
+            dropped = ended!! to targetDepth
             s.nest!!.onNest(order, targetDepth)
             settle(order)
         } else if (moved && changed) {
@@ -376,13 +383,11 @@ fun <T> Modifier.reorderable(state: ReorderState<T>, item: T, key: Any, enabled:
     }
     // Picking up and letting go ease in and out.
     val lifted by animateFloatAsState(if (dragging) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "lift")
-    val sideways by animateFloatAsState(state.translationX(key), if (dragging) spring(stiffness = Spring.StiffnessMedium) else snap(), label = "level")
     val clay = Not.colors.clay
     return this
         .then(if (dragging || lifted > 0f) Modifier.zIndex(1f) else Modifier)
         .graphicsLayer {
             translationY = state.translation(key)
-            translationX = sideways
             scaleX = 1f + 0.02f * lifted
             scaleY = 1f + 0.02f * lifted
         }

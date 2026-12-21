@@ -17,6 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
@@ -564,6 +567,10 @@ private fun TaskRow(
     val haptics = LocalHapticFeedback.current
     val colors = Not.colors
     val done = row.task.completedAt != null
+    // Becoming a subtask, or a task again, slides: by dragging, from the menu, or with Undo.
+    val level = reorder?.level(row.task.id) ?: row.depth.toInt()
+    val indent by animateDpAsState(ROW_INDENT * level, spring(stiffness = Spring.StiffnessMedium), label = "indent")
+    val checkSize by animateDpAsState(if (level > 0) 20.dp else 24.dp, label = "check")
     SwipeRow(
         start = SwipeAction(if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
         end = SwipeAction(R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
@@ -583,13 +590,13 @@ private fun TaskRow(
                     onLongClickLabel = onHold?.let { "Actions" },
                 )
                 .heightIn(min = 56.dp)
-                .padding(start = 12.dp + ROW_INDENT * row.depth.toInt(), end = 24.dp, top = 2.dp, bottom = 2.dp),
+                .padding(start = 12.dp + indent.coerceAtLeast(0.dp), end = 24.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RoundCheck(
                 done,
                 { viewModel.toggle(row.task) },
-                size = if (row.depth > 0u) 20.dp else 24.dp,
+                size = checkSize,
                 ring = colors.priority(row.task.priority).takeUnless { row.done },
             )
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
