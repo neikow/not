@@ -98,6 +98,12 @@ fun WidgetSurface(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
+/** The + button's size, whatever the density: smaller would be hard to hit. */
+val ADD_BUTTON_SIZE = 36.dp
+
+/** The title row's height: closer when compact, but never shorter than its button, which it would clip. */
+fun headerHeight(density: WidgetDensity): Dp = maxOf(48.dp * density.scale, ADD_BUTTON_SIZE)
+
 /**
  * Title row: bold title (taps through to the app), an optional quiet [detail] after it, and an
  * optional mint + button at the end.
@@ -112,7 +118,7 @@ fun WidgetHeader(title: String, open: Action?, detail: String? = null, detailAcc
         return
     }
     Row(
-        GlanceModifier.fillMaxWidth().height(48.wdp).padding(start = 6.dp, end = 2.dp),
+        GlanceModifier.fillMaxWidth().height(headerHeight(LocalWidgetLook.current.density)).padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -146,7 +152,7 @@ fun WidgetHeader(title: String, open: Action?, detail: String? = null, detailAcc
 @Composable
 private fun AddButton(add: Action, label: String?) {
     Box(
-        GlanceModifier.size(36.dp).cornerRadius(18.dp).clay(WidgetClay.Accent).clickable(add),
+        GlanceModifier.size(ADD_BUTTON_SIZE).cornerRadius(ADD_BUTTON_SIZE / 2).clay(WidgetClay.Accent).clickable(add),
         contentAlignment = Alignment.Center,
     ) {
         Image(
