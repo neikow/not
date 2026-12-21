@@ -167,8 +167,8 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   that undo/redo may recreate.
 - Mac editor uses TextKit 1 (`usingTextLayoutManager: false`): asking a TextKit 2 view for
   `layoutManager` blanks the text.
-- Compose `OutputTransformation` paragraph styles must include the trailing `\n` and need
-  `LineHeightStyle.Trim.None`.
+- Compose `OutputTransformation` paragraph styles: leave out the trailing `\n` (with it, the paragraph
+  gets a second, empty line of the same height) and use `LineHeightStyle.Trim.None`.
 - Dev hooks — Android intent extras (pairing, demo data, pinning widgets) and Mac launch args
   (`-dataDir`, `-seedDemo`) — are behind `BuildConfig.DEBUG` / `#if DEBUG`; keep new ones there too,
   since release APKs go to a real phone.
