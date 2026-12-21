@@ -276,26 +276,24 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
             ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-            AnimatedVisibility(
-                offersProcess && !composing,
-                Modifier.align(Alignment.CenterHorizontally),
-                enter = fadeIn() + scaleIn(initialScale = 0.9f),
-                exit = fadeOut(tween(100)),
-            ) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
-            AnimatedVisibility(
-                offersEarlier && !composing,
-                Modifier.align(Alignment.CenterHorizontally),
-                enter = fadeIn() + scaleIn(initialScale = 0.9f),
-                exit = fadeOut(tween(100)),
+            // One place for both, so switching lists swaps one for the other without a jump. Lists that
+            // offer one keep its room, so the toast above stays put when the button goes.
+            val keepsRoom = (state.isInbox || state.isToday) && !composing
+            Box(
+                Modifier.align(Alignment.CenterHorizontally).heightIn(min = if (keepsRoom) FLOATING_ROOM else 0.dp),
+                contentAlignment = Alignment.BottomCenter,
             ) {
-                // Keeps its count while it fades out.
-                var count by remember { mutableStateOf(state.earlier.size) }
-                if (offersEarlier) count = state.earlier.size
-                FloatingButton(
-                    R.drawable.ic_history,
-                    "Move $count to today",
-                    clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
-                ) { viewModel.moveToToday(state.earlier) }
+                Offer(offersProcess && !composing) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
+                Offer(offersEarlier && !composing) {
+                    // Keeps its count while it fades out.
+                    var count by remember { mutableStateOf(state.earlier.size) }
+                    if (offersEarlier) count = state.earlier.size
+                    FloatingButton(
+                        R.drawable.ic_history,
+                        "Move $count to today",
+                        clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
+                    ) { viewModel.moveToToday(state.earlier) }
+                }
             }
             if (composing) {
                 TaskComposer(
@@ -503,6 +501,12 @@ private fun DayHeader(label: String, modifier: Modifier) {
         color = Not.colors.inkMuted,
         modifier = modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp),
     )
+}
+
+/** Fades a [FloatingButton] in and out. */
+@Composable
+private fun Offer(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut(tween(100))) { content() }
 }
 
 /** What a list offers to do with its tasks: floats over it, above the tab bar, in thumb reach. */

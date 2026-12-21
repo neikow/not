@@ -320,6 +320,21 @@ class ScreensTest {
                 NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
             }
         }
+        // Switching between Inbox and Today swaps it with Process, in the same place from the first frame on.
+        compose.waitForIdle()
+        fun shown(text: String) = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+        val settled = shown("Move 2 to today")!!.boundsInRoot.center.y
+        compose.mainClock.autoAdvance = false
+        for ((view, text) in listOf(INBOX_ID to "Process", dev.lysen.not.TODAY_ID to "Move 2 to today")) {
+            tasks.select(view)
+            val seen = (0 until 40).mapNotNull {
+                compose.mainClock.advanceTimeByFrame()
+                shown(text)?.boundsInRoot?.center?.y
+            }
+            assertTrue("$text shows", seen.size > 20)
+            seen.forEach { assertEquals("$text stays put", settled, it, 1f) }
+        }
+        compose.mainClock.autoAdvance = true
         compose.onNodeWithText("Move 2 to today").performClick()
         compose.waitUntil(5_000) { ids.all { store.taskById(it).start == today() } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Move 2 to today").fetchSemanticsNodes().isEmpty() }
