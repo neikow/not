@@ -165,6 +165,8 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
 - Text offsets crossing the FFI are UTF-16 code units (what Kotlin and NSString use), not bytes.
 - Loro: a redo of tree creates makes nodes with new ids — don't key anything durable on an id
   that undo/redo may recreate.
+- Mac search: one `.searchable` in `ContentView`, for every page. A second toolbar search field, even for
+  a moment while switching pages, crashes the app ("already contains an item … SwiftUI.search").
 - Mac editor uses TextKit 1 (`usingTextLayoutManager: false`): asking a TextKit 2 view for
   `layoutManager` blanks the text.
 - Compose `OutputTransformation` paragraph styles must include the trailing `\n` and need

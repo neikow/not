@@ -63,9 +63,14 @@ struct WorkoutsView: View {
 private struct WorkoutList: View {
     @Bindable var model: AppModel
 
+    /// Workouts whose title or exercises match the search field.
+    private var found: [WorkoutSummary] {
+        model.workouts.filter { model.matchesPageSearch([$0.title] + $0.exerciseNames) }
+    }
+
     var body: some View {
         List(selection: $model.selectedWorkoutID) {
-            if !model.weekMuscles.isEmpty {
+            if !model.weekMuscles.isEmpty, model.pageSearch.isEmpty {
                 Section("Sets this week") {
                     Text(model.weekMuscles.prefix(8).map { "\($0.muscle) \($0.sets)" }.joined(separator: " · "))
                         .font(.callout)
@@ -73,7 +78,7 @@ private struct WorkoutList: View {
                         .selectionDisabled()
                 }
             }
-            ForEach(model.workouts, id: \.id) { w in
+            ForEach(found, id: \.id) { w in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(w.title.isEmpty ? dayLabel(w.date, today: model.today) : w.title)
@@ -93,7 +98,10 @@ private struct WorkoutList: View {
             }
         }
         .listStyle(.inset)
-        .animation(.snappy, value: model.workouts.map(\.id))
+        .animation(.snappy, value: found.map(\.id))
+        .overlay {
+            if found.isEmpty, !model.workouts.isEmpty { ContentUnavailableView.search(text: model.pageSearch) }
+        }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first {
                 Button("Repeat Today") { model.repeatWorkout(id) }
