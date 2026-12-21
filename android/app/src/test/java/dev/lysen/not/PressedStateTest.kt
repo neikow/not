@@ -17,4 +17,13 @@ class PressedStateTest {
         }
         assertEquals("pressable goes before the shape's paint", emptyList<String>(), wrong)
     }
+
+    /** Cards and buttons react to a finger: taps go through `pressable`, not the bare modifier. */
+    @Test
+    fun tapsGoThroughPressable() {
+        val bare = File("src/main/java/dev/lysen/not").walk()
+            .filter { it.extension == "kt" && it.name != "Basics.kt" && it.readText().contains(".combinedClickable(") }
+            .map { it.name }.toList()
+        assertEquals(emptyList<String>(), bare)
+    }
 }

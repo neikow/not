@@ -34,8 +34,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -222,7 +220,6 @@ private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, onPi
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: WorkoutsViewModel, onPin: (String) -> Unit, modifier: Modifier) {
     val colors = Not.colors
@@ -244,16 +241,8 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
         Column(
             Modifier
                 .fillMaxWidth()
+                .pressable({ viewModel.open(w.id) }, pressedScale = 0.98f, onLongClick = { menu = true })
                 .clay(colors.clay.card, RoundedCornerShape(24.dp))
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menu = true
-                    },
-                    onClick = { viewModel.open(w.id) },
-                )
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

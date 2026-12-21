@@ -31,8 +31,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,8 +70,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lysen.not.core.Folder
@@ -418,7 +414,6 @@ private fun folderPath(folder: Folder, all: List<Folder>): String {
 }
 
 /** A note as a soft card; long-press for pin, move and delete. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NoteCard(
     note: NoteSummary,
@@ -431,23 +426,12 @@ private fun NoteCard(
     modifier: Modifier,
 ) {
     val colors = Not.colors
-    val haptics = LocalHapticFeedback.current
     Box(modifier) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .pressable({ viewModel.open(note.id) }, pressedScale = 0.98f, onLongClick = if (longPressOpensMenu) ({ onMenu(true) }) else null)
                 .clay(colors.clay.card, RoundedCornerShape(24.dp))
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onLongClick = if (longPressOpensMenu) {
-                        {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onMenu(true)
-                        }
-                    } else null,
-                    onClick = { viewModel.open(note.id) },
-                )
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

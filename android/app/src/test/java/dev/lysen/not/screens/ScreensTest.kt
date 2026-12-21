@@ -342,6 +342,57 @@ class ScreensTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun aTaskSlidesIntoBeingASubtaskAndBack() {
+        val store = app.store
+        val flights = store.addTask(INBOX_ID, "Book flights", today())
+        val trip = store.addTask(INBOX_ID, "Plan the trip", today())
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        tasks.select(INBOX_ID)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        // Whichever is second goes under the first.
+        val (child, id) = if (tasks.state.value.outline.open.last().task.id == flights) "Book flights" to flights else "Plan the trip" to trip
+        fun left() = compose.onNodeWithText(child, useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
+
+        /** Where the row is, frame by frame, for a while. */
+        fun watch(): List<Float> = (0 until 60).map {
+            compose.mainClock.advanceTimeByFrame()
+            Thread.sleep(2) // the store's change comes from its own thread
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            left()
+        }
+
+        fun assertSlides(what: String, from: Float, to: Float, seen: List<Float>) {
+            assertEquals("$what ends in place", to, seen.last(), 0.5f)
+            val way = if (to > from) 1 else -1
+            (listOf(from) + seen).zipWithNext { a, b ->
+                assertTrue("$what never goes back: $seen", (b - a) * way > -1.5f)
+                assertTrue("$what doesn't jump: $seen", kotlin.math.abs(b - a) < 14f)
+            }
+        }
+        val top = left()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText(child).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(8 * density, 0f)) }
+            up()
+        }
+        assertSlides("dragged right", top, top + 28, watch())
+        assertTrue("a subtask now", store.taskById(id).parentId != null)
+        // From the menu or with Undo, the same.
+        tasks.undo()
+        assertSlides("undone", top + 28, top, watch())
+        assertEquals(null, store.taskById(id).parentId)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun habitsOnTodayDragIntoAnotherOrder() {
         val store = app.store
         val rule = TimedRule(atMostOff = true, usualOn = true, nudgeMinutes = 0u)
