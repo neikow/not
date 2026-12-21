@@ -155,7 +155,7 @@ fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier) {
         state = state,
         inputTransformation = ListEditing,
         outputTransformation = styling,
-        textStyle = if (empty) TitleStyle.copy(color = colors.ink) else Not.type.body.copy(color = colors.ink, lineHeight = 26.sp),
+        textStyle = if (empty) TitleStyle.copy(color = colors.ink) else Not.type.body.copy(color = colors.ink, lineHeight = BODY_LINE_HEIGHT),
         decorator = { inner ->
             Box {
                 if (empty) Text(todayTitle(), style = TitleStyle, color = colors.inkFaint, maxLines = 1)
@@ -198,6 +198,7 @@ fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier) {
     )
 }
 
+private val BODY_LINE_HEIGHT = 26.sp
 private val IMAGE_PLACEHOLDER_HEIGHT = 160.dp
 private val IMAGE_MAX_HEIGHT = 480.dp
 /** Space above and below a picture, inside its line. */
@@ -323,8 +324,8 @@ private class MarkdownStyling(
         val styled = this
         val tall = markdownImages(raw).map { Triple(it.start.toInt(), it.end.toInt(), imageHeights[it.id] ?: 160.sp) }
         for ((start, end, height) in tall) {
-            // A paragraph style has to take in its newline, or the newline splits off as a line of its own.
-            val paragraphEnd = if (end < raw.length && raw[end] == '\n') end + 1 else end
+            // Without its newline: a paragraph ending in one gets an empty line after it as tall as
+            // the picture. Left out, the newline adds a line of body text's height instead.
             // No trimming: the default trims a one-line paragraph back down to its (tiny) text.
             styled.addStyle(
                 ParagraphStyle(
@@ -332,8 +333,13 @@ private class MarkdownStyling(
                     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
                 ),
                 start,
-                paragraphEnd,
+                end,
             )
+            // Between two images the newline is a paragraph by itself, which takes two lines: half height each.
+            if (tall.any { it.first == end + 1 }) {
+                styled.addStyle(ParagraphStyle(lineHeight = BODY_LINE_HEIGHT / 2), end, end + 1)
+                styled.addStyle(SpanStyle(fontSize = 1.sp), end, end + 1)
+            }
             styled.addStyle(SpanStyle(color = Color.Transparent, fontSize = 1.sp), start, end)
         }
         titleRange(raw, spans)?.let { (start, end) ->
