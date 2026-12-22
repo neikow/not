@@ -187,14 +187,19 @@ async fn list_page(
         .deleted
         .map_or_else(String::new, |id| deleted_banner(&store, &id, &here));
     let mut body = format!(r#"<main data-live="main">{undo}<h1>{}</h1>"#, esc(&title));
+    let example = if list == UPCOMING {
+        "call mum fri 6pm"
+    } else {
+        "call mum 6pm #home"
+    };
     let placeholder = match list.as_str() {
         TODAY => "New task for today",
-        UPCOMING => "New task, with a day like “fri”",
+        UPCOMING => "New task with a day",
         _ => "New task",
     };
     let _ = write!(
         body,
-        r#"<form method="post" action="/l/{}/add" class="add" data-quick><input name="text" placeholder="{placeholder}" aria-label="{placeholder}" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{}</button></form><p class="hint">Dates, #tags and !priority work here: call mum fri 6pm #home !1</p>"#,
+        r#"<form method="post" action="/l/{}/add" class="add" data-quick><input name="text" placeholder="{placeholder}, like “{example}”" aria-label="{placeholder}" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{}</button></form>"#,
         urlencode(&list),
         icon("plus"),
     );
@@ -440,6 +445,13 @@ fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
         // Switched in the apps, where their alerts live.
         format!(r#"<span class="timer">{}</span>"#, icon("timer"))
     } else {
+        // Where a tap takes it, for the script to show at once (see `Store::toggle_habit`).
+        let after = match habit.period {
+            Period::Day if h.count >= habit.goal => 0,
+            Period::Week | Period::Month if h.count > 0 => h.progress - h.count,
+            _ => h.progress + 1,
+        }
+        .min(habit.goal);
         let period = match habit.period {
             Period::Day => "today",
             Period::Week => "this week",
@@ -452,7 +464,7 @@ fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
             meta.push("Not due".to_owned());
         }
         format!(
-            r#"<form method="post" action="/h/{}/toggle" data-quick><button class="check{}" style="--p:{}%" aria-label="{} {}"></button></form>"#,
+            r#"<form method="post" action="/h/{}/toggle" data-quick><button class="check{}" data-next="{}" style="--p:{}%" aria-label="{} {}"></button></form>"#,
             esc(&habit.id),
             if h.done {
                 " on"
@@ -461,7 +473,8 @@ fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
             } else {
                 ""
             },
-            (h.progress * 100 / habit.goal.max(1)).min(100),
+            after * 100 / habit.goal.max(1),
+            h.progress.min(habit.goal) * 100 / habit.goal.max(1),
             if h.count > 0 && habit.goal <= 1 {
                 "Undo"
             } else {
@@ -472,6 +485,10 @@ fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
     };
     if h.streak > 1 {
         meta.push(format!("{} in a row", h.streak));
+    }
+    // Always a line, so the row stays as it is when a streak starts.
+    if meta.is_empty() {
+        meta.push(cadence(habit.days));
     }
     let week: String = h
         .week
@@ -490,12 +507,19 @@ fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
         r#"<li class="{}">{check}<div><span class="title">{}</span>{}</div><div class="week" aria-hidden="true">{week}</div></li>"#,
         if h.done { "met" } else { "" },
         esc(&habit.title),
-        if meta.is_empty() {
-            String::new()
-        } else {
-            format!(r#"<span class="meta">{}</span>"#, esc(&meta.join(" · ")))
-        },
+        format_args!(r#"<span class="meta">{}</span>"#, esc(&meta.join(" · "))),
     )
+}
+
+/// "Daily", or the days it's for: "Mon, Wed, Fri".
+fn cadence(days: u8) -> String {
+    match days {
+        not_core::EVERY_DAY => "Daily".to_owned(),
+        days => not_core::Repeat::weekly_on(days)
+            .label()
+            .trim_start_matches("Every ")
+            .to_owned(),
+    }
 }
 
 async fn toggle_habit(
@@ -1112,7 +1136,7 @@ fn task_rows(
                 .lines()
                 .find(|l| !l.trim().is_empty())
                 .map_or(String::new(), |n| format!(
-                    r#"<span class="meta">{}</span>"#,
+                    r#"<span class="more">{}</span>"#,
                     esc(n)
                 ))
         );

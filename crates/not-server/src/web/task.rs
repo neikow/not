@@ -150,22 +150,24 @@ fn task_html(
         )
     };
     let monday = today.add_days(7 - i64::from(today.weekday()));
-    let days = set("start", &today.to_string(), "Today")
+    let days = set("start", "", "None")
+        + &set("start", &today.to_string(), "Today")
         + &set("start", &today.add_days(1).to_string(), "Tomorrow")
         + &set("start", &monday.to_string(), "Next week")
         + &format!(
             r#"<label class="chip"><input type="checkbox" name="someday"{}>Someday</label>"#,
             if typed.someday.is_empty() { "" } else { " checked" }
+        );
+    let deadlines = set("deadline", "", "None")
+        + &set("deadline", &today.to_string(), "Today")
+        + &set("deadline", &monday.to_string(), "Next week");
+    let repeats: String = std::iter::once(set("repeat", "", "Never"))
+        .chain(
+            [Freq::Daily, Freq::Weekly, Freq::Monthly, Freq::Yearly]
+                .iter()
+                .map(|freq| Repeat::new(*freq, 1).label())
+                .map(|label| set("repeat", &label, &label)),
         )
-        + &set("start", "", "Clear");
-    let deadlines = set("deadline", &today.to_string(), "Today")
-        + &set("deadline", &monday.to_string(), "Next week")
-        + &set("deadline", "", "Clear");
-    let repeats: String = [Freq::Daily, Freq::Weekly, Freq::Monthly, Freq::Yearly]
-        .iter()
-        .map(|freq| Repeat::new(*freq, 1).label())
-        .map(|label| set("repeat", &label, &label))
-        .chain([set("repeat", "", "Never")])
         .collect();
     let mut known = store.tags().unwrap_or_default();
     known.sort_by_key(|t| std::cmp::Reverse(t.open_count));
@@ -185,11 +187,11 @@ fn task_html(
 <div class="head"><button form="tick" class="check p{level}{on}" aria-label="{tick}"></button><textarea name="title" rows="1" aria-label="Title" required>
 {title}</textarea></div>
 <div class="group">
-<div class="row"><span class="name">Start</span><div class="fields"><input type="date" name="start" value="{start}" aria-label="Start date"><input type="time" name="time" value="{time}" aria-label="Time"></div><div class="chips">{days}</div></div>
-<div class="row"><span class="name">Deadline</span><div class="fields"><input type="date" name="deadline" value="{deadline}" aria-label="Deadline"></div><div class="chips">{deadlines}</div></div>
-<div class="row"><span class="name">Repeat</span><div class="fields"><input name="repeat" value="{repeat}" placeholder="Never, or “every 2 weeks”" aria-label="Repeat" autocomplete="off"></div><div class="chips">{repeats}</div></div>
-<fieldset class="row"><legend class="hide">Priority</legend><span class="name" aria-hidden="true">Priority</span><div class="chips">{priorities}</div></fieldset>
-<div class="row"><span class="name">Tags</span><div class="fields"><input name="tags" value="{tags}" placeholder="#home #errands" aria-label="Tags" autocapitalize="none" autocomplete="off"></div><div class="chips">{known}</div></div>
+<div class="row"><span class="name">Start</span><div class="fields"><input type="date" name="start" value="{start}" aria-label="Start date"><input type="time" name="time" value="{time}" aria-label="Time">{days}</div></div>
+<div class="row"><span class="name">Deadline</span><div class="fields"><input type="date" name="deadline" value="{deadline}" aria-label="Deadline">{deadlines}</div></div>
+<div class="row"><span class="name">Repeat</span><div class="fields"><input name="repeat" value="{repeat}" placeholder="like “every 2 weeks”" aria-label="Repeat" autocomplete="off">{repeats}</div></div>
+<fieldset class="row"><legend class="hide">Priority</legend><span class="name" aria-hidden="true">Priority</span><div class="fields">{priorities}</div></fieldset>
+<div class="row"><span class="name">Tags</span><div class="fields"><input name="tags" value="{tags}" placeholder="#home #errands" aria-label="Tags" autocapitalize="none" autocomplete="off">{known}</div></div>
 <div class="row"><span class="name">Notes</span><div class="fields"><textarea name="notes" class="notes" rows="4" aria-label="Notes">
 {notes}</textarea></div></div>
 </div>

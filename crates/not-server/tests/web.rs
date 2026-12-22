@@ -489,7 +489,7 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
         row("Party")
     );
     assert!(
-        row("Party").contains(r#"<span class="meta">Bring cake</span>"#),
+        row("Party").contains(r#"<span class="more">Bring cake</span>"#),
         "the first line of the notes"
     );
     assert!(row("Candles").contains("--depth:1"), "subtasks indented");
