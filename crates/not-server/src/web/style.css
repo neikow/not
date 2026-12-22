@@ -14,6 +14,7 @@
   --soft:#ddf5e5;--soft-light:#ffffffe6;--soft-dark:#9ed9b3cc;
   --well:#eaedf6;--well-light:#bcc3dab3;--well-dark:#ffffffe6;
   --mint-light:#d6f5e0cc;--mint-dark:#24bc5299;--shadow:#23263a33;
+  --speck:#23263a;--grain:.05;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#181a26;--bg-end:#2b3156;--track:#343b6b;--ink:#eceef5;--muted:#a9afdb;--line:#343b66;--ring:#8a92c6;
@@ -25,12 +26,16 @@
   --raised:#363d70;--raised-light:#5c66a9cc;--raised-dark:#1f234099;
   --soft:#1f3f46;--soft-light:#427c89cc;--soft-dark:#13262a99;
   --well:#21264a;--well-light:#14172ecc;--well-dark:#4a529099;
-  --shadow:#10122099;
+  --shadow:#10122099;--speck:#fff;--grain:.11;
 }}
 
 *{box-sizing:border-box}
 html{background:var(--bg-end);scrollbar-gutter:stable;-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;min-height:100dvh;color:var(--ink);font:16px/1.45 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;background:linear-gradient(var(--bg),var(--bg-end)) fixed;-webkit-tap-highlight-color:transparent}
+body{margin:0;isolation:isolate;min-height:100vh;min-height:100dvh;color:var(--ink);font:16px/1.45 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;background:linear-gradient(var(--bg),var(--bg-end)) fixed;-webkit-tap-highlight-color:transparent}
+/* The app's grain: a speck a screen pixel, fading in toward the bottom. */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--speck);opacity:var(--grain);mask:url(/grain.png) 0 0/256px,linear-gradient(#0000,#000);mask-composite:intersect}
+@media (min-resolution:1.5dppx){body::before{mask-size:128px,auto}}
+@media (min-resolution:2.5dppx){body::before{mask-size:85.333px,auto}}
 h1{font-size:1.75rem;line-height:1.2;letter-spacing:-.018em;margin:0 0 12px;overflow-wrap:anywhere;text-wrap:balance}
 h2{font-size:1rem;font-weight:600;color:var(--muted);margin:16px 0 4px}
 a{color:var(--accent-ink)}

@@ -12,10 +12,13 @@ const ICON: &str = include_str!("assets/icon.svg");
 const FONT: &[u8] = include_bytes!("assets/dm-sans-latin.woff2");
 const FONT_EXT: &[u8] = include_bytes!("assets/dm-sans-latin-ext.woff2");
 
+/// Specks of every strength, tiled over the page as in the app (`Modifier.page`).
+const GRAIN: &[u8] = include_bytes!("assets/grain.png");
+
 /// In the assets' addresses, so they can be cached for good and still change with an update.
 static VERSION: LazyLock<String> = LazyLock::new(|| {
     let mut hasher = DefaultHasher::new();
-    (STYLE, SCRIPT, ICON, FONT, FONT_EXT).hash(&mut hasher);
+    (STYLE, SCRIPT, ICON, FONT, FONT_EXT, GRAIN).hash(&mut hasher);
     format!("{:x}", hasher.finish())
 });
 
@@ -30,6 +33,7 @@ pub fn routes() -> Router<AppState> {
             get(|| asset("text/javascript; charset=utf-8", SCRIPT.as_bytes())),
         )
         .route("/icon.svg", get(|| asset("image/svg+xml", ICON.as_bytes())))
+        .route("/grain.png", get(|| asset("image/png", GRAIN)))
         .route("/dm-sans.woff2", get(|| asset("font/woff2", FONT)))
         .route("/dm-sans-ext.woff2", get(|| asset("font/woff2", FONT_EXT)))
 }

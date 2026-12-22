@@ -1119,6 +1119,7 @@ async fn pages_find_their_style_script_and_fonts() {
         ("/style.css", "text/css; charset=utf-8"),
         ("/app.js", "text/javascript; charset=utf-8"),
         ("/icon.svg", "image/svg+xml"),
+        ("/grain.png", "image/png"),
         ("/dm-sans.woff2", "font/woff2"),
         ("/dm-sans-ext.woff2", "font/woff2"),
     ] {
