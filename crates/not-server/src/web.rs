@@ -7,7 +7,8 @@
 //! - `/s/<token>`: one view (smart list, ADR 0014), for anyone with the link; the owner chose
 //!   read-only or edit.
 //!
-//! A task's own page is in `web/task.rs`, notes are in `web/note.rs`.
+//! A task's own page is in `web/task.rs`, habits are in
+//! `web/habit.rs` and notes in `web/note.rs`.
 //!
 //! Plain HTML forms that work without scripts. `web/app.js` makes the owner's quicker, and scripts
 //! report the browser's UTC offset, so dates typed in
@@ -31,6 +32,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod habit;
 mod note;
 mod task;
 mod ui;
@@ -51,8 +53,7 @@ pub fn routes() -> Router<AppState> {
         .route("/t/{task}/toggle", post(toggle_task))
         .merge(task::routes())
         .route("/search", get(search_page))
-        .route("/habits", get(habits_page))
-        .route("/h/{habit}/toggle", post(toggle_habit))
+        .merge(habit::routes())
         .route("/workouts", get(workouts_page))
         .merge(note::routes())
         .route("/img/{id}", get(image))
@@ -150,7 +151,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     response
 }
 
-/// Set right after deleting a task or note, on the page that offers to undo it.
+/// Set right after deleting something, on the page that offers to undo it.
 #[derive(Deserialize)]
 struct AfterDelete {
     deleted: Option<String>,
@@ -377,172 +378,6 @@ async fn search_page(
         &body,
     )
     .into_response()
-}
-
-async fn habits_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if signed_in(&state, &headers).is_none() {
-        return Redirect::to("/login").into_response();
-    }
-    let Some(store) = state.replica(true) else {
-        return unavailable();
-    };
-    let today = today(&headers);
-    let habits = match store.habits(&today.to_string()) {
-        Ok(habits) => habits,
-        Err(e) => return core_error(e),
-    };
-    let left = habits.iter().filter(|h| h.due && !h.done).count();
-    let mut body = String::from(r#"<main data-live="main"><h1>Habits</h1>"#);
-    if habits.is_empty() {
-        body.push_str(&empty(
-            "habits",
-            "No habits yet",
-            "Make one in the app, then check in from here.",
-        ));
-    } else {
-        let _ = write!(
-            body,
-            r#"<p class="muted">{}</p><ul class="cards habits">"#,
-            match left {
-                0 => "All done for today".to_owned(),
-                1 => "1 left today".to_owned(),
-                n => format!("{n} left today"),
-            }
-        );
-        for h in &habits {
-            body.push_str(&habit_row(h, today));
-        }
-        body.push_str("</ul>");
-    }
-    body.push_str("</main>");
-    owner_page(
-        &store,
-        today,
-        &Place {
-            section: "habits",
-            ..Place::default()
-        },
-        "Habits",
-        &body,
-    )
-    .into_response()
-}
-
-/// A habit: a check-in button (timed habits only show where they are), how far along the period
-/// is, the streak, and the last seven days as dots.
-fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
-    use not_core::Period;
-    let habit = &h.habit;
-    let mut meta = Vec::new();
-    let check = if let Some(timed) = &h.timed {
-        meta.push(format!(
-            "{} · {} of {} min",
-            if timed.on { "On" } else { "Off" },
-            h.progress,
-            habit.goal
-        ));
-        // Switched in the apps, where their alerts live.
-        format!(r#"<span class="timer">{}</span>"#, icon("timer"))
-    } else {
-        // Where a tap takes it, for the script to show at once (see `Store::toggle_habit`).
-        let after = match habit.period {
-            Period::Day if h.count >= habit.goal => 0,
-            Period::Week | Period::Month if h.count > 0 => h.progress - h.count,
-            _ => h.progress + 1,
-        }
-        .min(habit.goal);
-        let period = match habit.period {
-            Period::Day => "today",
-            Period::Week => "this week",
-            Period::Month => "this month",
-        };
-        if habit.goal > 1 || habit.period != Period::Day {
-            meta.push(format!("{} of {} {period}", h.progress, habit.goal));
-        }
-        if !h.due && !h.done {
-            meta.push("Not due".to_owned());
-        }
-        format!(
-            r#"<form method="post" action="/h/{}/toggle" data-quick><button class="check{}" data-next="{}" style="--p:{}%" aria-label="{} {}"></button></form>"#,
-            esc(&habit.id),
-            if h.done {
-                " on"
-            } else if h.progress > 0 {
-                " part"
-            } else {
-                ""
-            },
-            after * 100 / habit.goal.max(1),
-            h.progress.min(habit.goal) * 100 / habit.goal.max(1),
-            if h.count > 0 && habit.goal <= 1 {
-                "Undo"
-            } else {
-                "Check in"
-            },
-            esc(&habit.title)
-        )
-    };
-    if h.streak > 1 {
-        meta.push(format!("{} in a row", h.streak));
-    }
-    // Always a line, so the row stays as it is when a streak starts.
-    if meta.is_empty() {
-        meta.push(cadence(habit.days));
-    }
-    let week: String = h
-        .week
-        .iter()
-        .enumerate()
-        .map(|(i, &n)| {
-            let day = today.add_days(i as i64 + 1 - h.week.len() as i64);
-            format!(
-                r#"<span>{}<i{}></i></span>"#,
-                ["M", "T", "W", "T", "F", "S", "S"][day.weekday() as usize],
-                if n > 0 { r#" class="on""# } else { "" }
-            )
-        })
-        .collect();
-    format!(
-        r#"<li class="{}">{check}<div><span class="title">{}</span>{}</div><div class="week" aria-hidden="true">{week}</div></li>"#,
-        if h.done { "met" } else { "" },
-        esc(&habit.title),
-        format_args!(r#"<span class="meta">{}</span>"#, esc(&meta.join(" · "))),
-    )
-}
-
-/// "Daily", or the days it's for: "Mon, Wed, Fri".
-fn cadence(days: u8) -> String {
-    match days {
-        not_core::EVERY_DAY => "Daily".to_owned(),
-        days => not_core::Repeat::weekly_on(days)
-            .label()
-            .trim_start_matches("Every ")
-            .to_owned(),
-    }
-}
-
-async fn toggle_habit(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    UrlPath(habit): UrlPath<String>,
-) -> Response {
-    if signed_in(&state, &headers).is_none() {
-        return Redirect::to("/login").into_response();
-    }
-    let Some(store) = state.replica(true) else {
-        return unavailable();
-    };
-    // Only check-ins here: timed habits switch on the phone, where their alerts live.
-    match store.habits(&today(&headers).to_string()) {
-        Ok(habits) if habits.iter().any(|h| h.habit.id == habit && h.timed.is_none()) => {}
-        Ok(_) => return not_found(),
-        Err(e) => return core_error(e),
-    }
-    if let Err(e) = store.toggle_habit(&habit, &today(&headers).to_string()) {
-        return core_error(e);
-    }
-    state.publish_replica();
-    Redirect::to("/habits").into_response()
 }
 
 async fn workouts_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -1077,6 +912,8 @@ fn today(headers: &HeaderMap) -> Date {
 fn utc_offset_min(headers: &HeaderMap) -> i64 {
     cookie(headers, OFFSET_COOKIE)
         .and_then(|v| v.parse().ok())
+        // No time zone is further out.
+        .filter(|min: &i64| min.abs() <= 14 * 60)
         .unwrap_or(0)
 }
 

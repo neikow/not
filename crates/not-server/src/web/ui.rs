@@ -213,7 +213,9 @@ pub fn icon(name: &str) -> String {
         "back" => r#"<path d="m14.5 5-7 7 7 7"/>"#,
         "pin" => r#"<path d="M9 3h6l-1 7 3 3v2H7v-2l3-3Z"/><path d="M12 15v6"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
-        "timer" => r#"<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/>"#,
+        "start" => r#"<path d="M8 5.5v13l10.5-6.5Z"/>"#,
+        "pause" => r#"<path d="M9 6v12M15 6v12"/>"#,
+        "stop" => r#"<rect x="7" y="7" width="10" height="10" rx="1.5"/>"#,
         _ => r#"<circle cx="12" cy="12" r="9"/>"#,
     };
     format!(

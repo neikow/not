@@ -414,7 +414,7 @@ fn schedule(
 }
 
 /// "09:30" (some browsers add seconds) → minutes after midnight.
-fn minutes(text: &str) -> Option<u32> {
+pub fn minutes(text: &str) -> Option<u32> {
     let mut parts = text.split(':');
     let hours: u32 = parts.next()?.parse().ok()?;
     let minutes: u32 = parts.next()?.parse().ok()?;
@@ -546,6 +546,7 @@ pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
     };
     let (path, unnamed) = match item.kind {
         not_core::TrashKind::Note => ("n", "Untitled"),
+        not_core::TrashKind::Habit => ("h", ""),
         _ => ("t", ""),
     };
     format!(
