@@ -486,6 +486,19 @@ class ScreensTest {
     }
 
     @Test
+    fun aSmartListWithTasksOnlyForLaterShowsTheEmptyStateAboveThem() {
+        val list = app.store.createView("Errands", "#errands")
+        app.store.quickAdd(list, "Post the parcel in 9 days", today(), null, emptyList())
+        app.screenMemory.list = list
+        showApp()
+
+        // Its title and hint are apart, as in any empty list, not one sentence.
+        compose.onNodeWithText("Nothing in Errands for now").assertIsDisplayed()
+        compose.onNodeWithText("Later").assertExists()
+        compose.onNodeWithText("Post the parcel").assertExists()
+    }
+
+    @Test
     fun aDeletedTaskComesBackFromTheTrash() {
         val store = app.store
         val id = store.addTask(INBOX_ID, "Call the bank", today())

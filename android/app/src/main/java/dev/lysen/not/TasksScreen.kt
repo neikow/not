@@ -229,15 +229,13 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                             EmptyState(R.drawable.ic_check, "All done", "Everything in $title is checked off.", Modifier.padding(bottom = 24.dp))
                         state.isInbox ->
                             EmptyState(R.drawable.ic_inbox, "Inbox zero", "Anything you jot down without a #tag lands here first.")
-                        // Planned for later: a short line, then those tasks under "Later".
-                        state.later.isNotEmpty() ->
-                            Text(
-                                "Nothing in $title for now. ${state.newTaskHint}",
-                                style = Not.type.body,
-                                color = Not.colors.inkMuted,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                            )
-                        else -> EmptyState(R.drawable.ic_list, "Nothing in $title yet", state.newTaskHint)
+                        // What's planned for later follows, under "Later".
+                        else -> EmptyState(
+                            R.drawable.ic_list,
+                            if (state.later.isEmpty()) "Nothing in $title yet" else "Nothing in $title for now",
+                            state.newTaskHint,
+                            Modifier.padding(bottom = 24.dp),
+                        )
                     }
                     }
                 }
