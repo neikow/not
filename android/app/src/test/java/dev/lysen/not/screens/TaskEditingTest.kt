@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -262,6 +263,26 @@ class TaskEditingTest {
         compose.waitUntil(5_000) { store.searchTasks("Call mum", 5u).size == 1 }
         compose.waitForIdle()
         assertNull("added: nothing left to keep", app.screenMemory.draft)
+    }
+
+    // ---- a phone on its side ----
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun onItsSideTheTabsAndProcessLeaveTheListClear() {
+        for (i in 1..8) store.addTask(INBOX_ID, "Task $i", today())
+        showApp()
+        waitFor("Process")
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val row = compose.onNodeWithText("Task 8").fetchSemanticsNode().boundsInRoot
+        for (tab in listOf("Tasks", "Habits", "Notes", "Workouts")) {
+            val bounds = compose.onNodeWithText(tab).fetchSemanticsNode().boundsInRoot
+            assertTrue("$tab is beside the list", bounds.right <= row.left)
+            assertTrue("$tab is in view", bounds.bottom <= root.bottom && bounds.height > 0)
+        }
+        assertTrue("above the list", compose.onNodeWithText("Process").fetchSemanticsNode().boundsInRoot.bottom <= row.top + 1)
+        compose.onNodeWithText("Process").performClick()
+        waitFor("1 of 8")
     }
 
     // ---- the sheet ----
