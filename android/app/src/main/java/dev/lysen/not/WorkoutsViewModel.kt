@@ -69,10 +69,34 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
         if (now != _state.value.today) _state.update { it.copy(today = now) }
     }
 
+    /** The open workout as it was made, when it was made just now. */
+    private var fresh: Workout? = null
+
     fun open(id: String?) {
         if (id != null) memory.lastWorkout = id
+        val left = fresh?.takeIf { it.id != id }
         _state.update { it.copy(openId = id) }
+        if (left != null) {
+            fresh = null
+            discardIfUnused(left)
+        }
         reload()
+    }
+
+    /** Opens the workout [make] makes; closed again as it is, it goes. */
+    private fun openNew(make: () -> String) {
+        // A pin may lead to today's session, which was there already.
+        val before = run { store.workouts() }.orEmpty().map { it.id }
+        val id = run(make) ?: return
+        open(id)
+        if (id !in before) fresh = _state.value.open
+    }
+
+    /** Removes the workout [made] and left without a change, with Undo; resting counts as using it. */
+    private fun discardIfUnused(made: Workout) {
+        if (timer.endsAt.value != null || run { store.workout(made.id) } != made) return
+        run { store.discardWorkout(made.id) } ?: return
+        _undoables.trySend(Undoable("Unused workout deleted"))
     }
 
     /** Back to the workout last opened, if it's still there (reload clears a deleted one). */
@@ -80,18 +104,27 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
 
     fun newWorkout() {
         refreshToday()
-        run { store.createWorkout(today(), "") }?.let(::open)
+        openNew { store.createWorkout(today(), "") }
     }
 
     /** Starts (or reopens, when it's already today's) the workout a pin stands for. */
     fun startPinned(pin: WorkoutPin) {
         refreshToday()
-        run { store.startPinned(pin.title, today()) }?.let(::open)
+        openNew { store.startPinned(pin.title, today()) }
     }
 
-    /** Pins workouts titled [title], or changes the pin's icon. */
-    fun pin(title: String, icon: PinIcon) {
-        run { store.pinWorkout(title, icon.id) }
+    /**
+     * Pins workouts titled [title] (in the place of the pin [replacing], if given), or changes the
+     * pin's icon. Pins go by title, so an untitled workout, [naming], takes it as its name first.
+     */
+    fun pin(title: String, icon: PinIcon, replacing: String? = null, naming: String? = null) {
+        val name = title.trim()
+        val isNew = _state.value.pins.none { it.title.equals(name, ignoreCase = true) }
+        _state.value.workouts.firstOrNull { it.id == naming }?.let { w ->
+            run { store.updateWorkout(w.id, w.date, name) } ?: return
+        }
+        run { if (replacing != null) store.replacePin(replacing, name, icon.id) else store.pinWorkout(name, icon.id) } ?: return
+        if (isNew) _undoables.trySend(Undoable("“$name” pinned"))
     }
 
     fun unpin(title: String) {
@@ -101,7 +134,7 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
 
     fun repeat(id: String) {
         refreshToday()
-        run { store.repeatWorkout(id, today()) }?.let(::open)
+        openNew { store.repeatWorkout(id, today()) }
     }
 
     fun update(workout: Workout, date: String = workout.date, title: String = workout.title) {
@@ -109,6 +142,8 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun delete(workout: WorkoutSummary) {
+        // Deleted by hand, so it goes to the trash like any other.
+        if (fresh?.id == workout.id) fresh = null
         if (_state.value.openId == workout.id) open(null)
         run { store.deleteWorkout(workout.id) } ?: return
         _undoables.trySend(Undoable("Workout deleted"))

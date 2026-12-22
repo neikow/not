@@ -117,3 +117,24 @@ fn an_unpin_after_reopening_is_undoable() {
     assert_eq!(pins(&s), [("Pull day".into(), "strength".into())]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_new_pin_takes_the_place_of_another_in_one_undoable_change() {
+    let s = Store::open_in_memory().unwrap();
+    let titles = |s: &Store| pins(s).into_iter().map(|p| p.0).collect::<Vec<_>>();
+    for title in ["Push", "Pull", "Legs"] {
+        s.pin_workout(title, "strength").unwrap();
+    }
+    s.replace_pin("pull", " Back  day", "flame").unwrap();
+    assert_eq!(titles(&s), ["Push", "Back day", "Legs"]);
+    assert_eq!(s.workout_pin("Back day").unwrap().icon, "flame");
+    s.undo().unwrap();
+    assert_eq!(titles(&s), ["Push", "Pull", "Legs"]);
+
+    // One that's pinned already only changes its icon, and nothing makes room for it.
+    s.replace_pin("Pull", "legs", "run").unwrap();
+    assert_eq!(titles(&s), ["Push", "Pull", "Legs"]);
+    assert_eq!(s.workout_pin("Legs").unwrap().icon, "run");
+    assert!(s.replace_pin("Swim", "Back day", "run").is_err());
+    assert!(s.replace_pin("Pull", " ", "run").is_err());
+}

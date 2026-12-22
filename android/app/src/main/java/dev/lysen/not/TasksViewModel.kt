@@ -56,8 +56,11 @@ data class UiState(
     val syncInfo: SyncInfo? = null,
     val devices: List<Device> = emptyList(),
     val pairingCode: PairingCode? = null,
-    /** A pairing or device call is in flight. */
+    /** A device or share call is in flight. */
     val busy: Boolean = false,
+    /** Pairing with a server right now, and why the last try didn't work. */
+    val pairing: Boolean = false,
+    val pairError: String? = null,
     val error: String? = null,
 ) {
     val selectedView: TaskView? get() = views.firstOrNull { it.id == selectedViewId }
@@ -343,16 +346,29 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- pairing ----
 
-    fun pair(serverUrl: String, code: String, deviceName: String) = launchBusy {
-        store.pair(serverUrl.trim(), code, deviceName).let { info -> _state.update { it.copy(syncInfo = info) } }
-        loadDevices()
+    fun pair(serverUrl: String, code: String, deviceName: String) {
+        if (_state.value.pairing) return
+        _state.update { it.copy(pairing = true, pairError = null) }
+        viewModelScope.launch {
+            try {
+                val info = store.pair(serverUrl.trim(), code.trim(), deviceName)
+                _state.update { it.copy(syncInfo = info) }
+            } catch (e: NotException) {
+                _state.update { it.copy(pairError = e.userMessage.replaceFirstChar(Char::uppercase)) }
+            } finally {
+                _state.update { it.copy(pairing = false) }
+            }
+        }
     }
 
-    /** Pairs with the server and code in a scanned QR code. False if it isn't a pairing code. */
-    fun pairWithLink(scanned: String): Boolean {
-        val link = parsePairingLink(scanned) ?: return false
-        pair(link.serverUrl, link.code, defaultDeviceName)
-        return true
+    /** Pairs with the server and code in a scanned QR code, or says it isn't a pairing code. */
+    fun pairWithLink(scanned: String) {
+        val link = parsePairingLink(scanned)
+        if (link == null) {
+            _state.update { it.copy(pairError = "That QR code isn't a pairing code.") }
+        } else {
+            pair(link.serverUrl, link.code, defaultDeviceName)
+        }
     }
 
     fun unpair() = launchBusy {
@@ -365,11 +381,32 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createPairingCode() = launchBusy {
+        // Who's in already, to tell the new one from.
+        loadDevices()
+        knownDevices = _state.value.devices.map { it.id }.toSet()
         val code = store.createPairingCode()
         _state.update { it.copy(pairingCode = code) }
     }
 
-    fun refreshDevices() = launchBusy { loadDevices() }
+    fun closePairingCode() = _state.update { it.copy(pairingCode = null) }
+
+    /** Reads the devices again, quietly: when the server is away, a sync round finds out and the page says so. */
+    suspend fun refreshDevices() {
+        try {
+            loadDevices()
+        } catch (_: NotException) {
+            store.syncNow()
+        }
+    }
+
+    /** The devices there when the pairing code was made. */
+    private var knownDevices: Set<Long> = emptySet()
+
+    /** The device that joined since the pairing code was made, if any. */
+    suspend fun newDevice(): Device? {
+        refreshDevices()
+        return _state.value.devices.firstOrNull { it.id !in knownDevices }
+    }
 
     // ---- shared views ----
 

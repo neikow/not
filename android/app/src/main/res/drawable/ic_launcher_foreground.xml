@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The splash's clay check (ic_splash), on the launcher's own shape. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:pathData="M41,40H61A7,7 0,0 1,68 47V67A7,7 0,0 1,61 74H41A7,7 0,0 1,34 67V47A7,7 0,0 1,41 40Z"
-        android:strokeWidth="6"
-        android:strokeAlpha="0.55"
-        android:strokeColor="#FFFFFFFF" />
-    <path
-        android:pathData="M42,57L51,66L75,38"
-        android:strokeWidth="8"
-        android:strokeColor="@color/ic_launcher_check"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+    <group android:translateX="1.8" android:translateY="2.4">
+        <path android:pathData="M39.5,55.5L50,66L69.5,42" android:strokeColor="#661B1F3A" android:strokeWidth="9.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <group android:translateX="0.6" android:translateY="0.9">
+        <path android:pathData="M39.5,55.5L50,66L69.5,42" android:strokeColor="#FF4DC977" android:strokeWidth="9.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <group android:translateX="-0.5" android:translateY="-0.6">
+        <path android:pathData="M39.5,55.5L50,66L69.5,42" android:strokeColor="#FFD6F5E0" android:strokeWidth="8.9" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <group android:translateX="0" android:translateY="0">
+        <path android:pathData="M39.5,55.5L50,66L69.5,42" android:strokeColor="@color/ic_launcher_check" android:strokeWidth="8.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
 </vector>

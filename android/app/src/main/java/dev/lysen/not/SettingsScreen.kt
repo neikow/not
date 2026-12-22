@@ -1,26 +1,29 @@
 package dev.lysen.not
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import dev.lysen.not.ui.PullAction
+import dev.lysen.not.ui.Switch
+import dev.lysen.not.ui.switches
 import dev.lysen.not.ui.clay
-import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.rotate
-import dev.lysen.not.ui.RoundCheck
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import android.os.Build
 import android.Manifest
-import dev.lysen.not.ui.EmptyState
-import dev.lysen.not.ui.SwipeAction
-import dev.lysen.not.ui.SwipeRow
 import dev.lysen.not.ui.ToastHost
 import dev.lysen.not.ui.ToastState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,23 +46,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.lysen.not.core.Device
-import dev.lysen.not.core.SyncState
-import dev.lysen.not.core.pairingLink
-import dev.lysen.not.pairing.QrScanner
-import dev.lysen.not.pairing.qrBitmap
 import dev.lysen.not.ui.Button
-import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.CardDialog
 import dev.lysen.not.ui.Divider
-import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.IconButton
 import dev.lysen.not.ui.LocalPageShown
@@ -68,7 +59,6 @@ import dev.lysen.not.ui.Pages
 import dev.lysen.not.ui.slidePages
 import dev.lysen.not.ui.LargeTitleScreen
 import dev.lysen.not.ui.Not
-import dev.lysen.not.ui.Spinner
 import dev.lysen.not.ui.Text
 import dev.lysen.not.ui.pressable
 import dev.lysen.not.widget.HabitsWidgetReceiver
@@ -77,24 +67,25 @@ import dev.lysen.not.widget.NotesWidgetReceiver
 import dev.lysen.not.widget.TasksWidgetReceiver
 import kotlinx.coroutines.launch
 
-/**
- * What Settings holds, one page each. A page with a [parent] isn't in the list: it opens from its
- * parent, and back returns there.
- */
+/** What Settings holds, one page each. A page with a [parent] opens from it, and back returns there. */
 private enum class SettingsPage(val title: String, val icon: Int, val parent: SettingsPage? = null) {
     Sync("Sync", R.drawable.ic_sync),
     Reminders("Reminders", R.drawable.ic_schedule),
-    Trash("Trash", R.drawable.ic_delete),
-    Backup("Import, export and backup", R.drawable.ic_copy),
     Widgets("Widgets", R.drawable.ic_add_task),
     Workouts("Workouts", R.drawable.ic_fitness),
+    Trash("Trash", R.drawable.ic_delete),
+    Backup("Import & export", R.drawable.ic_copy),
     Support("Support not", R.drawable.ic_favorite),
     About("About", R.drawable.ic_info),
     Licenses("Open-source licenses", R.drawable.ic_code, parent = About),
-    ;
-
-    val listed: Boolean get() = parent == null && (this != Support || Links.support.isNotEmpty())
 }
+
+/** The list, in cards: how the app behaves, your data, the app itself. Sync has a card of its own. */
+private val PageGroups = listOf(
+    listOf(SettingsPage.Reminders, SettingsPage.Widgets, SettingsPage.Workouts),
+    listOf(SettingsPage.Trash, SettingsPage.Backup),
+    listOfNotNull(SettingsPage.Support.takeIf { Links.support.isNotEmpty() }, SettingsPage.About),
+)
 
 /** How far in a page is; null is the list of them. */
 private val SettingsPage?.depth: Int get() = if (this == null) 0 else 1 + parent.depth
@@ -106,6 +97,9 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val toasts = remember { ToastState() }
+    val app = LocalContext.current.applicationContext as NotApp
+    val version by app.changes.collectAsState()
+    val trash = remember(version) { runCatching { app.store.trash() }.getOrDefault(emptyList()) }
 
     Box(Modifier.fillMaxSize()) {
     Pages(page, transition = { slidePages(forward = targetState.depth > initialState.depth) }) { shown -> if (shown == null) {
@@ -114,11 +108,14 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
             navigation = { IconButton(R.drawable.ic_arrow_back, "Back", onBack) },
             bottomPadding = bottom,
         ) {
+            item(key = "sync") { SyncCard(state) { page = SettingsPage.Sync } }
             item(key = "pages") {
-                Card {
-                    SettingsPage.entries.filter { it.listed }.forEachIndexed { i, p ->
-                        if (i > 0) Divider(Modifier.padding(start = 56.dp))
-                        CategoryRow(p, detail = summary(p, state)) { page = p }
+                PageGroups.forEach { group ->
+                    Section(null, padded = false) {
+                        group.forEachIndexed { i, p ->
+                            if (i > 0) RowDivider()
+                            SettingRow(p.title, p.icon, value = value(p, trash.size, app.reminders.canNotify), end = RowEnd.Page) { page = p }
+                        }
                     }
                 }
             }
@@ -130,14 +127,14 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
             LargeTitleScreen(
                 title = shown.title,
                 navigation = { IconButton(R.drawable.ic_arrow_back, shown.parent?.title ?: "Settings", { page = shown.parent }) },
+                actions = if (shown == SettingsPage.Trash) ({ EmptyTrashButton(trash, toasts) }) else null,
+                pull = if (shown == SettingsPage.Sync && state.syncInfo != null) PullAction("Sync now", R.drawable.ic_sync, tasks::syncNow) else null,
                 bottomPadding = bottom,
             ) {
                 when (shown) {
-                    SettingsPage.Sync -> item(key = "sync") {
-                        Section(null) { if (state.syncInfo == null) PairForm(state, tasks) else PairedInfo(state, tasks) }
-                    }
+                    SettingsPage.Sync -> item(key = "sync") { SyncPage(state, tasks, toasts) }
                     SettingsPage.Reminders -> item(key = "reminders") { RemindersPage() }
-                    SettingsPage.Trash -> trashPage(toasts)
+                    SettingsPage.Trash -> trashPage(trash, toasts)
                     SettingsPage.Backup -> item(key = "backup") { BackupPage(toasts) }
                     SettingsPage.Widgets -> item(key = "widgets") { WidgetsPage() }
                     SettingsPage.Workouts -> item(key = "workouts") { WorkoutsPage(workouts) }
@@ -160,98 +157,83 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
     }
 }
 
-/** The line under a category: where things stand there, at a glance. */
-private fun summary(page: SettingsPage, state: UiState): String = when (page) {
-    SettingsPage.Sync -> state.syncInfo?.let { "${it.serverUrl.removePrefix("https://").removePrefix("http://")} · ${syncStatus(state.sync)}" } ?: "Not paired"
-    SettingsPage.Reminders -> "Task times, morning summary, habits in the evening"
-    SettingsPage.Trash -> "Deleted items, kept ${dev.lysen.not.core.trashDays()} days"
-    SettingsPage.Backup -> "Import from Todoist or TickTick, export, backups"
-    SettingsPage.Widgets -> "Home screen widgets, quick add"
-    SettingsPage.Workouts -> "Rest timer"
-    SettingsPage.Support -> "Buy a coffee on Ko-fi"
-    SettingsPage.About -> "Version ${BuildConfig.VERSION_NAME}, ideas and bugs, licenses"
-    SettingsPage.Licenses -> ""
+/** What a row says at its end, when there's something to know before opening it. */
+private fun value(page: SettingsPage, trashed: Int, canNotify: Boolean): String? = when (page) {
+    SettingsPage.Trash -> trashed.takeIf { it > 0 }?.toString()
+    SettingsPage.Reminders -> if (canNotify) null else "Off"
+    SettingsPage.About -> BuildConfig.VERSION_NAME.substringBefore('-')
+    else -> null
 }
 
+/** Where tapping a [SettingRow] leads. */
+internal enum class RowEnd { None, Page, Web, Add }
+
+/** A line of a settings card: an icon on a soft tile, a title, and only when needed a [detail] under it. */
 @Composable
-private fun CategoryRow(page: SettingsPage, detail: String, onClick: () -> Unit) {
+internal fun SettingRow(title: String, icon: Int, detail: String? = null, value: String? = null, end: RowEnd = RowEnd.None, onClick: () -> Unit) {
+    val colors = Not.colors
     Row(
         Modifier
             .fillMaxWidth()
             .pressable(onClick, pressedScale = 0.985f)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Icon(page.icon, null, tint = Not.colors.accentInk, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(page.title, style = Not.type.body)
-            Text(detail, style = Not.type.caption, color = Not.colors.inkMuted, maxLines = 1)
+        Box(Modifier.size(36.dp).clay(colors.clay.soft, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = colors.accentInk, size = 20.dp)
         }
-        Icon(R.drawable.ic_expand_more, null, tint = Not.colors.inkFaint, size = 20.dp, modifier = Modifier.rotate(-90f))
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
+            Text(title, style = Not.type.body)
+            if (detail != null) Text(detail, style = Not.type.caption, color = colors.inkMuted)
+        }
+        if (value != null) Text(value, style = Not.type.caption, color = colors.inkMuted, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
+        when (end) {
+            RowEnd.None -> {}
+            RowEnd.Page -> Icon(R.drawable.ic_expand_more, null, tint = colors.inkFaint, size = 20.dp, modifier = Modifier.rotate(-90f))
+            RowEnd.Web -> Icon(R.drawable.ic_open_in_new, null, tint = colors.inkFaint, size = 18.dp)
+            RowEnd.Add -> Icon(R.drawable.ic_add, null, tint = colors.inkFaint, size = 20.dp)
+        }
     }
 }
+
+/** Between two [SettingRow]s, starting where their titles do. */
+@Composable
+internal fun RowDivider(start: Dp = 66.dp) = Divider(Modifier.padding(start = start, end = 16.dp))
 
 @Composable
 private fun WidgetsPage() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Section("Home screen", padded = false) {
-        ShortcutRow(R.drawable.ic_task_alt, "Tasks widget", "Open tasks of a list, with checkboxes and quick add") {
-            scope.launch { Shortcuts.requestWidget(context, TasksWidgetReceiver::class.java) }
-        }
-        Divider(Modifier.padding(start = 56.dp))
-        ShortcutRow(R.drawable.ic_repeat, "Habits widget", "Today's habits; tap one to check in") {
-            scope.launch { Shortcuts.requestWidget(context, HabitsWidgetReceiver::class.java) }
-        }
-        Divider(Modifier.padding(start = 56.dp))
-        ShortcutRow(R.drawable.ic_timer, "Timed habit widget", "One timed habit with its ring and a button to switch it") {
-            scope.launch { Shortcuts.requestWidget(context, dev.lysen.not.widget.TimedWidgetReceiver::class.java) }
-        }
-        Divider(Modifier.padding(start = 56.dp))
-        ShortcutRow(R.drawable.ic_today, "Up next widget", "The next task due, to tick off at a glance") {
-            scope.launch { Shortcuts.requestWidget(context, dev.lysen.not.widget.NextWidgetReceiver::class.java) }
-        }
-        Divider(Modifier.padding(start = 56.dp))
-        ShortcutRow(R.drawable.ic_note, "Notes widget", "Pinned and recent notes of a folder") {
-            scope.launch { Shortcuts.requestWidget(context, NotesWidgetReceiver::class.java) }
-        }
-        Divider(Modifier.padding(start = 56.dp))
-        ShortcutRow(R.drawable.ic_checklist, "Note widget", "One note, with tickable checklists") {
-            scope.launch { Shortcuts.requestWidget(context, NoteWidgetReceiver::class.java) }
+    val widgets = listOf(
+        Triple("Tasks", R.drawable.ic_task_alt, TasksWidgetReceiver::class.java),
+        Triple("Up next", R.drawable.ic_today, dev.lysen.not.widget.NextWidgetReceiver::class.java),
+        Triple("Habits", R.drawable.ic_repeat, HabitsWidgetReceiver::class.java),
+        Triple("Timed habit", R.drawable.ic_timer, dev.lysen.not.widget.TimedWidgetReceiver::class.java),
+        Triple("Notes", R.drawable.ic_note, NotesWidgetReceiver::class.java),
+        Triple("One note", R.drawable.ic_checklist, NoteWidgetReceiver::class.java),
+    )
+    Section("Add to the home screen", padded = false) {
+        widgets.forEachIndexed { i, (title, icon, receiver) ->
+            if (i > 0) RowDivider()
+            SettingRow(title, icon, end = RowEnd.Add) { scope.launch { Shortcuts.requestWidget(context, receiver) } }
         }
     }
     if (Shortcuts.canRequestTile) {
-        Section("Quick Settings", padded = false) {
-            ShortcutRow(R.drawable.ic_add_task, "Quick Settings tile", "Add a task from the notification shade") {
-                Shortcuts.requestTile(context)
-            }
+        Section("Add to Quick Settings", padded = false) {
+            SettingRow("New task", R.drawable.ic_add_task, end = RowEnd.Add) { Shortcuts.requestTile(context) }
         }
     }
 }
 
 @Composable
 private fun WorkoutsPage(viewModel: WorkoutsViewModel) {
-    val colors = Not.colors
     val auto by viewModel.timer.startsAfterSet.collectAsStateWithLifecycle()
+    val top by viewModel.timer.atTop.collectAsStateWithLifecycle()
     Section("Rest timer", padded = false) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .pressable({ viewModel.timer.setStartsAfterSet(!auto) }, pressedScale = 0.985f)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Start after each set", style = Not.type.body)
-                Text("Logging a working set starts the countdown", style = Not.type.caption, color = colors.inkMuted)
-            }
-            RoundCheck(auto, { viewModel.timer.setStartsAfterSet(!auto) })
-        }
-        Divider(Modifier.padding(start = 16.dp))
-        val top by viewModel.timer.atTop.collectAsStateWithLifecycle()
-        ToggleRow("Show in the top bar", "In the workout's top bar instead of floating at the bottom, clear of the keyboard", top) {
-            viewModel.timer.setAtTop(it)
-        }
+        ToggleRow("Start after each set", null, auto) { viewModel.timer.setStartsAfterSet(it) }
+        RowDivider(16.dp)
+        ToggleRow("Show in the top bar", "Instead of floating at the bottom", top) { viewModel.timer.setAtTop(it) }
     }
 }
 
@@ -289,41 +271,15 @@ private fun BackupPage(toasts: ToastState) {
             .onSuccess { say(TaskImport.message(it)) }
             .onFailure { say(TaskImport.failure(it)) }
     }
-    Section("Import", padded = false) {
-        ActionRow(R.drawable.ic_add_task, "From Todoist or TickTick", "A Todoist project CSV, or a TickTick backup; projects and lists become tags") {
-            importFile.launch(TaskImport.types)
-        }
-    }
-    Section("Export", padded = false) {
-        ActionRow(R.drawable.ic_code, "Export as JSON", "Lists, tasks, habits, notes and workouts, readable anywhere") {
-            exportJson.launch("not-export-$stamp.json")
-        }
-    }
     Section("Backup", padded = false) {
-        ActionRow(R.drawable.ic_copy, "Save a backup file", "Everything with its history, to restore on any device") {
-            saveBackup.launch("not-backup-$stamp.notbackup")
-        }
-        Divider(Modifier.padding(start = 56.dp))
-        ActionRow(R.drawable.ic_history, "Restore from a backup", "Merges it in like a sync; nothing here is lost") {
-            restore.launch(arrayOf("*/*"))
-        }
+        SettingRow("Save a backup", R.drawable.ic_copy) { saveBackup.launch("not-backup-$stamp.notbackup") }
+        RowDivider()
+        SettingRow("Restore a backup", R.drawable.ic_history, "Adds to what's here") { restore.launch(arrayOf("*/*")) }
     }
-}
-
-@Composable
-private fun ActionRow(icon: Int, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressable(onClick, pressedScale = 0.985f)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Not.colors.accentInk, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(title, style = Not.type.body)
-            Text(subtitle, style = Not.type.caption, color = Not.colors.inkMuted)
-        }
+    Section("Other apps", padded = false) {
+        SettingRow("Import from Todoist or TickTick", R.drawable.ic_add_task) { importFile.launch(TaskImport.types) }
+        RowDivider()
+        SettingRow("Export as JSON", R.drawable.ic_code) { exportJson.launch("not-export-$stamp.json") }
     }
 }
 
@@ -336,7 +292,7 @@ private fun RemindersPage() {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     if (!allowed) {
         Section(null) {
-            Text("Notifications are off for not, so reminders can't show.", style = Not.type.body)
+            Text("Notifications are off", style = Not.type.bodyStrong)
             Button("Allow notifications", {
                 if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
             }, icon = R.drawable.ic_schedule)
@@ -357,8 +313,7 @@ private fun RemindersPage() {
     }
     if (allowed && !exact && Build.VERSION.SDK_INT >= 31) {
         Section(null) {
-            Text("Reminders may come a few minutes late.", style = Not.type.body)
-            Text("Allow alarms so they ring on the minute.", style = Not.type.caption, color = Not.colors.inkMuted)
+            Text("Reminders may be a few minutes late", style = Not.type.bodyStrong)
             Button("Allow alarms", {
                 runCatching {
                     context.startActivity(
@@ -369,25 +324,22 @@ private fun RemindersPage() {
         }
     }
     Section("Tasks", padded = false) {
-        ToggleRow("When a task is due", "Tasks with a time, like “fri 9am”; Done and snooze from the notification", s.tasks) {
-            reminders.update(s.copy(tasks = it))
-        }
-        Divider(Modifier.padding(start = 16.dp))
-        ToggleRow("Morning summary", "What's on today, and anything left from earlier days", s.digest) { reminders.update(s.copy(digest = it)) }
-        if (s.digest) TimeRow("Every day at", s.digestAt) { reminders.update(s.copy(digestAt = it)) }
+        ToggleRow("When a task is due", null, s.tasks) { reminders.update(s.copy(tasks = it)) }
+        RowDivider(16.dp)
+        ToggleRow("Morning summary", "Today, and what's left over", s.digest) { reminders.update(s.copy(digest = it)) }
+        AnimatedVisibility(s.digest) { TimeRow("Every day at", s.digestAt) { reminders.update(s.copy(digestAt = it)) } }
+    }
+    Section("Habits", padded = false) {
+        ToggleRow("Evening nudge", "Habits still to do", s.habits) { reminders.update(s.copy(habits = it)) }
+        AnimatedVisibility(s.habits) { TimeRow("Every day at", s.habitsAt) { reminders.update(s.copy(habitsAt = it)) } }
     }
     CalendarSection()
-    Section("Habits", padded = false) {
-        ToggleRow("Evening nudge", "Names the habits still to do today; quiet when all are done", s.habits) {
-            reminders.update(s.copy(habits = it))
-        }
-        if (s.habits) TimeRow("Every day at", s.habitsAt) { reminders.update(s.copy(habitsAt = it)) }
-    }
     Text(
-        "Reminders are set on this phone only.",
+        "For this phone only",
         style = Not.type.caption,
         color = Not.colors.inkFaint,
-        modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
     )
 }
 
@@ -401,7 +353,7 @@ private fun CalendarSection() {
         on = CalendarOverlay.enabled(context)
     }
     Section("Calendar", padded = false) {
-        ToggleRow("Show calendar events", "In Today and Upcoming, from the calendars your calendar app shows", on) { wanted ->
+        ToggleRow("Show calendar events", "In Today and Upcoming", on) { wanted ->
             if (wanted && !CalendarOverlay.permitted(context)) {
                 ask.launch(Manifest.permission.READ_CALENDAR)
             } else {
@@ -413,19 +365,20 @@ private fun CalendarSection() {
 }
 
 @Composable
-private fun ToggleRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+private fun ToggleRow(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .pressable({ onChange(!on) }, pressedScale = 0.985f)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .switches(on, onChange)
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = Not.type.body)
-            Text(detail, style = Not.type.caption, color = Not.colors.inkMuted)
+            if (detail != null) Text(detail, style = Not.type.caption, color = Not.colors.inkMuted)
         }
-        RoundCheck(on, { onChange(!on) })
+        Switch(on)
     }
 }
 
@@ -438,11 +391,16 @@ private fun TimeRow(label: String, minutes: Int, onChange: (Int) -> Unit) {
             .pressable({
                 android.app.TimePickerDialog(context, { _, h, m -> onChange(h * 60 + m) }, minutes / 60, minutes % 60, true).show()
             }, pressedScale = 0.985f, onClickLabel = "Change time")
-            .padding(start = 16.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = Not.type.caption, color = Not.colors.inkMuted, modifier = Modifier.weight(1f))
-        Text("%d:%02d".format(minutes / 60, minutes % 60), style = Not.type.label, color = Not.colors.accentInk)
+        Text(label, style = Not.type.body, color = Not.colors.inkMuted, modifier = Modifier.weight(1f))
+        Text(
+            "%d:%02d".format(minutes / 60, minutes % 60),
+            style = Not.type.label,
+            color = Not.colors.accentInk,
+            modifier = Modifier.clay(Not.colors.clay.soft, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
+        )
     }
 }
 
@@ -453,31 +411,30 @@ private fun AboutPage(onLicenses: () -> Unit) {
     val version = BuildConfig.VERSION_NAME
     var showsNews by remember { mutableStateOf(false) }
     if (showsNews) WhatsNewSheet(WhatsNew.all(), onDismiss = { showsNews = false })
-    Section(null) {
-        Text("not $version", style = Not.type.bodyStrong)
-        Text(
-            "Tasks, notes, habits and workouts. Everything lives on your devices first, and syncs through a server you run.",
-            style = Not.type.caption,
-            color = Not.colors.inkMuted,
-        )
-    }
-    Section("Ideas and problems", padded = false) {
-        LinkRow(R.drawable.ic_lightbulb, "Request a feature", "Suggest something; others can vote on it") {
-            Links.open(context, Links.featureRequest(version))
+    Column(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // The splash's tile, without the room around it.
+        Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.ic_splash), null, Modifier.requiredSize((80 * 288 / 112).dp))
         }
-        Divider(Modifier.padding(start = 56.dp))
-        LinkRow(R.drawable.ic_bug, "Report a bug", "The version and phone are filled in for you") {
-            Links.open(context, Links.bugReport(version, Links.device()))
-        }
+        Text("not", style = Not.type.title, modifier = Modifier.padding(top = 12.dp))
+        Text(version, style = Not.type.caption, color = Not.colors.inkMuted)
     }
-    Section("More", padded = false) {
-        LinkRow(R.drawable.ic_history, "What's new", "What changed in each version", external = false) { showsNews = true }
-        Divider(Modifier.padding(start = 56.dp))
-        LinkRow(R.drawable.ic_code, "Source code", "not is open source, on GitHub") { Links.open(context, Links.REPO) }
-        Divider(Modifier.padding(start = 56.dp))
-        LinkRow(R.drawable.ic_info, "Privacy", "What not keeps, and where") { Links.open(context, Links.PRIVACY) }
-        Divider(Modifier.padding(start = 56.dp))
-        LinkRow(R.drawable.ic_note, "Open-source licenses", "The libraries not is built on", external = false, onClick = onLicenses)
+    Section(null, padded = false) {
+        SettingRow("What's new", R.drawable.ic_history, end = RowEnd.Page) { showsNews = true }
+        RowDivider()
+        SettingRow("Request a feature", R.drawable.ic_lightbulb, end = RowEnd.Web) { Links.open(context, Links.featureRequest(version)) }
+        RowDivider()
+        SettingRow("Report a bug", R.drawable.ic_bug, end = RowEnd.Web) { Links.open(context, Links.bugReport(version, Links.device())) }
+    }
+    Section(null, padded = false) {
+        SettingRow("Source code", R.drawable.ic_code, end = RowEnd.Web) { Links.open(context, Links.REPO) }
+        RowDivider()
+        SettingRow("Privacy", R.drawable.ic_info, end = RowEnd.Web) { Links.open(context, Links.PRIVACY) }
+        RowDivider()
+        SettingRow("Open-source licenses", R.drawable.ic_note, end = RowEnd.Page, onClick = onLicenses)
     }
     Section("Exercise data") {
         Text(
@@ -546,44 +503,10 @@ private fun LazyListScope.licensesPage() {
     }
 }
 
+/** A card of the settings, with its [title] above it. */
 @Composable
-private fun LinkRow(icon: Int, title: String, subtitle: String, external: Boolean = true, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressable(onClick, pressedScale = 0.985f)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Not.colors.accentInk, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(title, style = Not.type.body)
-            Text(subtitle, style = Not.type.caption, color = Not.colors.inkMuted)
-        }
-        if (external) {
-            Icon(R.drawable.ic_open_in_new, null, tint = Not.colors.inkFaint, size = 18.dp)
-        } else {
-            Icon(R.drawable.ic_expand_more, null, tint = Not.colors.inkFaint, size = 20.dp, modifier = Modifier.rotate(-90f))
-        }
-    }
-}
-
-/** The rounded group the category list sits in. */
-@Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp)
-            .fillMaxWidth()
-            .clay(Not.colors.clay.card, RoundedCornerShape(24.dp)),
-        content = content,
-    )
-}
-
-@Composable
-private fun Section(title: String?, padded: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp).padding(top = if (title == null) 8.dp else 20.dp)) {
+internal fun Section(title: String?, padded: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = if (title == null) 12.dp else 20.dp)) {
         if (title != null) Text(title, style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
         Column(
             Modifier
@@ -594,281 +517,4 @@ private fun Section(title: String?, padded: Boolean = true, content: @Composable
             content = content,
         )
     }
-}
-
-@Composable
-private fun ShortcutRow(icon: Int, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressable(onClick, pressedScale = 0.985f)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Not.colors.accentInk, size = 22.dp) }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(title, style = Not.type.body)
-            Text(subtitle, style = Not.type.caption, color = Not.colors.inkMuted)
-        }
-        Icon(R.drawable.ic_add, "Add", tint = Not.colors.inkFaint, size = 20.dp)
-    }
-}
-
-/** A small caption above a field. */
-@Composable
-private fun Labeled(label: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = Not.type.caption, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 4.dp))
-        content()
-    }
-}
-
-@Composable
-internal fun PairForm(state: UiState, viewModel: TasksViewModel, intro: Boolean = true) {
-    var url by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf(viewModel.defaultDeviceName) }
-    var scanning by remember { mutableStateOf(false) }
-    var scanError by remember { mutableStateOf(false) }
-    val colors = Not.colors
-
-    if (intro) Text("Pair this device with your server to sync.", style = Not.type.body)
-    Button("Scan QR code", { scanning = true }, Modifier.fillMaxWidth(), enabled = !state.busy)
-    if (scanError) Text("That QR code isn't a pairing code.", style = Not.type.caption, color = colors.danger)
-
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-        Divider(Modifier.weight(1f))
-        Text("or enter it", style = Not.type.caption, color = colors.inkFaint, modifier = Modifier.padding(horizontal = 12.dp))
-        Divider(Modifier.weight(1f))
-    }
-    Labeled("Server URL") { Field(url, { url = it }, "https://not.example.com", filled = true, modifier = Modifier.fillMaxWidth()) }
-    Labeled("Pairing code") {
-        Field(code, { code = it }, "XXXXX-XXXXX", filled = true, style = Not.type.body.merge(fontFamily = FontFamily.Monospace), modifier = Modifier.fillMaxWidth())
-    }
-    Labeled("Device name") { Field(name, { name = it }, "This phone", filled = true, modifier = Modifier.fillMaxWidth()) }
-    Text(
-        "Get a code on the server with `not-server pair`, or on a paired device under Settings → Add device.",
-        style = Not.type.caption,
-        color = colors.inkMuted,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button("Pair", { viewModel.pair(url, code, name) }, kind = ButtonKind.Secondary, enabled = !state.busy && url.isNotBlank() && code.isNotBlank())
-        if (state.busy) Spinner()
-    }
-
-    if (scanning) {
-        QrScanner(
-            onScan = {
-                scanning = false
-                scanError = !viewModel.pairWithLink(it)
-            },
-            onCancel = { scanning = false },
-        )
-    }
-}
-
-@Composable
-private fun PairedInfo(state: UiState, viewModel: TasksViewModel) {
-    val info = state.syncInfo ?: return
-    val colors = Not.colors
-    var pendingRevoke by remember { mutableStateOf<Device?>(null) }
-    var confirmingUnpair by remember { mutableStateOf(false) }
-    // The server no longer knows this device (revoked, or its database was reset): only unpairing helps.
-    val rejected = state.sync == SyncState.Unauthorized
-    LaunchedEffect(info.deviceId, rejected) { if (!rejected) viewModel.refreshDevices() }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(info.serverUrl, style = Not.type.bodyStrong, maxLines = 1)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(statusColor(state.sync)))
-                Text("${info.deviceName} · ${syncStatus(state.sync)}", style = Not.type.caption, color = colors.inkMuted)
-            }
-        }
-        // Lives here, not in the device list, which can't load once the server rejects us.
-        Button("Unpair", { confirmingUnpair = true }, kind = ButtonKind.Danger, enabled = !state.busy)
-    }
-
-    if (confirmingUnpair) {
-        CardDialog(
-            title = "Unpair this device?",
-            onDismiss = { confirmingUnpair = false },
-            buttons = {
-                Button("Cancel", { confirmingUnpair = false }, kind = ButtonKind.Quiet)
-                Button("Unpair", {
-                    viewModel.unpair()
-                    confirmingUnpair = false
-                }, kind = ButtonKind.Danger)
-            },
-        ) {
-            Text(
-                if (rejected) "Tasks stay here. Pair again to resume syncing."
-                else "Sync stops and this device is removed from the server. Tasks stay here.",
-                color = colors.inkMuted,
-            )
-        }
-    }
-    if (rejected) return
-    Divider()
-
-    val code = state.pairingCode
-    if (code == null) {
-        Button("Add device", viewModel::createPairingCode, kind = ButtonKind.Secondary, icon = R.drawable.ic_add, enabled = !state.busy)
-    } else {
-        val qr = remember(info.serverUrl, code.code) { qrBitmap(pairingLink(info.serverUrl, code.code)) }
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // QR codes need a light background to scan, in dark mode too.
-            Box(Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).padding(12.dp)) {
-                Image(bitmap = qr, contentDescription = "Pairing QR code", filterQuality = FilterQuality.None, modifier = Modifier.size(184.dp))
-            }
-            Text(code.code, style = Not.type.title.merge(fontFamily = FontFamily.Monospace))
-            Text(
-                "Scan it with the new device, or enter the code there with this server's URL. Works once, for 10 minutes.",
-                style = Not.type.caption,
-                color = colors.inkMuted,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-    }
-    Divider()
-
-    Text("Devices", style = Not.type.label, color = colors.inkMuted)
-    state.devices.forEach { device ->
-        Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (device.isCurrent) "${device.name} (this device)" else device.name, style = Not.type.body)
-                Text(device.lastSeenAt?.let { "Last seen ${ago(it)}" } ?: "Never synced", style = Not.type.caption, color = colors.inkMuted)
-            }
-            if (!device.isCurrent) Button("Revoke", { pendingRevoke = device }, kind = ButtonKind.Quiet, enabled = !state.busy)
-        }
-    }
-
-    // Revoking can't be undone (the device must pair again), so it still asks.
-    pendingRevoke?.let { device ->
-        CardDialog(
-            title = "Revoke ${device.name}?",
-            onDismiss = { pendingRevoke = null },
-            buttons = {
-                Button("Cancel", { pendingRevoke = null }, kind = ButtonKind.Quiet)
-                Button("Revoke", {
-                    viewModel.revoke(device)
-                    pendingRevoke = null
-                }, kind = ButtonKind.Danger)
-            },
-        ) {
-            Text("${device.name} stops syncing until it is paired again. Its local data stays on it.", color = colors.inkMuted)
-        }
-    }
-}
-
-@Composable
-private fun statusColor(state: SyncState?): Color = when (state) {
-    SyncState.Synced -> Not.colors.accent
-    SyncState.Syncing, null -> Not.colors.inkFaint
-    is SyncState.Offline -> Color(0xFFF0A030)
-    SyncState.Unauthorized -> Not.colors.danger
-}
-
-private fun ago(millis: Long): CharSequence =
-    if (System.currentTimeMillis() - millis < DateUtils.MINUTE_IN_MILLIS) "just now"
-    else DateUtils.getRelativeTimeSpanString(millis)
-
-private fun syncStatus(state: SyncState?): String = when (state) {
-    null -> "starting…"
-    SyncState.Syncing -> "syncing…"
-    SyncState.Synced -> "up to date"
-    is SyncState.Offline -> "offline: ${state.reason}"
-    SyncState.Unauthorized -> "rejected by the server; unpair, then pair again"
-}
-
-/**
- * What was deleted, newest first: tap the arrow to put it back, swipe it away to delete it for
- * good (Undo in the toast). Everything goes by itself after 30 days.
- */
-private fun LazyListScope.trashPage(toasts: ToastState) {
-    item(key = "trash") {
-        val context = LocalContext.current
-        val app = context.applicationContext as NotApp
-        val scope = rememberCoroutineScope()
-        val colors = Not.colors
-        val version by app.changes.collectAsState()
-        val items = remember(version) { runCatching { app.store.trash() }.getOrDefault(emptyList()) }
-        fun undoToast(message: String) = scope.launch { if (toasts.show(message, action = "Undo")) runCatching { app.store.undo() } }
-        Column {
-            if (items.isEmpty()) {
-                EmptyState(R.drawable.ic_delete, "Trash is empty", "Deleted tasks, notes, habits and workouts wait here for ${dev.lysen.not.core.trashDays()} days.")
-                return@Column
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Items go for good after ${dev.lysen.not.core.trashDays()} days.", style = Not.type.caption, color = colors.inkMuted, modifier = Modifier.weight(1f))
-                Button("Empty", {
-                    val n = runCatching { app.store.emptyTrash() }.getOrDefault(0u).toInt()
-                    if (n > 0) undoToast(if (n == 1) "1 item deleted for good" else "$n items deleted for good")
-                }, kind = ButtonKind.Quiet, icon = R.drawable.ic_delete)
-            }
-            items.forEach { item ->
-                key(item.id) {
-                    SwipeRow(
-                        start = null,
-                        end = SwipeAction(R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
-                            runCatching { app.store.deleteForever(item.id) }
-                            undoToast("Deleted for good")
-                        },
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Icon(trashIcon(item.kind), null, tint = colors.inkFaint, size = 20.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title.ifEmpty { "Untitled" }, style = Not.type.body, maxLines = 1)
-                                val now = System.currentTimeMillis()
-                                val ago = if (now - item.deletedAt < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(item.deletedAt, now, DateUtils.MINUTE_IN_MILLIS)
-                                Text(
-                                    listOfNotNull(trashKindName(item.kind), "deleted $ago", insideText(item)).joinToString(" · "),
-                                    style = Not.type.caption,
-                                    color = colors.inkFaint,
-                                    maxLines = 1,
-                                )
-                            }
-                            IconButton(R.drawable.ic_undo, "Restore", {
-                                runCatching { app.store.restoreFromTrash(item.id) }
-                                undoToast("Restored")
-                            }, tint = colors.accentInk)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun trashIcon(kind: dev.lysen.not.core.TrashKind) = when (kind) {
-    dev.lysen.not.core.TrashKind.TASK -> R.drawable.ic_task_alt
-    dev.lysen.not.core.TrashKind.NOTE -> R.drawable.ic_note
-    dev.lysen.not.core.TrashKind.FOLDER -> R.drawable.ic_folder
-    dev.lysen.not.core.TrashKind.HABIT -> R.drawable.ic_repeat
-    dev.lysen.not.core.TrashKind.WORKOUT, dev.lysen.not.core.TrashKind.EXERCISE -> R.drawable.ic_fitness
-}
-
-private fun trashKindName(kind: dev.lysen.not.core.TrashKind) = when (kind) {
-    dev.lysen.not.core.TrashKind.TASK -> "Task"
-    dev.lysen.not.core.TrashKind.NOTE -> "Note"
-    dev.lysen.not.core.TrashKind.FOLDER -> "Folder"
-    dev.lysen.not.core.TrashKind.HABIT -> "Habit"
-    dev.lysen.not.core.TrashKind.WORKOUT -> "Workout"
-    dev.lysen.not.core.TrashKind.EXERCISE -> "Exercise"
-}
-
-private fun insideText(item: dev.lysen.not.core.TrashItem): String? {
-    val n = item.inside.toInt()
-    if (n == 0) return null
-    val what = when (item.kind) {
-        dev.lysen.not.core.TrashKind.TASK -> if (n == 1) "subtask" else "subtasks"
-        dev.lysen.not.core.TrashKind.FOLDER -> if (n == 1) "item" else "items"
-        dev.lysen.not.core.TrashKind.WORKOUT -> if (n == 1) "exercise" else "exercises"
-        else -> if (n == 1) "item" else "items"
-    }
-    return "with $n $what"
 }

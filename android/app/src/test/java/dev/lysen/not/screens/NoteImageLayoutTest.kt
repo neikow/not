@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import dev.lysen.not.MarkdownField
 import dev.lysen.not.NotTheme
 import dev.lysen.not.core.imageMarkup
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,6 +59,32 @@ class NoteImageLayoutTest {
         val layout = layout(text)
         val gap = layout.gap(text.indexOf(image), text.lastIndexOf(image))
         assertTrue("a line at most, not $gap", gap <= LINE)
+    }
+
+    /** It used to leave an empty line there that was the title's: typing on it changed the title. */
+    @Test
+    fun theTextStartsRightUnderTheTitle() {
+        val text = "Title\nsecond"
+        val layout = layout(text)
+        assertTrue("a small gap, not ${layout.gap(0, 6)}", layout.gap(0, 6) in 0f..7f)
+        // Halfway between the two is the text's, or close enough to the title to mean it.
+        val under = layout.getLineBottom(0) + 4f
+        assertEquals(6, layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(0f, under)))
+    }
+
+    @Test
+    fun aNewLineUnderTheTitleStaysPutOnceTypedOn() {
+        val state = TextFieldState("Title\n")
+        compose.setContent { NotTheme { MarkdownField(state, Modifier.width(360.dp)) } }
+        fun center(): Float {
+            compose.waitForIdle()
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(results)
+            return results.single().getCursorRect(6).center.y
+        }
+        val before = center()
+        compose.runOnIdle { state.edit { append("s") } }
+        assertEquals(before, center(), 2f)
     }
 
     private companion object {

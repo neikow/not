@@ -1,10 +1,12 @@
 package dev.lysen.not
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.selected
+import dev.lysen.not.ui.animateClay
 import dev.lysen.not.ui.page
 import dev.lysen.not.ui.ringBrush
 import dev.lysen.not.ui.ButtonDepth
 import dev.lysen.not.ui.clay
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import dev.lysen.not.ui.OnTabGesture
 import dev.lysen.not.ui.TabGesture
@@ -28,11 +30,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,10 +75,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -91,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lysen.not.core.CatalogExercise
+import dev.lysen.not.core.ExerciseLog
 import dev.lysen.not.core.SetLine
 import dev.lysen.not.core.Workout
 import dev.lysen.not.core.WorkoutPin
@@ -139,8 +136,8 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toasts = remember { ToastState() }
     var starting by remember { mutableStateOf(false) }
-    // The title being pinned (or re-iconed) in the pin sheet.
-    var pinning by remember { mutableStateOf<String?>(null) }
+    // What the pin sheet is open for.
+    var pinning by remember { mutableStateOf<PinTarget?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.undoables.collect { undoable ->
@@ -181,7 +178,7 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
             PinBar(
                 state.pins,
                 onStart = viewModel::startPinned,
-                onEdit = { pinning = it.title },
+                onEdit = { pinning = PinTarget(it.title) },
                 onUnpin = { viewModel.unpin(it.title) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarHeight.current + 10.dp),
             )
@@ -196,9 +193,9 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
         )
     }
 
-    if (starting) StartSheet(state, viewModel, onDismiss = { starting = false })
-    pinning?.let { title ->
-        PinSheet(title, state.pins, onPick = { viewModel.pin(title, it) }, onUnpin = viewModel::unpin, onDismiss = { pinning = null })
+    if (starting) StartSheet(state, viewModel, onPin = { pinning = it }, onDismiss = { starting = false })
+    pinning?.let { target ->
+        PinSheet(target, state.pins, viewModel, onDismiss = { pinning = null })
     }
     state.error?.let {
         CardDialog(
@@ -212,7 +209,7 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
 // ---- list ----------------------------------------------------------------------------------------
 
 @Composable
-private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, listState: LazyListState, onPin: (String) -> Unit) {
+private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, listState: LazyListState, onPin: (PinTarget) -> Unit) {
     LargeTitleScreen(
         title = "Workouts",
         state = listState,
@@ -225,13 +222,13 @@ private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, list
             }
         }
         items(state.workouts, key = { it.id }) { w ->
-            WorkoutCard(w, state.today, viewModel, onPin, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 5.dp))
+            WorkoutCard(w, state.today, viewModel, state.pins.has(w.title), onPin, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 5.dp))
         }
     }
 }
 
 @Composable
-private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: WorkoutsViewModel, onPin: (String) -> Unit, modifier: Modifier) {
+private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: WorkoutsViewModel, pinned: Boolean, onPin: (PinTarget) -> Unit, modifier: Modifier) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
@@ -276,12 +273,10 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
                     viewModel.repeat(w.id)
                 })
             }
-            if (w.title.isNotBlank()) {
-                MenuItem("Pin…", icon = R.drawable.ic_pin, onClick = {
-                    menu = false
-                    onPin(w.title)
-                })
-            }
+            MenuItem(if (pinned) "Edit pin…" else "Pin…", icon = R.drawable.ic_pin, onClick = {
+                menu = false
+                onPin(PinTarget(w.title, w.id))
+            })
             MenuItem("Delete", icon = R.drawable.ic_delete, danger = true, onClick = {
                 menu = false
                 viewModel.delete(w)
@@ -296,7 +291,7 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
  * the recent unnamed sessions, folded away until asked for.
  */
 @Composable
-private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onDismiss: () -> Unit) {
+private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (PinTarget) -> Unit, onDismiss: () -> Unit) {
     val past = state.workouts.filter { it.exerciseNames.isNotEmpty() }
     // The latest of each name, then of each unnamed set of exercises; both latest first.
     val named = past.filter { it.title.isNotBlank() }.distinctBy { it.title.trim().lowercase() }
@@ -312,7 +307,14 @@ private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onDis
                 close()
             }
             named.forEach { w ->
-                SheetRow(R.drawable.ic_repeat, w.title.trim(), detail = dayLabel(w.date, state.today)) {
+                val title = w.title.trim()
+                val pinned = state.pins.has(title)
+                SheetRow(R.drawable.ic_repeat, title, detail = dayLabel(w.date, state.today), trailing = {
+                    IconButton(R.drawable.ic_pin, if (pinned) "Edit the pin of $title" else "Pin $title", {
+                        onPin(PinTarget(title, w.id))
+                        close()
+                    }, tint = if (pinned) Not.colors.accentInk else Not.colors.inkFaint)
+                }) {
                     viewModel.repeat(w.id)
                     close()
                 }
@@ -359,7 +361,7 @@ private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onDis
 }
 
 @Composable
-private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: Boolean = false, onClick: () -> Unit) {
+private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val colors = Not.colors
     Row(
         Modifier
@@ -367,13 +369,14 @@ private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: B
             .clip(CircleShape)
             .pressable(onClick, pressedScale = 0.98f)
             .heightIn(min = 52.dp)
-            .padding(horizontal = 14.dp),
+            .padding(start = 14.dp, end = if (trailing == null) 14.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = if (accent) colors.accentInk else colors.inkMuted)
         Spacer(Modifier.width(14.dp))
         Text(title, style = Not.type.body, color = if (accent) colors.accentInk else colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
         if (detail != null) Text(detail, style = Not.type.caption, color = colors.inkFaint, modifier = Modifier.padding(start = 8.dp))
+        trailing?.invoke()
     }
 }
 
@@ -381,7 +384,7 @@ private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: B
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (String) -> Unit) {
+private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (PinTarget) -> Unit) {
     val colors = Not.colors
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -414,7 +417,11 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(R.drawable.ic_arrow_back, "Back", { viewModel.open(null) })
+                IconButton(R.drawable.ic_arrow_back, "Back", {
+                    // Saves what's being typed first: whether anything changed decides if a new workout stays.
+                    focusManager.clearFocus()
+                    viewModel.open(null)
+                })
                 // The date takes what's left: with the rest timer here too, a long date shortens.
                 Box(Modifier.weight(1f)) { Row(
                     Modifier
@@ -443,11 +450,9 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 Box {
                     IconButton(R.drawable.ic_more_vert, "More", { menu = true })
                     Menu(menu, onDismiss = { menu = false }) {
-                        // Pins go by title: an untitled workout gets told so in the sheet.
-                        val pinned = state.pins.any { it.title.trim().equals(workout.title.trim(), ignoreCase = true) }
-                        MenuItem(if (pinned) "Change pin…" else "Pin…", icon = R.drawable.ic_pin, onClick = {
+                        MenuItem(if (state.pins.has(workout.title)) "Edit pin…" else "Pin…", icon = R.drawable.ic_pin, onClick = {
                             menu = false
-                            onPin(workout.title)
+                            onPin(PinTarget(workout.title, workout.id))
                         })
                         MenuItem("Delete workout", icon = R.drawable.ic_delete, danger = true, onClick = {
                             menu = false
@@ -808,34 +813,18 @@ private fun ExerciseCard(
             }
         }
 
-        // Lined up under the name, past the check.
-        if (!folded) Column(Modifier.padding(start = 46.dp).alpha(fade), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Last time: only until the first set is in, as one line with a copy button. After that
-        // the history (chart icon) has it, and the card shows just today.
+        // Last time: only until the first set is in. After that the history (chart icon) has it, and
+        // the card shows just today. As wide as the card, unlike the sets.
         val previous = exercise.previous
         if (previous != null && exercise.sets.isEmpty() && !exercise.done) {
-            Row(
-                Modifier
-                    .padding(end = 12.dp)
-                    .fillMaxWidth()
-                    .clay(colors.clay.well, RoundedCornerShape(12.dp))
-                    .padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Last ${dayLabel(previous.date, today)} · ${previous.lines.filter { it.parsed && !it.warmup }.ifEmpty { previous.lines }.joinToString(", ") { it.short() }}",
-                    style = Not.type.caption,
-                    color = colors.inkMuted,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(R.drawable.ic_copy, "Same as last time", {
-                    // A plan to tick through: last time's sets, none done yet.
-                    viewModel.setSets(exercise, expandSets(previous.lines.joinToString("\n") { markDone(it.raw, false) }).lines())
-                }, tint = colors.accentInk)
+            LastTime(previous, today) {
+                // A plan to tick through: last time's sets, none done yet.
+                viewModel.setSets(exercise, expandSets(previous.lines.joinToString("\n") { markDone(it.raw, false) }).lines())
             }
         }
 
+        // Lined up under the name, past the check.
+        if (!folded) Column(Modifier.padding(start = 46.dp).alpha(fade), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // One row per set. Older grouped lines ("24kg x 10 x 3") show as their sets too; editing
         // one splits them into lines first, so row k is line k from then on.
         val rows = exercise.lines.flatMapIndexed { i, line ->
@@ -1078,12 +1067,69 @@ private fun toggleWarmup(line: SetLine): String {
     return markDone(if (line.warmup) bare.replaceFirst(WarmupPrefix, "").trim() else "E $bare", line.done)
 }
 
-/** "24 kg × 10 ×3", "18 kg × 10, 8", or the label for cardio and notes: for one-line summaries. */
-private fun SetLine.short(): String {
-    if (!parsed || reps.isEmpty()) return label
-    val weight = weight?.let { "${formatWeight(it)} $unit × " } ?: ""
-    val distinct = reps.distinct()
-    return if (distinct.size == 1) "$weight${distinct[0]}${if (reps.size > 1) " ×${reps.size}" else ""}" else weight + reps.joinToString(", ")
+/** What was done last time, and a button to plan the same again. */
+@Composable
+private fun LastTime(previous: ExerciseLog, today: LocalDate, onCopy: () -> Unit) {
+    val colors = Not.colors
+    val groups = setGroups(previous.lines)
+    Row(
+        Modifier
+            // The card's own padding is uneven; this evens it out.
+            .padding(start = 2.dp, end = 6.dp)
+            .fillMaxWidth()
+            .clay(colors.clay.well, RoundedCornerShape(18.dp))
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Last time · ${dayLabel(previous.date, today)}", style = Not.type.caption, color = colors.inkMuted, maxLines = 1)
+            groups.filter { !it.warmup }.ifEmpty { groups }.forEach { Text(it.label, style = Not.type.bodyStrong, color = colors.ink) }
+        }
+        Row(
+            Modifier
+                .pressable(onCopy, pressedScale = 0.94f, onClickLabel = "Same as last time")
+                .clay(colors.clay.soft, CircleShape, 2.dp)
+                .padding(start = 11.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(R.drawable.ic_copy, null, tint = colors.accentInk, size = 16.dp)
+            Text("Copy", style = Not.type.label, color = colors.accentInk)
+        }
+    }
+}
+
+/** Sets in a row at one weight, read together: "26 kg × 10, 10, 8". */
+internal data class SetGroup(val label: String, val warmup: Boolean)
+
+/** [lines] as [SetGroup]s, in order; cardio keeps its own label, and notes on their own are left out. */
+internal fun setGroups(lines: List<SetLine>): List<SetGroup> {
+    val out = mutableListOf<SetGroup>()
+    var open: Pair<SetLine, List<UInt>>? = null
+    fun close() {
+        val (first, reps) = open ?: return
+        val weight = first.weight
+        out += SetGroup(if (weight != null) "${formatWeight(weight)} ${first.unit} × ${reps.joinToString(", ")}" else "${reps.joinToString(", ")} reps", first.warmup)
+        open = null
+    }
+    lines.filter { it.parsed }.forEach { line ->
+        val before = open
+        when {
+            line.reps.isEmpty() -> {
+                close()
+                out += SetGroup(line.label, line.warmup)
+            }
+            before != null && before.first.weight == line.weight && before.first.unit == line.unit && before.first.warmup == line.warmup ->
+                open = before.first to before.second + line.reps
+            else -> {
+                close()
+                open = line to line.reps
+            }
+        }
+    }
+    close()
+    return out
 }
 
 @Composable
@@ -1128,52 +1174,71 @@ private fun HistorySheet(name: String, viewModel: WorkoutsViewModel, today: Loca
     val info = remember(name, revision) { viewModel.exerciseInfo(name) }
     var linking by remember { mutableStateOf(false) }
     Sheet(onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(name, style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(name, style = Not.type.title, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
             if (linking) {
                 LinkPicker(name, info, viewModel, onDone = { linking = false })
                 return@Column
             }
-            if (info != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(otherName(info, name) ?: info.nameEn, style = Not.type.body, color = colors.inkMuted, modifier = Modifier.weight(1f))
-                        Button("Change", { linking = true }, kind = ButtonKind.Quiet)
-                    }
-                    Text(
-                        listOf(info.muscles.joinToString(", "), info.secondaryMuscles.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "also "), info.equipment.joinToString(", "))
-                            .filter { !it.isNullOrEmpty() }.joinToString(" · "),
-                        style = Not.type.caption,
-                        color = colors.ink,
-                    )
-                    Text("wger.de${if (info.author.isEmpty()) "" else " · ${info.author}"} · ${info.license}", style = Not.type.caption, color = colors.inkFaint)
-                }
-            } else {
-                Button("Link to an exercise", { linking = true }, kind = ButtonKind.Quiet, icon = R.drawable.ic_search)
-            }
             if (logs.isEmpty()) {
-                Text("Nothing logged yet.", style = Not.type.body, color = colors.inkMuted)
-                return@Column
-            }
-            val cardio = logs.all { it.topWeight == null } && logs.any { it.distance > 0 }
-            ProgressChart(logs, Modifier.fillMaxWidth())
-            if (cardio) {
-                Text("Longest ${formatWeight(logs.maxOf { it.distance } / 1000)} km · ${logs.size} sessions", style = Not.type.caption, color = colors.inkMuted)
+                Text("Nothing logged yet.", style = Not.type.body, color = colors.inkMuted, modifier = Modifier.padding(horizontal = 6.dp))
             } else {
-                logs.mapNotNull { it.topWeight }.maxOrNull()?.let { best ->
-                    Text("Best ${formatWeight(best)} kg · ${logs.size} sessions", style = Not.type.caption, color = colors.inkMuted)
+                ProgressChart(logs, today, Modifier.fillMaxWidth())
+                Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sessions", style = Not.type.label, color = colors.inkMuted)
+                    Text(logs.size.toString(), style = Not.type.label, color = colors.inkFaint)
                 }
+                logs.forEach { SessionCard(it, today) }
             }
-            Divider()
-            logs.forEach { log ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(dayLabel(log.date, today, long = true), style = Not.type.label, color = colors.ink)
-                    log.lines.forEach { line ->
-                        Text(line.note?.let { "${line.label} — $it" } ?: line.label, style = Not.type.body, color = if (line.parsed && !line.warmup) colors.ink else colors.inkMuted)
-                    }
-                }
+            ExerciseInfo(name, info, onLink = { linking = true })
+        }
+    }
+}
+
+/** A past session of one exercise: when, and its sets grouped by weight. */
+@Composable
+private fun SessionCard(log: ExerciseLog, today: LocalDate) {
+    val colors = Not.colors
+    Column(
+        Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(dayLabel(log.date, today, long = true), style = Not.type.caption, color = colors.inkMuted, modifier = Modifier.weight(1f))
+            if (log.setCount > 0u) Text(if (log.setCount == 1u) "1 set" else "${log.setCount} sets", style = Not.type.caption, color = colors.inkFaint)
+        }
+        setGroups(log.lines).forEach { group ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(group.label, style = Not.type.bodyStrong, color = if (group.warmup) colors.inkMuted else colors.ink)
+                // Cardio's label says so itself.
+                if (group.warmup && !group.label.startsWith("Warm-up")) Text("Warm-up", style = Not.type.caption, color = colors.inkFaint)
             }
         }
+        log.lines.mapNotNull { if (it.parsed) it.note else it.label }.forEach {
+            Text(it, style = Not.type.caption.merge(fontStyle = FontStyle.Italic), color = colors.inkMuted)
+        }
+    }
+}
+
+/** Which exercise of wger's this is, with its muscles and credit; or the way to say so. */
+@Composable
+private fun ExerciseInfo(name: String, info: CatalogExercise?, onLink: () -> Unit) {
+    val colors = Not.colors
+    if (info == null) {
+        Button("Link to an exercise", onLink, kind = ButtonKind.Quiet, icon = R.drawable.ic_search)
+        return
+    }
+    Row(Modifier.padding(start = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(otherName(info, name) ?: info.nameEn, style = Not.type.label, color = colors.ink)
+            Text(
+                listOf(info.muscles + info.secondaryMuscles, info.equipment).filter { it.isNotEmpty() }.joinToString(" · ") { it.joinToString(", ") },
+                style = Not.type.caption,
+                color = colors.inkMuted,
+            )
+            Text(listOf("wger.de", info.author, info.license).filter { it.isNotEmpty() }.distinct().joinToString(" · "), style = Not.type.caption, color = colors.inkFaint)
+        }
+        Button("Change", onLink, kind = ButtonKind.Quiet)
     }
 }
 
@@ -1385,7 +1450,6 @@ private val PinBarHeight = 64.dp
 @Composable
 private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit: (WorkoutPin) -> Unit, onUnpin: (WorkoutPin) -> Unit, modifier: Modifier) {
     if (pins.isEmpty()) return
-    val colors = Not.colors
     val haptics = LocalHapticFeedback.current
     Row(
         modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -1394,7 +1458,9 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
         pins.forEach { pin ->
             var menu by remember(pin.title) { mutableStateOf(false) }
             Box(Modifier.weight(1f, fill = false)) {
-                Row(
+                PinPill(
+                    pin.title,
+                    PinIcon.of(pin.icon),
                     Modifier
                         .pressable(
                             { onStart(pin) },
@@ -1405,17 +1471,10 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
                                 menu = true
                             },
                             onLongClickLabel = "Pin options",
-                        )
-                        .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
-                        .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(PinIcon.of(pin.icon).drawable, null, tint = colors.accentInk, size = 20.dp)
-                    Text(pin.title, style = Not.type.label, color = colors.ink, maxLines = 1)
-                }
+                        ),
+                )
                 Menu(menu, onDismiss = { menu = false }) {
-                    MenuItem("Change icon", icon = R.drawable.ic_edit, onClick = {
+                    MenuItem("Edit pin…", icon = R.drawable.ic_edit, onClick = {
                         menu = false
                         onEdit(pin)
                     })
@@ -1429,59 +1488,118 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
     }
 }
 
-/**
- * Pins workouts titled [title] with an icon, or changes the pin's. Pins go by title, so an
- * untitled workout is told to get one; with three pins already, the sheet offers to unpin one.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** A pinned workout as it floats above the tab bar; the pin sheet previews with the same one. */
 @Composable
-private fun PinSheet(title: String, pins: List<WorkoutPin>, onPick: (PinIcon) -> Unit, onUnpin: (String) -> Unit, onDismiss: () -> Unit) {
+private fun PinPill(title: String, icon: PinIcon, modifier: Modifier = Modifier) {
     val colors = Not.colors
-    val name = title.trim()
-    val current = pins.firstOrNull { it.title.trim().equals(name, ignoreCase = true) }
+    Row(
+        modifier
+            .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
+            .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon.drawable, null, tint = colors.accentInk, size = 20.dp)
+        Text(title, style = Not.type.label, color = colors.ink, maxLines = 1)
+    }
+}
+
+/** What to pin: workouts titled [title]. With none yet, the sheet asks for one and gives it to [workoutId]. */
+private data class PinTarget(val title: String, val workoutId: String? = null)
+
+/** The pin of workouts titled [title], if there is one. */
+private fun List<WorkoutPin>.of(title: String) = firstOrNull { it.title.trim().equals(title.trim(), ignoreCase = true) }
+
+private fun List<WorkoutPin>.has(title: String) = of(title) != null
+
+/**
+ * Makes or edits a pin: the row of pins as it will float above the tab bar, an icon to pick, and a
+ * button that does it. With three pinned already, tapping one gives its place to the new one.
+ */
+@Composable
+private fun PinSheet(target: PinTarget, pins: List<WorkoutPin>, viewModel: WorkoutsViewModel, onDismiss: () -> Unit) {
+    val colors = Not.colors
+    // As they were on opening: the sheet doesn't change while it slides away with the pin made.
+    val before = remember { pins }
+    val current = remember { before.of(target.title) }
+    val untitled = target.title.isBlank()
+    var name by rememberSaveable { mutableStateOf(target.title.trim()) }
+    var icon by rememberSaveable { mutableStateOf(current?.let { PinIcon.of(it.icon) } ?: PinIcon.Strength) }
+    // A name typed here may be one that's pinned already: then only its icon changes.
+    val same = before.of(name)
+    val full = same == null && before.size >= 3
+    var replaced by rememberSaveable { mutableStateOf<String?>(null) }
     Sheet(onDismiss) { close ->
-        Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 20.dp)) {
-            Text(if (current != null) "Pin “$name”" else "Pin to Workouts", style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
-            when {
-                name.isEmpty() -> Text(
-                    "Name this workout to pin it. A pin starts a copy of the latest workout with that name.",
-                    style = Not.type.body,
-                    color = colors.inkMuted,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                current == null && pins.size >= 3 -> {
-                    Text("Three pins at most. Unpin one to make room for “$name”:", style = Not.type.body, color = colors.inkMuted, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
-                    pins.forEach { pin ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(PinIcon.of(pin.icon).drawable, null, tint = colors.inkMuted, size = 20.dp)
-                            Text(pin.title, style = Not.type.body, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 14.dp))
-                            Button("Unpin", { onUnpin(pin.title) }, kind = ButtonKind.Secondary)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 26.dp).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(if (current != null) "Edit pin" else "Pin to Workouts", style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
+            if (untitled) Field(name, { name = it }, "Name this workout", filled = true, modifier = Modifier.fillMaxWidth())
+
+            Column(
+                Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(24.dp), 2.dp).padding(horizontal = 12.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    val shown = name.trim().ifEmpty { "Workout" }
+                    before.forEach { pin ->
+                        val isThis = pin.title == same?.title || (full && pin.title == replaced)
+                        val slot = Modifier.weight(1f, fill = false)
+                        if (isThis) {
+                            PinPill(shown, icon, slot)
+                        } else {
+                            PinPill(
+                                pin.title,
+                                PinIcon.of(pin.icon),
+                                if (full) slot.pressable({ replaced = pin.title }, pressedScale = 0.95f, onClickLabel = "Replace ${pin.title}").alpha(if (replaced == null) 1f else 0.5f)
+                                else slot.alpha(0.5f),
+                            )
                         }
                     }
+                    if (same == null && !full) PinPill(shown, icon, Modifier.weight(1f, fill = false))
                 }
-                else -> {
-                    Text(
-                        "Tap it on the Workouts list to start from your latest “$name”.",
-                        style = Not.type.body,
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PinIcon.entries.forEach { icon ->
-                            val chosen = current != null && PinIcon.of(current.icon) == icon
-                            Column(
-                                Modifier
-                                    .width(64.dp)
-                                    .pressable({ onPick(icon); close() }, pressedScale = 0.92f, onClickLabel = "Pin with ${icon.label}")
-                                    .clay(if (chosen) colors.clay.soft else colors.clay.raised, RoundedCornerShape(16.dp), 2.dp)
-                                    .padding(vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Icon(icon.drawable, null, tint = if (chosen) colors.accentInk else colors.ink, size = 24.dp)
-                                Text(icon.label, style = Not.type.caption, color = colors.inkMuted, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-                            }
-                        }
-                    }
+                Text(
+                    if (full) "Three pins at most. Tap one to replace it." else "One tap starts it from the last time.",
+                    style = Not.type.caption,
+                    color = colors.inkMuted,
+                )
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                PinIcon.entries.forEach { choice ->
+                    val chosen = choice == icon
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .pressable({ icon = choice }, pressedScale = 0.9f)
+                            .clay(animateClay(if (chosen) colors.clay.accent else colors.clay.raised), CircleShape, 2.dp)
+                            .semantics {
+                                contentDescription = choice.label
+                                selected = chosen
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(choice.drawable, null, tint = if (chosen) colors.onAccent else colors.inkMuted, size = 22.dp) }
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val gone = replaced?.takeIf { full }
+                Button(
+                    if (current != null) "Save" else if (gone != null) "Replace “$gone”" else "Pin",
+                    {
+                        viewModel.pin(name, icon, replacing = gone, naming = target.workoutId.takeIf { untitled })
+                        close()
+                    },
+                    Modifier.fillMaxWidth(),
+                    enabled = name.isNotBlank() && (!full || gone != null),
+                )
+                if (current != null) {
+                    Button("Unpin", {
+                        viewModel.unpin(current.title)
+                        close()
+                    }, kind = ButtonKind.Quiet)
                 }
             }
         }

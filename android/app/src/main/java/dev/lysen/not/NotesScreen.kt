@@ -1,5 +1,31 @@
 package dev.lysen.not
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import dev.lysen.not.core.MarkdownStyle
+import dev.lysen.not.core.markdownSpans
 import dev.lysen.not.ui.page
 import dev.lysen.not.ui.ButtonDepth
 import dev.lysen.not.ui.animateClay
@@ -20,8 +46,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
 
 import dev.lysen.not.core.NoteSort
 import dev.lysen.not.ui.OnTabGesture
@@ -32,7 +56,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,11 +83,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,7 +99,6 @@ import dev.lysen.not.core.NoteSummary
 import dev.lysen.not.ui.AddAction
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.CardDialog
-import dev.lysen.not.ui.Divider
 import dev.lysen.not.ui.EmptyState
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
@@ -143,7 +163,7 @@ fun NotesScreen(viewModel: NotesViewModel) {
         }
         ToastHost(
             toasts,
-            Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = LocalBottomBarHeight.current + 8.dp + if (open != null) 64.dp else 0.dp),
+            Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = LocalBottomBarHeight.current + 8.dp + if (open != null) 72.dp else 0.dp),
         )
     }
 
@@ -618,35 +638,86 @@ private fun NoteEditor(note: NoteSummary, state: NotesState, viewModel: NotesVie
         viewModel.close(note.id, typed.takeIf { it != lastSaved })
     }
 
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    // 0 with the title in view, 1 once it has gone under the bar. Read while drawing, so scrolling
+    // doesn't recompose.
+    var titleBottom by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    val collapsed = remember(density) {
+        val room = with(density) { EditorPadding.toPx() }
+        val distance = with(density) { 28.dp.toPx() }
+        derivedStateOf { ((scroll.value - room - titleBottom) / distance + 1f).coerceIn(0f, 1f) }
+    }
     Column(Modifier.fillMaxSize().morphs(note.id, page = true).page(colors)) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(R.drawable.ic_arrow_back, "Back", { viewModel.open(null) })
-            Text(
-                listOfNotNull(state.folderTitle(note.folderId), "Edited ${edited(note.updatedAt)}").joinToString(" · "),
-                style = Not.type.caption,
-                color = colors.inkFaint,
-                maxLines = 1,
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-            )
-            // Pinning moved down to the format bar's sheet; this just says so.
-            if (note.pinned) Icon(R.drawable.ic_pin, "Pinned", tint = colors.accentInk, size = 16.dp, modifier = Modifier.padding(end = 14.dp))
+            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds().padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
+                state.folders.firstOrNull { it.id == note.folderId }?.let { folder ->
+                    Row(
+                        Modifier.graphicsLayer { alpha = 1f - collapsed.value },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(R.drawable.ic_folder, null, tint = colors.inkFaint, size = 15.dp)
+                        Text(folder.title, style = Not.type.caption, color = colors.inkMuted, maxLines = 1)
+                    }
+                }
+                // The title follows itself up: it comes in from below, at the size it had, as the one in
+                // the text goes under the bar.
+                val showsTitle by remember { derivedStateOf { collapsed.value > 0f } }
+                if (showsTitle) {
+                    Text(
+                        note.title,
+                        style = Not.type.heading,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val left = 1f - collapsed.value
+                                alpha = collapsed.value
+                                translationY = left * size.height
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = 1f + 0.3f * left
+                                scaleY = scaleX
+                            }
+                            .pressable({ scope.launch { scroll.animateScrollTo(0) } }, pressedScale = 1f, onClickLabel = "Scroll to the top"),
+                    )
+                }
+            }
+            // Only while the caret or selection is on checklist items.
+            AnimatedVisibility(checklist != null, enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f)) {
+                Row(
+                    Modifier
+                        .padding(horizontal = 6.dp)
+                        .pressable({ makingTasks = true }, pressedScale = 0.95f, onClickLabel = "Make tasks of the checklist")
+                        .clay(colors.clay.soft, CircleShape, 2.dp)
+                        .heightIn(min = 36.dp)
+                        .padding(start = 10.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(R.drawable.ic_add_task, null, tint = colors.accentInk, size = 18.dp)
+                    Text("Make tasks", style = Not.type.label, color = colors.accentInk, maxLines = 1)
+                }
+            }
+            // Pinning is in the toolbar's sheet; this just says so.
+            if (note.pinned) Icon(R.drawable.ic_pin, "Pinned", tint = colors.accentInk, size = 16.dp, modifier = Modifier.padding(start = 6.dp, end = 14.dp))
         }
         MarkdownField(
             editor,
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .fadeTop(16.dp) { scroll.value.toFloat() }
+                .verticalScroll(scroll)
+                .padding(horizontal = 24.dp, vertical = EditorPadding)
                 .focusRequester(focus),
+            onTitleBottom = { titleBottom = it },
         )
         FormatBar(
             editor,
-            checklist,
-            onMakeTasks = { makingTasks = true },
             onAddImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onMore = { actions = true },
         )
@@ -664,46 +735,110 @@ private fun NoteEditor(note: NoteSummary, state: NotesState, viewModel: NotesVie
     if (moving) MoveSheet(note, state.folders, viewModel, onDismiss = { moving = false })
 }
 
-/** Formatting for the caret's line or the selection, riding above the keyboard; undo stays put at the end. */
+private val EditorPadding = 8.dp
+
+/** Fades out what scrolls past the top edge, over [height], once [scrolled] px have gone. */
+private fun Modifier.fadeTop(height: Dp, scrolled: () -> Float): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val fade = minOf(height.toPx(), scrolled())
+        if (fade > 0f) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = fade), size = Size(size.width, fade), blendMode = BlendMode.DstIn)
+    }
+
+/** What the toolbar's changing slots hold. */
+private enum class Tools { Line, Item, Words }
+
+/**
+ * The toolbar, floating above the keyboard. Its slots stay put: Aa switches the next four between
+ * what goes for lines (lists, heading, picture; nesting while on a list item) and for words (bold,
+ * italic…), which also come up when text is selected. What's on at the caret is highlighted.
+ */
 @OptIn(ExperimentalFoundationApi::class) // undoState
 @Composable
-private fun FormatBar(editor: TextFieldState, checklist: NoteChecklist?, onMakeTasks: () -> Unit, onAddImage: () -> Unit, onMore: () -> Unit) {
-    val muted = Not.colors.inkMuted
-    Column(Modifier.navigationBarsPadding().imePadding()) {
-        Divider()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Only while the caret or selection is on checklist items.
-            AnimatedVisibility(checklist != null, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
-                Row(
-                    Modifier
-                        .padding(end = 4.dp)
-                        .pressable(onMakeTasks, pressedScale = 0.95f, onClickLabel = "Make tasks of the checklist")
-                        .clay(Not.colors.clay.soft, CircleShape, 2.dp)
-                        .heightIn(min = 36.dp)
-                        .padding(start = 10.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(R.drawable.ic_add_task, null, tint = Not.colors.accentInk, size = 18.dp)
-                    Text("Make tasks", style = Not.type.label, color = Not.colors.accentInk, maxLines = 1)
+private fun FormatBar(editor: TextFieldState, onAddImage: () -> Unit, onMore: () -> Unit) {
+    val colors = Not.colors
+    val text = editor.text.toString()
+    val selection = editor.selection
+    val spans = remember(text) { markdownSpans(text) }
+    val line = remember(text, selection) { lineStart(text, selection.min) }
+    val item = remember(text, line) { listPrefix(text, line) }
+    val heading = remember(text, line) { text.startsWith("#", line) && spans.any { it.start.toInt() >= line && it.end.toInt() <= lineEnd(text, line) && it.style is MarkdownStyle.Heading } }
+    // Null follows the selection; tapping Aa says otherwise until it changes.
+    var picked by remember(selection.collapsed) { mutableStateOf<Boolean?>(null) }
+    val words = picked ?: !selection.collapsed
+    val tools = if (words) Tools.Words else if (item != null) Tools.Item else Tools.Line
+    Row(
+        Modifier
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tool("Text style", { picked = !words }, on = words) { tint -> Text("Aa", style = Not.type.bodyStrong, color = tint) }
+        AnimatedContent(
+            tools,
+            Modifier.weight(4f),
+            transitionSpec = { (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f)) togetherWith fadeOut(tween(90)) },
+            label = "tools",
+        ) { shown ->
+            Row {
+                if (shown == Tools.Words) {
+                    TextMark.entries.forEach { mark ->
+                        val (icon, label) = when (mark) {
+                            TextMark.Bold -> R.drawable.ic_format_bold to "Bold"
+                            TextMark.Italic -> R.drawable.ic_format_italic to "Italic"
+                            TextMark.Strike -> R.drawable.ic_format_strike to "Strikethrough"
+                            TextMark.Code -> R.drawable.ic_code to "Code"
+                        }
+                        IconTool(icon, label, { editor.toggle(mark) }, on = mark.around(text, spans, selection) != null)
+                    }
+                } else {
+                    IconTool(R.drawable.ic_checklist, "Checklist", { editor.toggle(ListKind.Checklist) }, on = ListKind.Checklist.matches(item))
+                    IconTool(R.drawable.ic_bullets, "Bulleted list", { editor.toggle(ListKind.Bullets) }, on = ListKind.Bullets.matches(item))
+                    if (shown == Tools.Item) {
+                        IconTool(R.drawable.ic_outdent, "Outdent", { editor.indent(deeper = false) }, enabled = item?.indent?.isNotEmpty() == true)
+                        IconTool(R.drawable.ic_indent, "Indent", { editor.indent(deeper = true) })
+                    } else {
+                        IconTool(R.drawable.ic_title, "Heading", { editor.cycleHeading() }, on = heading)
+                        IconTool(R.drawable.ic_image, "Add image", onAddImage)
+                    }
                 }
             }
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                IconButton(R.drawable.ic_checklist, "Checklist", { editor.cycleChecklist() }, tint = muted)
-                IconButton(R.drawable.ic_bullets, "Bulleted list", { editor.toggleBullet() }, tint = muted)
-                IconButton(R.drawable.ic_outdent, "Outdent", { editor.indent(deeper = false) }, tint = muted)
-                IconButton(R.drawable.ic_indent, "Indent", { editor.indent(deeper = true) }, tint = muted)
-                IconButton(R.drawable.ic_title, "Heading", { editor.cycleHeading() }, tint = muted)
-                IconButton(R.drawable.ic_format_bold, "Bold", { editor.wrap("**") }, tint = muted)
-                IconButton(R.drawable.ic_format_italic, "Italic", { editor.wrap("*") }, tint = muted)
-                IconButton(R.drawable.ic_code, "Code", { editor.wrap("`") }, tint = muted)
-                IconButton(R.drawable.ic_image, "Add image", onAddImage, tint = muted)
-            }
-            val undo = editor.undoState
-            IconButton(R.drawable.ic_undo, "Undo", { if (undo.canUndo) undo.undo() }, tint = if (undo.canUndo) muted else Not.colors.inkFaint.copy(alpha = 0.5f))
-            IconButton(R.drawable.ic_redo, "Redo", { if (undo.canRedo) undo.redo() }, tint = if (undo.canRedo) muted else Not.colors.inkFaint.copy(alpha = 0.5f))
-            IconButton(R.drawable.ic_more_vert, "Note options", onMore, tint = muted)
         }
+        Box(Modifier.padding(horizontal = 2.dp).size(1.dp, 22.dp).background(colors.line))
+        val undo = editor.undoState
+        IconTool(R.drawable.ic_undo, "Undo", { undo.undo() }, enabled = undo.canUndo)
+        IconTool(R.drawable.ic_redo, "Redo", { undo.redo() }, enabled = undo.canRedo)
+        IconTool(R.drawable.ic_more_vert, "Note options", onMore)
+    }
+}
+
+@Composable
+private fun RowScope.IconTool(icon: Int, label: String, onClick: () -> Unit, on: Boolean = false, enabled: Boolean = true) =
+    Tool(label, onClick, on, enabled) { tint -> Icon(icon, null, tint = tint) }
+
+/** One of the toolbar's equal slots; [on] while the caret's text has what it does. */
+@Composable
+private fun RowScope.Tool(label: String, onClick: () -> Unit, on: Boolean = false, enabled: Boolean = true, face: @Composable (Color) -> Unit) {
+    val colors = Not.colors
+    val soft = colors.clay.soft
+    val clay = animateClay(if (on) soft else soft.faded(0f))
+    val tint by animateColorAsState(if (on) colors.accentInk else if (enabled) colors.inkMuted else colors.inkFaint.copy(alpha = 0.45f), label = "tool")
+    Box(
+        Modifier
+            .weight(1f)
+            .height(44.dp)
+            .pressable(onClick, enabled = enabled, pressedScale = 0.88f, onClickLabel = label)
+            .semantics {
+                contentDescription = label
+                selected = on
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(38.dp).clay(clay, CircleShape, 1.5.dp), contentAlignment = Alignment.Center) { face(tint) }
     }
 }
 

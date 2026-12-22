@@ -51,6 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -252,6 +255,31 @@ fun RoundCheck(
             }
         }
     }
+}
+
+/** An on/off switch, just for show: the row it sits in takes the tap (see [switches]). */
+@Composable
+fun Switch(on: Boolean, modifier: Modifier = Modifier) {
+    val colors = Not.colors
+    val at by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium), label = "switch")
+    Box(
+        modifier.size(46.dp, 28.dp).clay(animateClay(if (on) colors.clay.accent else colors.clay.well), CircleShape, 2.dp).padding(4.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.graphicsLayer { translationX = at * 18.dp.toPx() }.size(20.dp).clay(SwitchThumb, CircleShape, 1.5.dp))
+    }
+}
+
+private val SwitchThumb = Clay(Color.White, Color(0xFFF4F6FC), light = Color.White, dark = Color(0x66808498))
+
+/** Makes a row switch something on and off, for touch and screen readers alike. */
+fun Modifier.switches(on: Boolean, onChange: (Boolean) -> Unit): Modifier = composed {
+    val haptics = LocalHapticFeedback.current
+    pressable({
+        haptics.performHapticFeedback(if (on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+        onChange(!on)
+    }, role = Role.Switch, pressedScale = 0.985f)
+        .semantics { toggleableState = ToggleableState(on) }
 }
 
 /** A small count bubble. */

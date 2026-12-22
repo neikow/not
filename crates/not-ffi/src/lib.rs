@@ -1562,6 +1562,11 @@ impl NotStore {
         Ok(self.store.pin_workout(&title, &icon)?)
     }
 
+    /// Pins workouts titled `title` in the place of the pin `old`, as one undoable change.
+    pub fn replace_pin(&self, old: String, title: String, icon: String) -> Result<(), NotError> {
+        Ok(self.store.replace_pin(&old, &title, &icon)?)
+    }
+
     pub fn unpin_workout(&self, title: String) -> Result<(), NotError> {
         Ok(self.store.unpin_workout(&title)?)
     }
@@ -1579,6 +1584,11 @@ impl NotStore {
     /// Undoable.
     pub fn delete_workout(&self, id: String) -> Result<(), NotError> {
         Ok(self.store.delete_workout(&id)?)
+    }
+
+    /// Removes a workout that was made and left as it was, skipping the trash; undoable.
+    pub fn discard_workout(&self, id: String) -> Result<(), NotError> {
+        Ok(self.store.discard_workout(&id)?)
     }
 
     pub fn add_exercise(&self, workout_id: String, name: String, sets: String) -> Result<String, NotError> {

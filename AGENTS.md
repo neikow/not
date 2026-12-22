@@ -182,6 +182,10 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   shrink when pressed (`PressedStateTest` checks).
 - Compose `OutputTransformation` paragraph styles: leave out the trailing `\n` (with it, the paragraph
   gets a second, empty line of the same height) and use `LineHeightStyle.Trim.None`.
+- The Android app icon and splash screen show the same mark: when you update the icon, update the splash
+  in the same commit. In `res/drawable/`, the icon is `ic_launcher_foreground.xml`,
+  `ic_launcher_background.xml` and `ic_launcher_monochrome.xml` (themed icons); the splash is
+  `ic_splash.xml` (also at the top of About).
 - Dev hooks — Android intent extras (pairing, demo data, pinning widgets) and Mac launch args
   (`-dataDir`, `-seedDemo`) — are behind `BuildConfig.DEBUG` / `#if DEBUG`; keep new ones there too,
   since release APKs go to a real phone.

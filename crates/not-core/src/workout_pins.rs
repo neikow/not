@@ -89,6 +89,38 @@ impl Store {
         self.transact(|| Ok(pin.insert(DELETED_AT, now_millis())?))
     }
 
+    /// Pins workouts titled `title` in the place of the pin `old`, as one undoable change: how a new
+    /// pin gets in when there are [`MAX_PINS`] already.
+    pub fn replace_pin(&self, old: &str, title: &str, icon: &str) -> Result<()> {
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return Err(Error::Invalid("Name the workout to pin it.".into()));
+        }
+        let (old_key, key) = (name_key(old), name_key(&title));
+        let live = self.live_pins();
+        // Pinned already: there's nothing to make room for.
+        if live.iter().any(|(k, _)| *k == key) {
+            return self.pin_workout(&title, icon);
+        }
+        let old_pin = live
+            .into_iter()
+            .find(|(k, _)| *k == old_key)
+            .map(|(_, m)| m)
+            .ok_or_else(|| Error::NotFound(old.to_owned()))?;
+        let position = position_of(&old_pin);
+        self.transact(|| {
+            old_pin.insert(DELETED_AT, now_millis())?;
+            let pin = self.workout_pins.ensure_mergeable_map(&key)?;
+            if pin.get(DELETED_AT).is_some() {
+                pin.delete(DELETED_AT)?;
+            }
+            pin.insert(TITLE, title.as_str())?;
+            pin.insert(ICON, icon)?;
+            pin.insert(POSITION, position)?;
+            Ok(())
+        })
+    }
+
     /// Starts a workout from a pin, on `date`: a copy of the latest session titled `title`, with
     /// its exercises and nothing ticked. When that latest session is already on `date` (started
     /// earlier today), it's that one. Returns the session's id.
