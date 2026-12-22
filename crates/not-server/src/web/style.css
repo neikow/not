@@ -178,6 +178,13 @@ div.error{padding:14px 20px;border-radius:20px;background:color-mix(in srgb,var(
 @media (max-width:520px){.row{grid-template-columns:1fr}.row>.name{padding:0}}
 @media (pointer:coarse){.chip,:is(.edit,.now) .fields input{min-height:44px}.edit .fields input[type=date]{flex:1 0 150px}}
 
+/* A smart list's form. */
+.says{margin:-6px 0 0;min-height:1.45em}
+.words{margin:0;color:var(--muted);line-height:2}
+.fields>details{flex:1 0 100%;margin:0}.fields>details>summary{margin:0;padding-block:6px}
+.other{justify-self:start}
+.side nav a.new{font-weight:400}
+
 /* Notes, habits, workouts. */
 ul.cards{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 ul.cards>li{position:relative;border-radius:16px;padding:10px 16px;min-width:0;transition:transform .16s cubic-bezier(.2,.8,.2,1)}

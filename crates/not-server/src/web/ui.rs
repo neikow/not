@@ -102,21 +102,6 @@ pub fn owner_page(
         );
     }
     side.push_str(r#"</nav><nav class="lists" aria-label="Lists" data-live="lists">"#);
-    let mut item = |id: &str, kind: &str, title: &str, count: u32| {
-        let _ = write!(
-            side,
-            r#"<a href="/l/{}"{}>{}<span>{}</span>{}</a>"#,
-            urlencode(id),
-            mark(place.list == Some(id)),
-            icon(kind),
-            esc(title),
-            if count == 0 {
-                String::new()
-            } else {
-                format!(r#"<b aria-label="{count} open">{count}</b>"#)
-            }
-        );
-    };
     let views = store.views(today).unwrap_or_default();
     for v in &views {
         // Someday is out of the way on purpose: no number asking for attention.
@@ -125,17 +110,43 @@ pub fn owner_page(
         } else {
             v.open_count
         };
-        item(&v.id, if v.built_in { &v.id } else { "filter" }, &v.title, count);
+        let kind = if v.built_in { &v.id } else { "filter" };
+        side.push_str(&list_link(place, &v.id, kind, &v.title, count));
     }
+    let _ = write!(
+        side,
+        r#"<a href="/lists/new" class="new">{}<span>New smart list</span></a>"#,
+        icon("plus")
+    );
     for tag in store.tags().unwrap_or_default() {
         let id = format!("#{}", tag.name);
         let shown = tag.open_count > 0 || place.list == Some(&id);
         if shown && !views.iter().any(|v| v.id == id) {
-            item(&id, "tag", &tag.name, tag.open_count);
+            side.push_str(&list_link(place, &id, "tag", &tag.name, tag.open_count));
         }
     }
     let _ = write!(side, "</nav>{SIGN_OUT}</aside>");
     document(title, place.section, &side, body)
+}
+
+/// A list in the sidebar, with how many open tasks it has.
+fn list_link(place: &Place, id: &str, kind: &str, title: &str, count: u32) -> String {
+    format!(
+        r#"<a href="/l/{}"{}>{}<span>{}</span>{}</a>"#,
+        urlencode(id),
+        if place.list == Some(id) {
+            r#" aria-current="page""#
+        } else {
+            ""
+        },
+        icon(kind),
+        esc(title),
+        if count == 0 {
+            String::new()
+        } else {
+            format!(r#"<b aria-label="{count} open">{count}</b>"#)
+        }
+    )
 }
 
 /// Unpairs the browser. In the sidebar, and at the end of the task lists on a phone.

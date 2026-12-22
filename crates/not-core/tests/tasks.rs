@@ -1089,3 +1089,48 @@ fn starter_tasks_show_the_basics_and_undo_in_one_step() {
         "one undo step takes them all back"
     );
 }
+
+#[test]
+fn deleted_views_come_back_and_concurrent_edits_of_one_both_stay() {
+    let (a, b) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+    let mut log = Log::default();
+    let today = Date::parse("2026-11-08").unwrap();
+    let work = a.create_view("Work", "#work").unwrap();
+    let home = a.create_view("Home", "#home").unwrap();
+    log.sync(&a);
+    log.sync(&b);
+
+    // Renamed on one, its filter changed on the other.
+    a.update_view(&work, "Office", "#work").unwrap();
+    b.update_view(&work, "Work", "#work !1").unwrap();
+    for store in [&a, &b, &a] {
+        log.sync(store);
+    }
+    for store in [&a, &b] {
+        let view = store
+            .views(today)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.id == work)
+            .unwrap();
+        assert_eq!((view.title.as_str(), view.query.as_str()), ("Office", "#work !1"));
+    }
+
+    assert_eq!(a.deleted_view_title(&work), None);
+    assert!(a.restore_view(&work).is_err(), "it isn't deleted");
+    a.delete_view(&work).unwrap();
+    log.sync(&a);
+    log.sync(&b);
+    assert_eq!(b.deleted_view_title(&work).as_deref(), Some("Office"));
+    b.restore_view(&work).unwrap();
+    log.sync(&b);
+    log.sync(&a);
+    let saved: Vec<String> = a
+        .views(today)
+        .unwrap()
+        .into_iter()
+        .filter(|v| !v.built_in)
+        .map(|v| v.id)
+        .collect();
+    assert_eq!(saved, [work, home], "back in its place");
+}

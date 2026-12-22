@@ -127,11 +127,30 @@
     $$("[data-set]").forEach(b => b.setAttribute("aria-pressed", String(field(b.dataset.set).value.toLowerCase() === b.dataset.value.toLowerCase() && !(b.dataset.set === "start" && field("someday").checked))));
     $$("[data-tag]").forEach(b => b.setAttribute("aria-pressed", String(tags().includes(b.dataset.tag))));
   };
-  const dirty = () => { const form = $(".edit"); if (form) form.dataset.dirty = "1"; chips(); };
+  const dirty = () => { const form = $(".edit"); if (form) form.dataset.dirty = "1"; chips(); preview(); };
+
+  // A smart list's form: how many tasks it shows and the name it would get, while picking.
+  let asked = 0;
+  const preview = async () => {
+    const form = $(".edit"), line = $("[data-says]"), mine = ++asked;
+    if (!line) return;
+    await wait(150);
+    if (mine !== asked) return;
+    try {
+      const r = await fetch("/lists/preview", { method: "POST", body: new URLSearchParams(new FormData(form)) });
+      const to = await r.json();
+      if (mine !== asked) return;
+      line.textContent = to.says;
+      field("title").placeholder = to.title || "Name";
+    } catch { /* Saving says what's wrong. */ }
+  };
   addEventListener("input", e => {
     if (!e.target.form?.matches(".edit")) return;
     const { name, value, checked } = e.target;
     if (name === "someday" && checked) field("start").value = field("time").value = "";
+    // "No tag" and tags rule each other out.
+    if (name === "untagged" && checked) $$(".edit [name=tag]").forEach(t => { t.checked = false; });
+    if (name === "tag" && checked) field("untagged").checked = false;
     if ((name === "start" || name === "time") && value) field("someday").checked = false;
     dirty();
   });
