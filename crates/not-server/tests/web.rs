@@ -1342,3 +1342,208 @@ async fn deleted_notes_come_back_with_undo() {
     client.sync(&phone).await.unwrap();
     assert_eq!(phone.note_body(&id).unwrap(), "Lisbon\ntram");
 }
+
+/// A habit form as sent by a browser: untouched but for `edits`; an empty value isn't sent, as an
+/// unticked box.
+fn habit_form(html: &str, edits: &[(&str, &str)]) -> String {
+    let was = value(html, "was");
+    let mut fields: std::collections::BTreeMap<String, String> = serde_json::from_str(&was).unwrap();
+    for (k, v) in edits {
+        fields.insert((*k).to_owned(), (*v).to_owned());
+    }
+    fields.retain(|_, v| !v.is_empty());
+    let mut fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    fields.push(("was", &was));
+    if html.contains(r#"name="kind""#) {
+        fields.push(("kind", "timed"));
+    }
+    form(&fields)
+}
+
+#[tokio::test]
+async fn habits_are_made_edited_and_deleted_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let c = Some(cookie.as_str());
+    let day = utc_today().to_string();
+    let habits = |phone: &Store| -> Vec<not_core::Habit> {
+        phone.habits(&day).unwrap().into_iter().map(|h| h.habit).collect()
+    };
+
+    let (_, _, html) = send(&state, get("/habits", c)).await;
+    assert!(html.contains("No habits yet") && html.contains(r#"href="/habits/new""#));
+
+    let (_, _, new) = send(&state, get("/habits/new", c)).await;
+    // What can't be a habit says why, with what was typed.
+    let no_days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map(|d| (d, ""));
+    for (edits, why) in [
+        (vec![("title", " "), ("goal", "3")], "needs a name"),
+        (vec![("title", "Run"), ("goal", "0")], "at least once"),
+        (
+            vec![("title", "Run"), ("goal", "<b>")],
+            "“&lt;b&gt;” isn&#39;t a number",
+        ),
+        (
+            [vec![("title", "Run")], no_days.to_vec()].concat(),
+            "at least one day",
+        ),
+    ] {
+        let (status, _, html) = send(&state, post("/habits/new", &habit_form(&new, &edits), c)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(html.contains(why), "{why}\n{html}");
+    }
+    let sent = habit_form(
+        &new,
+        &[("title", "Run <fast>"), ("goal", "3"), ("period", "week")],
+    );
+    let (_, location, _) = send(&state, post("/habits/new", &sent, c)).await;
+    assert_eq!(location.as_deref(), Some("/habits"));
+    client.sync(&phone).await.unwrap();
+    let run = habits(&phone).remove(0);
+    assert_eq!(
+        (run.title.as_str(), run.goal, run.period, run.timed),
+        ("Run <fast>", 3, not_core::Period::Week, None)
+    );
+
+    // Edited here and on the phone at once: both stay.
+    let page = format!("/h/{}", run.id);
+    let (_, _, html) = send(&state, get("/habits", c)).await;
+    assert!(html.contains(&format!(r#"href="{page}">Run &lt;fast&gt;</a>"#)));
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    phone
+        .update_habit(&run.id, "Jog", 3, not_core::EVERY_DAY, not_core::Period::Week)
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let sent = habit_form(&html, &[("goal", "2"), ("period", "day"), ("sun", "")]);
+    let (status, _, _) = send(&state, post(&page, &sent, c)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    client.sync(&phone).await.unwrap();
+    let jog = habits(&phone).remove(0);
+    assert_eq!(
+        (jog.title.as_str(), jog.goal, jog.period, jog.days),
+        ("Jog", 2, not_core::Period::Day, 0b011_1111)
+    );
+
+    // Deleted, and back with Undo, twice.
+    let (_, location, _) = send(&state, post(&format!("{page}/delete"), "", c)).await;
+    client.sync(&phone).await.unwrap();
+    assert!(habits(&phone).is_empty());
+    let (_, _, html) = send(&state, get(&location.unwrap(), c)).await;
+    assert!(html.contains("“Jog” deleted") && html.contains(&format!("{page}/restore")));
+    let (status, _, _) = send(&state, get(&page, c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for _ in 0..2 {
+        let (status, _, _) = send(&state, post(&format!("{page}/restore"), "", c)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(habits(&phone).len(), 1);
+
+    // Signed out, nothing opens or changes.
+    for request in [
+        get("/habits/new", None),
+        post("/habits/new", "title=x", None),
+        get(&page, None),
+        post(&page, "title=x", None),
+        post(&format!("{page}/switch"), "ago=0", None),
+        post(&format!("{page}/delete"), "", None),
+        post(&format!("{page}/restore"), "", None),
+    ] {
+        let (_, location, _) = send(&state, request).await;
+        assert_eq!(location.as_deref(), Some("/login"));
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(habits(&phone)[0].title, "Jog");
+}
+
+#[tokio::test]
+async fn timed_habits_are_made_and_switched_now_or_a_while_ago() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let c = Some(cookie.as_str());
+    let (_, _, new) = send(&state, get("/habits/new?kind=timed", c)).await;
+    let sent = habit_form(
+        &new,
+        &[
+            ("title", "Retainer"),
+            ("aim", "off"),
+            ("hours", "2"),
+            ("minutes", "30"),
+            ("usual", "on"),
+            ("nudge", "45"),
+        ],
+    );
+    send(&state, post("/habits/new", &sent, c)).await;
+    client.sync(&phone).await.unwrap();
+    let habit = phone.habits(&utc_today().to_string()).unwrap().remove(0).habit;
+    assert_eq!(
+        (habit.goal, habit.timed),
+        (
+            150,
+            Some(not_core::TimedRule {
+                at_most_off: true,
+                usual_on: true,
+                nudge_minutes: 45
+            })
+        )
+    );
+    let page = format!("/h/{}", habit.id);
+    let switch = format!("{page}/switch");
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    };
+    // Its last switch: minutes ago, and which way.
+    let last = |phone: &Store| {
+        let switches = phone.habit_switches(&habit.id).unwrap();
+        let (at, on) = *switches.last().unwrap();
+        (switches.len(), (now() - at) / 60_000, on)
+    };
+    let (_, _, html) = send(&state, get("/habits", c)).await;
+    assert!(html.contains("Not started") && html.contains("Start Retainer"));
+
+    for (sent, expected) in [
+        ("on=on&ago=60", (1, 60, true)),
+        // Said twice, or from a page left open: nothing more happens.
+        ("on=on&ago=0", (1, 60, true)),
+        ("on=&ago=15", (2, 15, false)),
+        // No: half an hour ago. No: five minutes.
+        ("on=&ago=30", (2, 30, false)),
+        ("on=&ago=5", (2, 5, false)),
+        // Not times: nothing changes.
+        ("on=on&ago=-5", (2, 5, false)),
+        ("on=on&ago=99999", (2, 5, false)),
+        ("on=on&at=", (2, 5, false)),
+        ("on=on&at=25%3A00", (2, 5, false)),
+        ("on=on&ago=0", (3, 0, true)),
+    ] {
+        let (_, location, _) = send(&state, post(&switch, &format!("{sent}&back={page}"), c)).await;
+        assert_eq!(location.as_deref(), Some(page.as_str()));
+        client.sync(&phone).await.unwrap();
+        assert_eq!(last(&phone), expected, "{sent}");
+    }
+
+    // A clock time is the visitor's, two hours east of UTC here, and never in the future.
+    let local = now() / 60_000 + 120;
+    let abroad = format!("{cookie}; not_tzo=-120");
+    for (minutes_ago, expected) in [(10, 10), (-10, 24 * 60 - 10)] {
+        let at = (local - minutes_ago).rem_euclid(24 * 60);
+        let sent = format!("on=&at={:02}%3A{:02}", at / 60, at % 60);
+        send(&state, post(&switch, &sent, Some(&abroad))).await;
+        client.sync(&phone).await.unwrap();
+        let (_, ago, on) = last(&phone);
+        assert!((ago - expected).abs() <= 1 && !on, "{sent}: {ago}");
+    }
+
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(html.contains("Paused since") && html.contains("Resume") && html.contains("over"));
+    // Switches say which way; the check-in's toggle isn't for these, nor the other way round.
+    let (status, _, _) = send(&state, post(&format!("{page}/toggle"), "", c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let count = phone.create_habit("Stretch", 1, not_core::EVERY_DAY).unwrap();
+    client.sync(&phone).await.unwrap();
+    let (status, _, _) = send(&state, post(&format!("/h/{count}/switch"), "on=on&ago=0", c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

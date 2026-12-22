@@ -52,7 +52,7 @@
       if (part.dataset.live === "lists") { count(part, next); continue; }
       const before = new Map([...movable(part)].map(([k, el]) => [k, el.getBoundingClientRect().top]));
       const focus = part.contains(document.activeElement) && document.activeElement;
-      const form = focus && focus.form?.getAttribute("action"), name = focus && focus.name;
+      const form = focus && focus.form?.getAttribute("action");
       const typed = $(".add input[name=text]", part)?.value, open = !!$("details", part)?.open;
       // Rows that didn't change stay the same elements, so what's under the pointer keeps its state.
       const rows = new Map($$("li", part).map(li => [li.outerHTML, li]));
@@ -63,8 +63,9 @@
       if (open) $("details", part)?.setAttribute("open", "");
       slide(part, before);
       if (form) {
-        const same = $$("form", part).find(f => f.getAttribute("action") === form);
-        (name ? same?.elements[name] : $("button", same))?.focus({ preventScroll: true });
+        const named = $$("form", part).filter(f => f.getAttribute("action") === form)
+          .flatMap(f => [...f.elements]).filter(el => el.name === focus.name && el.type !== "hidden");
+        (named.find(el => el.value === focus.value) || named[0])?.focus({ preventScroll: true });
       }
     }
     chips();
@@ -83,6 +84,7 @@
     if (!form.matches("[data-quick]")) return;
     e.preventDefault();
     const body = new URLSearchParams(new FormData(form));
+    if (e.submitter?.name) body.set(e.submitter.name, e.submitter.value);
     const input = $("input[name=text]", form), text = input?.value;
     const check = $(".check", form) || (form.id ? $(`.check[form="${form.id}"]`) : null);
     const was = check?.classList.contains("on"), look = check?.className, part = check?.style.getPropertyValue("--p");

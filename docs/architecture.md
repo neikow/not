@@ -187,8 +187,10 @@ delete that can be undone. Saving writes only the fields edited on that page, so
 changed meanwhile stays; notes changed in both places are shown before anything is replaced. Notes
 can be written, moved between folders, pinned and deleted with undo (`web/note.rs`); a note edited on
 another device meanwhile is merged when the edits are in different places (`merge_bodies`), otherwise
-the page shows the other version first. Folders and images are made in the apps. Habits can be checked
-in; workouts are read-only for now. Guests of a shared list never reach the task and note pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
+the page shows the other version first. Folders and images are made in the apps. Habits are
+made, edited, checked in and deleted (`web/habit.rs`); timed ones are switched, now or as of a while ago,
+by the visitor's clock. A switch says which way it goes, so a stale page can't flip one back. Workouts are
+read-only for now. Guests of a shared list never reach these pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
 everything works without it.
 
 ## Roadmap
