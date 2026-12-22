@@ -31,7 +31,6 @@ apple/           SwiftUI macOS app (xcodegen `project.yml`) + `NotCore` SwiftPM 
 android/         Compose app; later Glance widgets, QS tile, share target
 scripts/         build-apple.sh (xcframework + Swift bindings), build-android.sh (cargo-ndk + Kotlin bindings)
 raycast/         (planned) Raycast extension (TypeScript)
-web/             (planned) light web companion (TypeScript + core compiled to wasm)
 ```
 
 ```
@@ -182,8 +181,12 @@ never moves backwards, so a worker and live sync running at once are harmless.
 
 ## Web companion
 
-Light: view, search, quick edits, quick add. Same sync protocol; runs `not-core` compiled to wasm with
-an IndexedDB cache. Online-first; no parity goal.
+Plain HTML pages rendered by the server from its replica (ADR 0009); online only. Tasks can be added
+(quick add), ticked and searched, and each has a page to edit all of it, with its subtasks and a
+delete that can be undone. Saving writes only the fields edited on that page, so what another device
+changed meanwhile stays; notes changed in both places are shown before anything is replaced. Habits
+can be checked in; notes and workouts are read-only for now. Guests of a shared list never reach the
+task pages.
 
 ## Roadmap
 

@@ -7,6 +7,8 @@
 //! - `/s/<token>`: one view (smart list, ADR 0014), for anyone with the link; the owner chose
 //!   read-only or edit.
 //!
+//! A task's own page is in `web/task.rs`.
+//!
 //! Plain HTML forms; scripts only report the browser's UTC offset, so dates typed in
 //! ("tomorrow") mean the visitor's tomorrow, and keep shared lists live over a WebSocket
 //! (`/s/<token>/live`), so a guest sees ticks and adds from the apps and other guests as they
@@ -28,6 +30,10 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod task;
+
+use task::{deleted_banner, task_href};
+
 const SESSION_COOKIE: &str = "not_session";
 const OFFSET_COOKIE: &str = "not_tzo";
 
@@ -39,6 +45,7 @@ pub fn routes() -> Router<AppState> {
         .route("/l/{list}", get(list_page))
         .route("/l/{list}/add", post(add_task))
         .route("/t/{task}/toggle", post(toggle_task))
+        .merge(task::routes())
         .route("/search", get(search_page))
         .route("/habits", get(habits_page))
         .route("/h/{habit}/toggle", post(toggle_habit))
@@ -139,10 +146,17 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     response
 }
 
+/// Set right after deleting a task, on the page that offers to undo it.
+#[derive(Deserialize)]
+struct AfterDelete {
+    deleted: Option<String>,
+}
+
 async fn list_page(
     State(state): State<AppState>,
     headers: HeaderMap,
     UrlPath(list): UrlPath<String>,
+    Query(after): Query<AfterDelete>,
 ) -> Response {
     if signed_in(&state, &headers).is_none() {
         return Redirect::to("/login").into_response();
@@ -189,7 +203,10 @@ async fn list_page(
     lists.push_str("</nav>");
 
     let here = format!("/l/{}", urlencode(&list));
-    let mut body = format!(r#"{lists}<main><h1>{}</h1>"#, esc(&title));
+    let undo = after
+        .deleted
+        .map_or_else(String::new, |id| deleted_banner(&store, &id, &here));
+    let mut body = format!(r#"{lists}<main>{undo}<h1>{}</h1>"#, esc(&title));
     let placeholder = match list.as_str() {
         TODAY => "New task for today",
         UPCOMING => "New task — say when, like “fri”",
@@ -205,10 +222,10 @@ async fn list_page(
         // By day, as in the apps; subtasks stay with their task.
         for (label, group) in by_day(&rows, today) {
             let _ = write!(body, r#"<h2 class="day">{}</h2>"#, esc(&label));
-            body.push_str(&task_rows(today, group, toggle, &here, true));
+            body.push_str(&task_rows(today, group, toggle, &here, Access::Owner));
         }
     } else {
-        body.push_str(&task_rows(today, &rows, toggle, &here, true));
+        body.push_str(&task_rows(today, &rows, toggle, &here, Access::Owner));
     }
     if rows.is_empty() {
         // What the list will hold once their day comes.
@@ -227,7 +244,7 @@ async fn list_page(
                     subtasks_done: 0,
                 })
                 .collect();
-            body.push_str(&task_rows(today, &later, toggle, &here, true));
+            body.push_str(&task_rows(today, &later, toggle, &here, Access::Owner));
         }
     }
     if !completed.is_empty() {
@@ -236,7 +253,7 @@ async fn list_page(
             r#"<details><summary>Completed {}</summary>"#,
             completed.iter().filter(|r| r.depth == 0).count()
         );
-        body.push_str(&task_rows(today, &completed, toggle, &here, true));
+        body.push_str(&task_rows(today, &completed, toggle, &here, Access::Owner));
         body.push_str("</details>");
     }
     body.push_str(r#"<form method="post" action="/logout" class="signout"><button class="quiet">Sign out this browser</button></form></main>"#);
@@ -293,6 +310,7 @@ fn sections(current: &str) -> String {
 struct SearchQuery {
     #[serde(default)]
     q: String,
+    deleted: Option<String>,
 }
 
 async fn search_page(
@@ -308,8 +326,12 @@ async fn search_page(
     };
     let today = today(&headers);
     let q = query.q.trim();
+    let back = format!("/search?q={}", urlencode(q));
+    let undo = query
+        .deleted
+        .map_or_else(String::new, |id| deleted_banner(&store, &id, &back));
     let mut body = format!(
-        r#"<main><h1>Search</h1><form action="/search" class="add"><input name="q" type="search" value="{}" placeholder="Words from a title, notes or #tag" autofocus><button aria-label="Search">→</button></form>"#,
+        r#"<main>{undo}<h1>Search</h1><form action="/search" class="add"><input name="q" type="search" value="{}" placeholder="Words from a title, notes or #tag" autofocus><button aria-label="Search">→</button></form>"#,
         esc(q)
     );
     if !q.is_empty() {
@@ -330,13 +352,12 @@ async fn search_page(
                     subtasks_done: 0,
                 })
                 .collect();
-            let back = format!("/search?q={}", urlencode(q));
             body.push_str(&task_rows(
                 today,
                 &rows,
                 |t| format!("/t/{}/toggle", esc(&t.id)),
-                &esc(&back),
-                true,
+                &back,
+                Access::Owner,
             ));
         }
     }
@@ -712,7 +733,12 @@ fn shared_view(
         .map_err(SharedError::Core)?;
     let here = format!("/s/{}", esc(token));
     let toggle = |t: &Task| format!("{here}/t/{}/toggle", esc(&t.id));
-    let mut tasks = task_rows(today, &outline.open, toggle, &here, share.can_edit);
+    let access = if share.can_edit {
+        Access::Tick
+    } else {
+        Access::Read
+    };
+    let mut tasks = task_rows(today, &outline.open, toggle, &here, access);
     if outline.open.is_empty() {
         tasks.push_str(r#"<p class="empty">All done.</p>"#);
     }
@@ -722,13 +748,7 @@ fn shared_view(
             r#"<details><summary>Done {}</summary>"#,
             outline.completed.iter().filter(|r| r.depth == 0).count()
         );
-        tasks.push_str(&task_rows(
-            today,
-            &outline.completed,
-            toggle,
-            &here,
-            share.can_edit,
-        ));
+        tasks.push_str(&task_rows(today, &outline.completed, toggle, &here, access));
         tasks.push_str("</details>");
     }
     Ok(SharedView { title, tasks })
@@ -870,6 +890,16 @@ fn toggle(store: &not_core::Store, id: &str, today: Date) -> not_core::Result<()
     store.set_completed(id, task.completed_at.is_none(), today)
 }
 
+/// What whoever sees the rows may do with them.
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Read,
+    /// Tick off: a guest with an edit link.
+    Tick,
+    /// Open each task's page too.
+    Owner,
+}
+
 /// Rows with a tick button each (a form, so no script), titles, dates, deadline, tags and
 /// subtask progress.
 fn task_rows(
@@ -877,7 +907,7 @@ fn task_rows(
     rows: &[OutlineRow],
     action: impl Fn(&Task) -> String,
     back: &str,
-    can_edit: bool,
+    access: Access,
 ) -> String {
     let mut out = String::from(r#"<ul class="tasks">"#);
     for row in rows {
@@ -904,11 +934,11 @@ fn task_rows(
             meta.push(format!("{}/{}", row.subtasks_done, row.subtasks));
         }
         meta.extend(t.tags.iter().map(|tag| format!("#{tag}")));
-        let check = if can_edit {
+        let check = if access != Access::Read {
             format!(
                 r#"<form method="post" action="{}"><input type="hidden" name="back" value="{}"><button class="check{}" aria-label="{} {}"></button></form>"#,
                 action(t),
-                back,
+                esc(back),
                 if done { " on" } else { "" },
                 if done { "Reopen" } else { "Complete" },
                 esc(&t.title)
@@ -919,9 +949,18 @@ fn task_rows(
                 if done { " on" } else { "" }
             )
         };
+        let title = if access == Access::Owner {
+            format!(
+                r#"<a class="title" href="{}">{}</a>"#,
+                esc(&task_href(&t.id, back)),
+                esc(&t.title)
+            )
+        } else {
+            format!(r#"<span class="title">{}</span>"#, esc(&t.title))
+        };
         let _ = write!(
             out,
-            r#"<li class="{}{}" style="--depth:{}">{check}<div><span class="title">{}</span>{}{}</div></li>"#,
+            r#"<li class="{}{}" style="--depth:{}">{check}<div>{title}{}{}</div></li>"#,
             if done { "done" } else { "" },
             match t.priority {
                 3 => " p3",
@@ -930,7 +969,6 @@ fn task_rows(
                 _ => "",
             },
             row.depth,
-            esc(&t.title),
             if meta.is_empty() {
                 String::new()
             } else {
@@ -1028,7 +1066,7 @@ fn page(title: &str, nav: Option<&str>, body: &str) -> Html<String> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{} · not</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?{}">
 <script>document.cookie="{OFFSET_COOKIE}="+new Date().getTimezoneOffset()+"; path=/; SameSite=Lax; max-age=31536000"</script>
 </head>
 <body>
@@ -1037,6 +1075,7 @@ fn page(title: &str, nav: Option<&str>, body: &str) -> Html<String> {
 </body>
 </html>"#,
         esc(title),
+        *STYLE_VERSION,
         nav.map_or(String::new(), |n| format!("<nav>{n}</nav>"))
     ))
 }
@@ -1050,6 +1089,14 @@ async fn stylesheet() -> impl IntoResponse {
         STYLE,
     )
 }
+
+/// In the stylesheet's address, so a new version isn't hidden by a cached one.
+static STYLE_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    STYLE.hash(&mut hasher);
+    format!("{:x}", hasher.finish())
+});
 
 const STYLE: &str = r#":root{--bg:#f6f7f9;--surface:#fff;--ink:#1d2030;--muted:#5d6275;--faint:#9aa0b2;--line:#e4e6ec;--accent:#8be9a8;--accent-ink:#1d7a45;--danger:#d9534f;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#1a1c28;--surface:#23263a;--ink:#eef0f6;--muted:#a3a8bb;--faint:#6d7288;--line:#33374d;--accent:#8be9a8;--accent-ink:#8be9a8}}
@@ -1082,6 +1129,15 @@ h2.day{margin:1.25rem 0 .25rem}
 ul.habits li{align-items:center}ul.habits li div{flex:1}.week{display:flex;gap:4px}.week i{width:8px;height:8px;border-radius:50%;background:var(--line)}.week i.on{background:var(--accent-ink)}
 ul.notes .card{display:flex;flex-direction:column;padding:12px 16px;border-radius:16px;background:var(--surface)}.when{font-weight:400;color:var(--faint);font-size:.9rem;margin-left:6px}
 @media (max-width:520px){nav .search{flex-basis:100%;margin-left:0}nav{flex-wrap:wrap}}
+a.title{color:inherit;text-decoration:none}a.title:hover{text-decoration:underline}main a{color:var(--accent-ink)}main ul a{color:inherit}
+textarea,select{font:inherit;width:100%;padding:12px 16px;border-radius:18px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}textarea{resize:vertical;display:block}
+select{appearance:none;border-radius:999px;padding-right:40px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-size:6px 6px;background-position:right 24px center,right 18px center;background-repeat:no-repeat}textarea:focus,select:focus{outline:2px solid var(--accent);border-color:transparent}
+.edit{display:grid;gap:14px}.edit label{display:grid;gap:4px;color:var(--muted);font-size:.9rem;min-width:0}.edit input,.edit select,.edit textarea{font-size:1rem;min-width:0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.edit .tick{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:1rem}.tick input{width:20px;height:20px;accent-color:var(--accent);margin:0}
+.up{margin:0 0 12px}.up a{text-decoration:none}.under button.quiet{padding:0 0 0 8px;color:var(--accent-ink)}
+.error pre{white-space:pre-wrap;background:var(--surface);color:var(--ink);padding:10px 14px;border-radius:12px;font:inherit}div.error{margin-bottom:14px}
+.undo{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:4px 16px;margin-bottom:12px}.undo span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.undo button.quiet{color:var(--accent-ink);font-weight:600}
+form.add{margin-top:12px}.delete{margin-top:24px}button.quiet.danger{color:var(--danger)}
 .signout{margin-top:32px}code{background:var(--surface);padding:1px 6px;border-radius:6px}
 "#;
 
@@ -1099,6 +1155,15 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(k, _)| *k == name)
         .map(|(_, v)| v.to_owned())
+}
+
+/// The replica, for the signed-in owner; otherwise what to answer instead.
+#[allow(clippy::result_large_err)]
+fn owner_store(state: &AppState, headers: &HeaderMap) -> Result<std::sync::Arc<not_core::Store>, Response> {
+    if signed_in(state, headers).is_none() {
+        return Err(Redirect::to("/login").into_response());
+    }
+    state.replica(true).ok_or_else(unavailable)
 }
 
 /// The visitor's today, from the UTC offset their browser reported (UTC until it has).
@@ -1126,7 +1191,9 @@ fn is_https(headers: &HeaderMap) -> bool {
 
 /// Only our own paths: never an open redirect.
 fn safe_back<'a>(back: &'a str, fallback: &'a str) -> &'a str {
-    if back.starts_with('/') && !back.starts_with("//") {
+    // Browsers read a backslash as a slash, and drop control characters.
+    let plain = !back.contains(|c: char| c == '\\' || c.is_control());
+    if back.starts_with('/') && !back.starts_with("//") && plain {
         back
     } else {
         fallback

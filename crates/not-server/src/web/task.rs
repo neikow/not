@@ -1,0 +1,492 @@
+//! A task's own page: everything about it in one form, its subtasks, and Delete (with Undo).
+
+use super::*;
+use not_core::{Repeat, Schedule, Store};
+use serde::Serialize;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/t/{task}", get(task_page).post(save_task))
+        .route("/t/{task}/add", post(add_subtask))
+        .route("/t/{task}/out", post(move_out))
+        .route("/t/{task}/delete", post(delete_task))
+        .route("/t/{task}/restore", post(restore_task))
+}
+
+/// What the form holds, as typed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Fields {
+    title: String,
+    /// `YYYY-MM-DD`, or empty.
+    start: String,
+    /// `HH:MM`, or empty.
+    time: String,
+    deadline: String,
+    /// "on" when ticked.
+    someday: String,
+    /// In quick add's words ("every 2 weeks"), or the rule's own label while untouched.
+    repeat: String,
+    priority: String,
+    tags: String,
+    notes: String,
+}
+
+impl Fields {
+    fn of(task: &Task) -> Self {
+        Fields {
+            title: task.title.clone(),
+            start: task.start.clone().unwrap_or_default(),
+            time: task
+                .time
+                .map_or_else(String::new, |t| format!("{:02}:{:02}", t / 60, t % 60)),
+            deadline: task.deadline.clone().unwrap_or_default(),
+            someday: if task.someday { "on".into() } else { String::new() },
+            repeat: rule(task).map_or_else(String::new, |r| r.label()),
+            priority: task.priority.to_string(),
+            tags: task
+                .tags
+                .iter()
+                .map(|t| format!("#{t}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            notes: lf(&task.notes),
+        }
+    }
+}
+
+/// Browsers send a text box's lines with CRLF.
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+fn rule(task: &Task) -> Option<Repeat> {
+    task.repeat.as_deref().and_then(|r| Repeat::parse_rrule(r).ok())
+}
+
+#[derive(Deserialize)]
+struct SaveForm {
+    #[serde(flatten)]
+    fields: Fields,
+    /// The fields as the page showed them (JSON): only what differs from them was edited here, so
+    /// what another device changed meanwhile stays.
+    #[serde(default)]
+    was: String,
+    #[serde(default)]
+    back: String,
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    #[serde(default)]
+    back: String,
+    deleted: Option<String>,
+}
+
+async fn task_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let Ok(task) = store.task_by_id(&id) else {
+        return not_found();
+    };
+    let shown = Fields::of(&task);
+    let mut undo = String::new();
+    if let Some(deleted) = &query.deleted {
+        undo = deleted_banner(&store, deleted, &task_href(&id, &query.back));
+    }
+    task_html(&store, &task, &shown, &shown, &undo, &query.back, today(&headers)).into_response()
+}
+
+/// The page, with `typed` in the form; `was` is what counts as unedited.
+fn task_html(
+    store: &Store,
+    task: &Task,
+    typed: &Fields,
+    was: &Fields,
+    message: &str,
+    back: &str,
+    today: Date,
+) -> Html<String> {
+    let id = esc(&task.id);
+    let back = safe_back(back, "/");
+    let here = task_href(&task.id, back);
+    let mut body = format!(
+        r#"<main><p class="up"><a href="{}">← Back</a></p>{message}"#,
+        esc(back)
+    );
+    let parent = task.parent_id.as_deref().and_then(|p| store.task_by_id(p).ok());
+    if let Some(parent) = &parent {
+        let _ = write!(
+            body,
+            r#"<p class="muted under">Under <a href="{}">{}</a> <button class="quiet" form="out">Move out</button></p>"#,
+            esc(&task_href(&parent.id, back)),
+            esc(&parent.title)
+        );
+    }
+    let priorities: String = [("0", "None"), ("1", "Low"), ("2", "Medium"), ("3", "High")]
+        .iter()
+        .map(|(value, label)| {
+            let on = if typed.priority == *value { " selected" } else { "" };
+            format!(r#"<option value="{value}"{on}>{label}</option>"#)
+        })
+        .collect();
+    let _ = write!(
+        body,
+        r##"<form method="post" action="/t/{id}" class="edit">
+<input type="hidden" name="back" value="{back}"><input type="hidden" name="was" value="{was}">
+<label>Title<input name="title" value="{title}" required></label>
+<div class="pair"><label>Start<input type="date" name="start" value="{start}"></label><label>Time<input type="time" name="time" value="{time}"></label></div>
+<div class="pair"><label>Deadline<input type="date" name="deadline" value="{deadline}"></label><label>Priority<select name="priority">{priorities}</select></label></div>
+<label>Repeat<input name="repeat" value="{repeat}" placeholder="every mon, every 2 weeks, every month after done"></label>
+<label class="tick"><input type="checkbox" name="someday"{someday}> Someday, without a date</label>
+<label>Tags<input name="tags" value="{tags}" placeholder="#home #errands" autocapitalize="none"></label>
+<label>Notes<textarea name="notes" rows="6">
+{notes}</textarea></label>
+<button>Save</button>
+</form>"##,
+        back = esc(back),
+        was = esc(&serde_json::to_string(was).unwrap_or_default()),
+        title = esc(&typed.title),
+        start = esc(&typed.start),
+        time = esc(&typed.time),
+        deadline = esc(&typed.deadline),
+        repeat = esc(&typed.repeat),
+        someday = if typed.someday.is_empty() { "" } else { " checked" },
+        tags = esc(&typed.tags),
+        notes = esc(&typed.notes),
+    );
+
+    let mut rows = Vec::new();
+    subtask_rows(store, &task.id, 0, task.completed_at.is_some(), &mut rows);
+    body.push_str("<h2>Subtasks</h2>");
+    if !rows.is_empty() {
+        body.push_str(&task_rows(
+            today,
+            &rows,
+            |t| format!("/t/{}/toggle", esc(&t.id)),
+            &here,
+            Access::Owner,
+        ));
+    }
+    let _ = write!(
+        body,
+        r#"<form method="post" action="/t/{id}/add" class="add"><input type="hidden" name="back" value="{back}"><input name="text" placeholder="New subtask" aria-label="New subtask" required><button aria-label="Add">+</button></form>
+<form method="post" action="/t/{id}/out" id="out"><input type="hidden" name="back" value="{here}"></form>
+<form method="post" action="/t/{id}/delete" class="delete"><input type="hidden" name="back" value="{after}"><button class="quiet danger">Delete task</button></form></main>"#,
+        back = esc(back),
+        here = esc(&here),
+        // This page is gone after that: up to the task it was under, or back to the list.
+        after = esc(&parent
+            .as_ref()
+            .map_or_else(|| back.to_owned(), |p| task_href(&p.id, back))),
+    );
+    page(&task.title, Some(&sections("tasks")), &body)
+}
+
+/// All the subtasks under `id`, at any depth, in order.
+fn subtask_rows(store: &Store, id: &str, depth: u32, done: bool, out: &mut Vec<OutlineRow>) {
+    for task in store.subtasks(id).unwrap_or_default() {
+        let below = store.subtasks(&task.id).unwrap_or_default();
+        let done = done || task.completed_at.is_some();
+        let child = task.id.clone();
+        out.push(OutlineRow {
+            task,
+            depth,
+            done,
+            subtasks: below.len() as u32,
+            subtasks_done: below.iter().filter(|t| t.completed_at.is_some()).count() as u32,
+        });
+        subtask_rows(store, &child, depth + 1, done, out);
+    }
+}
+
+async fn save_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<SaveForm>,
+) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let Ok(task) = store.task_by_id(&id) else {
+        return not_found();
+    };
+    let today = today(&headers);
+    let now = Fields::of(&task);
+    let was: Fields = serde_json::from_str(&form.was).unwrap_or_else(|_| now.clone());
+    let mut typed = form.fields;
+    typed.notes = lf(&typed.notes);
+
+    // Nothing is written unless all of it can be; what was typed stays in the form.
+    let refuse = |message: &str, was: &Fields| {
+        let message = format!(r#"<div class="error" role="alert">{message}</div>"#);
+        let html = task_html(&store, &task, &typed, was, &message, &form.back, today);
+        (StatusCode::BAD_REQUEST, html).into_response()
+    };
+    if typed.title.trim().is_empty() {
+        return refuse("A task needs a title.", &was);
+    }
+    let schedule = match schedule(&store, &task, &typed, &was, today) {
+        Ok(schedule) => schedule,
+        Err(message) => return refuse(&esc(&message), &was),
+    };
+    let Some(priority) = typed.priority.parse::<u8>().ok().filter(|p| *p <= 3) else {
+        return refuse(&esc(&format!("“{}” isn't a priority.", typed.priority)), &was);
+    };
+    if typed.notes != was.notes && now.notes != was.notes && now.notes != typed.notes {
+        // The notes are saved as a whole: don't drop what was written elsewhere unseen.
+        let message = format!(
+            "These notes changed on another device while you were editing. They now say:<pre>{}</pre>Saving again replaces that with yours below.",
+            esc(&now.notes)
+        );
+        let seen = Fields {
+            notes: now.notes.clone(),
+            ..was.clone()
+        };
+        return refuse(&message, &seen);
+    }
+
+    let saved = (|| -> not_core::Result<()> {
+        if typed.title != was.title {
+            store.rename(&id, &typed.title)?;
+        }
+        if let Some(schedule) = &schedule {
+            store.set_schedule(&id, schedule)?;
+        }
+        if typed.priority != was.priority {
+            store.set_priority(&id, priority)?;
+        }
+        if typed.tags != was.tags {
+            store.set_tags(
+                &id,
+                &edited_tags(&task.tags, &tags(&was.tags), &tags(&typed.tags)),
+            )?;
+        }
+        if typed.notes != was.notes {
+            store.set_notes(&id, &typed.notes)?;
+        }
+        Ok(())
+    })();
+    state.publish_replica();
+    match saved {
+        Ok(()) => Redirect::to(safe_back(&form.back, "/")).into_response(),
+        Err(e) => core_error(e),
+    }
+}
+
+/// The task's schedule with what was edited here changed; `None` when nothing was.
+fn schedule(
+    store: &Store,
+    task: &Task,
+    typed: &Fields,
+    was: &Fields,
+    today: Date,
+) -> Result<Option<Schedule>, String> {
+    let date = |text: &str| match text.trim() {
+        "" => Ok(None),
+        text => Date::parse(text)
+            .map(Some)
+            .map_err(|_| format!("“{text}” isn't a date.")),
+    };
+    let stored = |text: &Option<String>| text.as_deref().and_then(|d| Date::parse(d).ok());
+    let current = Schedule {
+        start: stored(&task.start),
+        time: task.time,
+        deadline: stored(&task.deadline),
+        someday: task.someday,
+        repeat: rule(task),
+    };
+    let mut next = current;
+    if typed.start != was.start {
+        next.start = date(&typed.start)?;
+    }
+    if typed.deadline != was.deadline {
+        next.deadline = date(&typed.deadline)?;
+    }
+    if typed.time != was.time {
+        next.time = match typed.time.trim() {
+            "" => None,
+            text => Some(minutes(text).ok_or_else(|| format!("“{text}” isn't a time."))?),
+        };
+    }
+    if typed.someday != was.someday {
+        next.someday = !typed.someday.is_empty();
+        // Parked: its day goes, unless one was just picked.
+        if next.someday && typed.start == was.start {
+            next.start = None;
+            next.time = None;
+        }
+    }
+    if typed.repeat != was.repeat {
+        next.repeat = match typed.repeat.trim() {
+            "" => None,
+            text => {
+                let parsed = store.parse_task(text, today, &[]).schedule;
+                let repeat = parsed
+                    .repeat
+                    .ok_or_else(|| format!("“{text}” isn't a repeat. Try “every mon” or “every 2 weeks”."))?;
+                // It counts from a date: without one, from its first day.
+                if next.anchor().is_none() {
+                    next.start = Some(parsed.start.unwrap_or(today));
+                }
+                Some(repeat)
+            }
+        };
+    }
+    // A time alone means today.
+    if next.time.is_some() && next.start.is_none() && typed.time != was.time {
+        next.start = Some(today);
+    }
+    if next.start.is_some() {
+        next.someday = false;
+    }
+    Ok((next != current).then_some(next))
+}
+
+/// "09:30" (some browsers add seconds) → minutes after midnight.
+fn minutes(text: &str) -> Option<u32> {
+    let mut parts = text.split(':');
+    let hours: u32 = parts.next()?.parse().ok()?;
+    let minutes: u32 = parts.next()?.parse().ok()?;
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
+
+fn tags(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || c == ',')
+        .map(not_core::normalize_tag)
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// The tags the task has now, with those added and removed here.
+fn edited_tags(now: &[String], was: &[String], typed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = now
+        .iter()
+        .filter(|t| !was.contains(t) || typed.contains(t))
+        .cloned()
+        .collect();
+    out.extend(typed.iter().filter(|t| !was.contains(t)).cloned());
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[derive(Deserialize)]
+struct SubtaskForm {
+    text: String,
+    #[serde(default)]
+    back: String,
+}
+
+async fn add_subtask(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<SubtaskForm>,
+) -> Response {
+    change(&state, &headers, &id, &task_href(&id, &form.back), |store| {
+        if form.text.trim().is_empty() {
+            return Ok(());
+        }
+        store.quick_add(&id, &form.text, today(&headers), &[]).map(|_| ())
+    })
+}
+
+/// Out from under its parent, to right after it.
+async fn move_out(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<BackForm>,
+) -> Response {
+    change(&state, &headers, &id, &form.back, |store| {
+        store.outdent_task(&id).map(|_| ())
+    })
+}
+
+/// Deletes the task; the page it goes back to offers to undo that.
+async fn delete_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<BackForm>,
+) -> Response {
+    let back = safe_back(&form.back, "/l/today");
+    let join = if back.contains('?') { '&' } else { '?' };
+    let back = format!("{back}{join}deleted={}", urlencode(&id));
+    change(&state, &headers, &id, &back, |store| store.delete(&id))
+}
+
+/// Runs an edit on a task that exists, sends it to the devices and goes `back`.
+fn change(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+    back: &str,
+    edit: impl FnOnce(&Store) -> not_core::Result<()>,
+) -> Response {
+    let store = match owner_store(state, headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    if store.task_by_id(id).is_err() {
+        return not_found();
+    }
+    if let Err(e) = edit(&store) {
+        return core_error(e);
+    }
+    state.publish_replica();
+    Redirect::to(safe_back(back, "/")).into_response()
+}
+
+async fn restore_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<BackForm>,
+) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    // Back already (undone twice, or from an app): nothing to do.
+    if store.task_by_id(&id).is_err()
+        && let Err(e) = store.restore_from_trash(&id)
+    {
+        return core_error(e);
+    }
+    state.publish_replica();
+    Redirect::to(safe_back(&form.back, "/")).into_response()
+}
+
+/// A task's page, which goes back to `back`.
+pub fn task_href(id: &str, back: &str) -> String {
+    format!("/t/{}?back={}", urlencode(id), urlencode(safe_back(back, "/")))
+}
+
+/// "“Call mum” deleted · Undo", while it's in the trash.
+pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
+    let Some(item) = store
+        .trash()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|item| item.id == id)
+    else {
+        return String::new();
+    };
+    format!(
+        r#"<form method="post" action="/t/{}/restore" class="undo" role="status"><span>“{}” deleted</span><input type="hidden" name="back" value="{}"><button class="quiet">Undo</button></form>"#,
+        esc(id),
+        esc(&item.title),
+        esc(back)
+    )
+}

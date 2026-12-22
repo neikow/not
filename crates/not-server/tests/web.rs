@@ -464,9 +464,7 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
     assert_eq!(status, StatusCode::OK, "a tag is a page without saving a view");
     assert!(html.contains("<h1>#home</h1>"), "{html}");
     let row = |title: &str| -> String {
-        let at = html
-            .find(&format!(r#"<span class="title">{title}</span>"#))
-            .expect(title);
+        let at = html.find(&format!(r#">{title}</a>"#)).expect(title);
         let start = html[..at].rfind("<li").unwrap();
         let end = at + html[at..].find("</li>").unwrap();
         html[start..end].to_owned()
@@ -729,4 +727,315 @@ async fn the_web_has_habits_workouts_search_and_upcoming_by_day() {
     }
     let (_, location, _) = send(&state, post(&format!("/h/{stretch}/toggle"), "", None)).await;
     assert_eq!(location.as_deref(), Some("/login"));
+}
+
+/// `name=value` pairs as a browser would send them.
+fn form(fields: &[(&str, &str)]) -> String {
+    let encode = |s: &str| s.bytes().map(|b| format!("%{b:02X}")).collect::<String>();
+    fields
+        .iter()
+        .map(|(k, v)| format!("{k}={}", encode(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// The value of a page's `name` input, unescaped.
+fn value(html: &str, name: &str) -> String {
+    let input = html
+        .split("<input")
+        .find(|i| i.contains(&format!("name=\"{name}\"")))
+        .unwrap();
+    let value = input.split("value=\"").nth(1).unwrap().split('"').next().unwrap();
+    value
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// What the page's form holds, as untouched fields, with `edits` made to it.
+fn edited(html: &str, edits: &[(&str, &str)]) -> String {
+    let was = value(html, "was");
+    let shown: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&was).unwrap();
+    let mut fields: Vec<(&str, &str)> = shown
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str().unwrap()))
+        .collect();
+    // An unticked box isn't sent.
+    fields.retain(|(k, v)| !(*k == "someday" && v.is_empty()));
+    for (k, v) in edits {
+        fields.retain(|(name, _)| name != k);
+        fields.push((k, v));
+    }
+    let back = value(html, "back");
+    fields.push(("was", &was));
+    fields.push(("back", &back));
+    form(&fields)
+}
+
+#[tokio::test]
+async fn a_tasks_page_edits_everything_about_it() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let id = phone.add_task("inbox", "Call <mum>", day()).unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+
+    // The list links to it, and it goes back there.
+    let (_, _, list) = send(&state, get("/l/inbox", c)).await;
+    let href = format!("/t/{}?back=%2Fl%2Finbox", id);
+    assert!(list.contains(&format!("href=\"{href}\"")), "{list}");
+    let (status, _, html) = send(&state, get(&href, c)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("Call &lt;mum&gt;") && !html.contains("<mum>"),
+        "escaped"
+    );
+
+    let edits = [
+        ("title", "Call dad"),
+        ("start", "2026-12-01"),
+        ("time", "09:30"),
+        ("deadline", "2026-12-05"),
+        ("repeat", "every 2 weeks"),
+        ("priority", "3"),
+        ("tags", "#Family, phone"),
+        ("notes", "First line\r\nsecond"),
+    ];
+    let page = format!("/t/{id}");
+    let (status, location, _) = send(&state, post(&page, &edited(&html, &edits), c)).await;
+    assert_eq!(
+        (status, location.as_deref()),
+        (StatusCode::SEE_OTHER, Some("/l/inbox"))
+    );
+    client.sync(&phone).await.unwrap();
+    let t = phone.task_by_id(&id).unwrap();
+    assert_eq!(t.title, "Call dad");
+    assert_eq!(
+        (t.start.as_deref(), t.time),
+        (Some("2026-12-01"), Some(9 * 60 + 30))
+    );
+    assert_eq!(t.deadline.as_deref(), Some("2026-12-05"));
+    assert_eq!(t.repeat.as_deref(), Some("FREQ=WEEKLY;INTERVAL=2"));
+    assert_eq!(
+        (t.priority, t.tags),
+        (3, vec!["family".to_owned(), "phone".to_owned()])
+    );
+    assert_eq!(t.notes, "First line\nsecond");
+
+    // Someday takes its day away; clearing the repeat ends it.
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    send(
+        &state,
+        post(&page, &edited(&html, &[("someday", "on"), ("repeat", "")]), c),
+    )
+    .await;
+    client.sync(&phone).await.unwrap();
+    let t = phone.task_by_id(&id).unwrap();
+    assert!(t.someday && t.start.is_none() && t.time.is_none() && t.repeat.is_none());
+    assert_eq!(t.deadline.as_deref(), Some("2026-12-05"), "left alone");
+}
+
+#[tokio::test]
+async fn saving_a_task_keeps_what_changed_elsewhere() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let id = phone.add_task("inbox", "Trip", day()).unwrap();
+    phone.set_tags(&id, &["old".into(), "both".into()]).unwrap();
+    phone.set_notes(&id, "pack").unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+    let page = format!("/t/{id}");
+    let (_, _, html) = send(&state, get(&page, c)).await;
+
+    // The page is open while the phone edits.
+    phone.rename(&id, "Trip to Lisbon").unwrap();
+    phone.reschedule(std::slice::from_ref(&id), Some(day())).unwrap();
+    phone
+        .set_tags(&id, &["old".into(), "both".into(), "phone".into()])
+        .unwrap();
+    phone.set_notes(&id, "pack\npassport").unwrap();
+    client.sync(&phone).await.unwrap();
+    let edits = [
+        ("priority", "2"),
+        ("deadline", "2026-12-24"),
+        ("tags", "#both #web"),
+    ];
+    send(&state, post(&page, &edited(&html, &edits), c)).await;
+    client.sync(&phone).await.unwrap();
+    let t = phone.task_by_id(&id).unwrap();
+    assert_eq!((t.title.as_str(), t.priority), ("Trip to Lisbon", 2));
+    assert_eq!(t.start.as_deref(), Some("2026-11-16"));
+    assert_eq!(t.deadline.as_deref(), Some("2026-12-24"));
+    assert_eq!(t.tags, ["both", "phone", "web"]);
+    assert_eq!(t.notes, "pack\npassport");
+
+    // Notes edited in both places: shown before anything is replaced, then the user's call.
+    let (status, _, warned) = send(&state, post(&page, &edited(&html, &[("notes", "tickets")]), c)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(warned.contains("<pre>pack\npassport</pre>") && warned.contains("\ntickets</textarea>"));
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&id).unwrap().notes, "pack\npassport");
+    send(&state, post(&page, &edited(&warned, &[("notes", "tickets")]), c)).await;
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&id).unwrap().notes, "tickets");
+}
+
+#[tokio::test]
+async fn a_task_that_cant_be_saved_says_why_and_keeps_what_was_typed() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let id = phone.add_task("inbox", "Water plants", day()).unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+    let page = format!("/t/{id}");
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    for (field, bad, why) in [
+        ("title", "  ", "needs a title"),
+        ("repeat", "now & then", "“now &amp; then” isn"),
+        ("start", "soon", "isn&#39;t a date"),
+        ("time", "25:00", "isn&#39;t a time"),
+        ("priority", "9", "isn&#39;t a priority"),
+    ] {
+        let sent = edited(&html, &[("notes", "typed"), (field, bad)]);
+        let (status, _, answer) = send(&state, post(&page, &sent, c)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}");
+        assert!(
+            answer.contains(why) && answer.contains("\ntyped</textarea>"),
+            "{field}: {answer}"
+        );
+    }
+    client.sync(&phone).await.unwrap();
+    let t = phone.task_by_id(&id).unwrap();
+    assert_eq!(
+        (t.title.as_str(), t.notes.as_str()),
+        ("Water plants", ""),
+        "nothing half saved"
+    );
+
+    // A repeat or a time alone gets the day it needs.
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    send(
+        &state,
+        post(
+            &page,
+            &edited(&html, &[("time", "18:00"), ("repeat", "every day")]),
+            c,
+        ),
+    )
+    .await;
+    client.sync(&phone).await.unwrap();
+    let t = phone.task_by_id(&id).unwrap();
+    assert_eq!(t.start, Some(utc_today().to_string()));
+    assert_eq!((t.time, t.repeat.as_deref()), (Some(18 * 60), Some("FREQ=DAILY")));
+}
+
+#[tokio::test]
+async fn subtasks_are_added_moved_out_deleted_and_brought_back() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let trip = phone.add_task("inbox", "Trip", day()).unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+
+    let add = form(&[("text", "Book flights tomorrow"), ("back", "/l/inbox")]);
+    let (_, location, _) = send(&state, post(&format!("/t/{trip}/add"), &add, c)).await;
+    let trip_page = format!("/t/{trip}?back=%2Fl%2Finbox");
+    assert_eq!(location.as_deref(), Some(trip_page.as_str()));
+    client.sync(&phone).await.unwrap();
+    let flights = phone.subtasks(&trip).unwrap().remove(0);
+    assert_eq!(flights.title, "Book flights");
+    assert!(flights.start.is_some());
+    let (_, _, html) = send(&state, get(&trip_page, c)).await;
+    assert!(html.contains("Book flights"));
+
+    // Deleted from its own page: back on its parent's, with Undo.
+    let (_, _, html) = send(&state, get(&format!("/t/{}?back=%2Fl%2Finbox", flights.id), c)).await;
+    assert!(html.contains("Move out") && html.contains(">Trip</a>"));
+    let after = html.split("/delete\"").nth(1).unwrap();
+    let back = value(after, "back");
+    let (_, location, _) = send(
+        &state,
+        post(&format!("/t/{}/delete", flights.id), &form(&[("back", &back)]), c),
+    )
+    .await;
+    let location = location.unwrap();
+    assert_eq!(location, format!("{trip_page}&deleted={}", flights.id));
+    client.sync(&phone).await.unwrap();
+    assert!(phone.subtasks(&trip).unwrap().is_empty());
+    let (_, _, html) = send(&state, get(&location, c)).await;
+    assert!(html.contains("“Book flights” deleted") && html.contains("Undo"));
+    let (status, _, _) = send(&state, get(&format!("/t/{}", flights.id), c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a deleted task has no page");
+
+    // Undone, twice: it's back, once.
+    for _ in 0..2 {
+        let (status, _, _) = send(
+            &state,
+            post(&format!("/t/{}/restore", flights.id), "back=/l/inbox", c),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.subtasks(&trip).unwrap().len(), 1);
+    let (_, _, html) = send(&state, get(&location, c)).await;
+    assert!(!html.contains("Undo"), "nothing left to undo");
+
+    send(
+        &state,
+        post(&format!("/t/{}/out", flights.id), "back=/l/inbox", c),
+    )
+    .await;
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&flights.id).unwrap().parent_id, None);
+
+    // From a list, the list offers to undo.
+    let (_, location, _) = send(&state, post(&format!("/t/{trip}/delete"), "back=/l/inbox", c)).await;
+    let (_, _, html) = send(&state, get(&location.unwrap(), c)).await;
+    assert!(html.contains("“Trip” deleted"));
+}
+
+#[tokio::test]
+async fn task_pages_are_the_owners_and_lead_only_to_our_own() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let view = phone.create_view("Groceries", "#groceries").unwrap();
+    let id = phone.add_task(&view, "milk", day()).unwrap();
+    client.sync(&phone).await.unwrap();
+
+    // Signed out, nothing opens or changes.
+    for request in [
+        get(&format!("/t/{id}"), None),
+        post(&format!("/t/{id}"), "title=x", None),
+        post(&format!("/t/{id}/add"), "text=x", None),
+        post(&format!("/t/{id}/out"), "", None),
+        post(&format!("/t/{id}/delete"), "", None),
+        post(&format!("/t/{id}/restore"), "", None),
+    ] {
+        let (status, location, _) = send(&state, request).await;
+        assert_eq!(
+            (status, location.as_deref()),
+            (StatusCode::SEE_OTHER, Some("/login"))
+        );
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&id).unwrap().title, "milk");
+
+    // A guest who can tick still gets no way to the task's page.
+    let share = client.create_share(&view, true).await.unwrap();
+    let (_, _, html) = send(&state, get(&format!("/s/{}", share.token), None)).await;
+    assert!(html.contains("milk") && !html.contains(&format!("href=\"/t/{id}")));
+
+    for bad in [
+        "https://evil.example",
+        "//evil.example",
+        "/\\evil.example",
+        "/\t/evil.example",
+    ] {
+        let body = form(&[("back", bad)]);
+        let (_, location, _) = send(&state, post(&format!("/t/{id}/out"), &body, Some(&cookie))).await;
+        assert_eq!(location.as_deref(), Some("/"), "{bad:?}");
+    }
 }
