@@ -1,6 +1,7 @@
 package dev.lysen.not.screens
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.assertIsNotSelected
@@ -607,6 +608,7 @@ class ScreensTest {
         val before = WorkoutsViewModel(app)
         before.newWorkout()
         val id = before.state.value.openId!!
+        before.addExercise(id, "Row") // left empty, it would be deleted
         before.open(null)
         // As after a restart mid-rest: a fresh view model still knows the way back.
         val workouts = WorkoutsViewModel(app)
@@ -737,7 +739,10 @@ class ScreensTest {
         // Hold the card, pin it with an icon.
         compose.onNodeWithText("Pull day").performTouchInput { longClick() }
         compose.onNodeWithText("Pin…").performClick()
-        compose.onNodeWithText("Run").performClick()
+        // Picking an icon only shows it; the button pins.
+        compose.onNodeWithContentDescription("Run").performClick().assertIsSelected()
+        assertTrue(store.workoutPins().isEmpty())
+        compose.onNodeWithText("Pin").performClick()
         compose.waitUntil(5_000) { store.workoutPins().isNotEmpty() }
         assertEquals("run", store.workoutPins().single().icon)
 
@@ -869,5 +874,77 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Text style").performClick()
         compose.onNodeWithContentDescription("Checklist").performClick().assertIsSelected()
         compose.waitUntil(5_000) { store.noteBody(id).startsWith("Trip\n- [ ] line 1\nline 2") }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun anUntitledWorkoutIsNamedAndTakesThePlaceOfAPin() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        listOf("Push", "Pull", "Legs").forEach { store.pinWorkout(it, "strength") }
+        val id = store.createWorkout(today(), "")
+        store.addExercise(id, "Row", "60kg x 8")
+        showApp(Tab.Workouts)
+        compose.onNodeWithText("Row").performTouchInput { longClick() }
+        compose.onNodeWithText("Pin…").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("Back day")
+        compose.onNodeWithText("Pin").assertIsNotEnabled()
+        // The one in the sheet, over the one in the bar.
+        compose.onAllNodesWithText("Pull").onLast().performClick()
+        compose.onNodeWithText("Replace “Pull”").performClick()
+        compose.waitUntil(5_000) { store.workoutPins().map { it.title } == listOf("Push", "Back day", "Legs") }
+        assertEquals("Back day", store.workout(id).title)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Undo").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5_000) { store.workoutPins().map { it.title } == listOf("Push", "Pull", "Legs") }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aNewWorkoutLeftUntouchedIsDeletedWithUndo() {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        val past = java.time.LocalDate.parse(today()).minusDays(3).toString()
+        val old = store.createWorkout(past, "Pull day")
+        store.addExercise(old, "Row", "60kg x 8")
+        val workouts = WorkoutsViewModel(app)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        compose.waitForIdle()
+        fun close() {
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitForIdle()
+        }
+
+        // A copy closed as it was made goes, without a stop in the trash; Undo keeps it.
+        compose.runOnIdle { workouts.repeat(old) }
+        assertEquals(2, store.workouts().size)
+        close()
+        assertEquals(listOf(old), store.workouts().map { it.id })
+        assertTrue(store.trash().isEmpty())
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5_000) { store.workouts().size == 2 }
+        val kept = store.workouts().first().id
+        assertEquals(listOf("Row"), store.workout(kept).exercises.map { it.name })
+
+        // Opened again and closed, it stays: it isn't new any more. So does an old one.
+        listOf(kept, old).forEach { id ->
+            compose.runOnIdle { workouts.open(id) }
+            close()
+        }
+        assertEquals(2, store.workouts().size)
+
+        // What's still being typed when leaving counts.
+        compose.runOnIdle { workouts.newWorkout() }
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Leg day")
+        close()
+        assertEquals(3, store.workouts().size)
+        assertTrue(store.workouts().any { it.title == "Leg day" })
     }
 }

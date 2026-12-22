@@ -282,3 +282,23 @@ fn sets_are_logged_ticked_and_planned_from_last_time() {
     s.tick_set(&bench, 1, "20kg x 5", true).unwrap();
     assert!(now().0.starts_with("20kg x 5\n✓ 20kg x 5\n✓ 26kg x 8"));
 }
+
+#[test]
+fn a_discarded_workout_skips_the_trash_and_undo_brings_it_back() {
+    let s = Store::open_in_memory().unwrap();
+    let old = s.create_workout("2026-11-08", "Pull day").unwrap();
+    s.add_exercise(&old, "Row", "60kg x 8").unwrap();
+    let copy = s.repeat_workout(&old, "2026-11-11").unwrap();
+    s.discard_workout(&copy).unwrap();
+    assert_eq!(s.workouts().unwrap().len(), 1);
+    assert!(s.trash().unwrap().is_empty());
+    assert!(s.workout(&copy).is_err());
+
+    s.undo().unwrap();
+    let back = s.workouts().unwrap()[0].clone();
+    assert_eq!(
+        (back.date.as_str(), back.title.as_str()),
+        ("2026-11-11", "Pull day")
+    );
+    assert_eq!(s.workout(&back.id).unwrap().exercises[0].name, "Row");
+}

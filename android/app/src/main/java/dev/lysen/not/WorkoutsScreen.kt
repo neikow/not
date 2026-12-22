@@ -1,10 +1,12 @@
 package dev.lysen.not
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.selected
+import dev.lysen.not.ui.animateClay
 import dev.lysen.not.ui.page
 import dev.lysen.not.ui.ringBrush
 import dev.lysen.not.ui.ButtonDepth
 import dev.lysen.not.ui.clay
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import dev.lysen.not.ui.OnTabGesture
 import dev.lysen.not.ui.TabGesture
@@ -28,11 +30,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,10 +75,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -139,8 +135,8 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toasts = remember { ToastState() }
     var starting by remember { mutableStateOf(false) }
-    // The title being pinned (or re-iconed) in the pin sheet.
-    var pinning by remember { mutableStateOf<String?>(null) }
+    // What the pin sheet is open for.
+    var pinning by remember { mutableStateOf<PinTarget?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.undoables.collect { undoable ->
@@ -181,7 +177,7 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
             PinBar(
                 state.pins,
                 onStart = viewModel::startPinned,
-                onEdit = { pinning = it.title },
+                onEdit = { pinning = PinTarget(it.title) },
                 onUnpin = { viewModel.unpin(it.title) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarHeight.current + 10.dp),
             )
@@ -196,9 +192,9 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
         )
     }
 
-    if (starting) StartSheet(state, viewModel, onDismiss = { starting = false })
-    pinning?.let { title ->
-        PinSheet(title, state.pins, onPick = { viewModel.pin(title, it) }, onUnpin = viewModel::unpin, onDismiss = { pinning = null })
+    if (starting) StartSheet(state, viewModel, onPin = { pinning = it }, onDismiss = { starting = false })
+    pinning?.let { target ->
+        PinSheet(target, state.pins, viewModel, onDismiss = { pinning = null })
     }
     state.error?.let {
         CardDialog(
@@ -212,7 +208,7 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
 // ---- list ----------------------------------------------------------------------------------------
 
 @Composable
-private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, listState: LazyListState, onPin: (String) -> Unit) {
+private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, listState: LazyListState, onPin: (PinTarget) -> Unit) {
     LargeTitleScreen(
         title = "Workouts",
         state = listState,
@@ -225,13 +221,13 @@ private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, list
             }
         }
         items(state.workouts, key = { it.id }) { w ->
-            WorkoutCard(w, state.today, viewModel, onPin, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 5.dp))
+            WorkoutCard(w, state.today, viewModel, state.pins.has(w.title), onPin, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 5.dp))
         }
     }
 }
 
 @Composable
-private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: WorkoutsViewModel, onPin: (String) -> Unit, modifier: Modifier) {
+private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: WorkoutsViewModel, pinned: Boolean, onPin: (PinTarget) -> Unit, modifier: Modifier) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
@@ -276,12 +272,10 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
                     viewModel.repeat(w.id)
                 })
             }
-            if (w.title.isNotBlank()) {
-                MenuItem("Pin…", icon = R.drawable.ic_pin, onClick = {
-                    menu = false
-                    onPin(w.title)
-                })
-            }
+            MenuItem(if (pinned) "Edit pin…" else "Pin…", icon = R.drawable.ic_pin, onClick = {
+                menu = false
+                onPin(PinTarget(w.title, w.id))
+            })
             MenuItem("Delete", icon = R.drawable.ic_delete, danger = true, onClick = {
                 menu = false
                 viewModel.delete(w)
@@ -296,7 +290,7 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
  * the recent unnamed sessions, folded away until asked for.
  */
 @Composable
-private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onDismiss: () -> Unit) {
+private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (PinTarget) -> Unit, onDismiss: () -> Unit) {
     val past = state.workouts.filter { it.exerciseNames.isNotEmpty() }
     // The latest of each name, then of each unnamed set of exercises; both latest first.
     val named = past.filter { it.title.isNotBlank() }.distinctBy { it.title.trim().lowercase() }
@@ -312,7 +306,14 @@ private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onDis
                 close()
             }
             named.forEach { w ->
-                SheetRow(R.drawable.ic_repeat, w.title.trim(), detail = dayLabel(w.date, state.today)) {
+                val title = w.title.trim()
+                val pinned = state.pins.has(title)
+                SheetRow(R.drawable.ic_repeat, title, detail = dayLabel(w.date, state.today), trailing = {
+                    IconButton(R.drawable.ic_pin, if (pinned) "Edit the pin of $title" else "Pin $title", {
+                        onPin(PinTarget(title, w.id))
+                        close()
+                    }, tint = if (pinned) Not.colors.accentInk else Not.colors.inkFaint)
+                }) {
                     viewModel.repeat(w.id)
                     close()
                 }
@@ -359,7 +360,7 @@ private fun StartSheet(state: WorkoutsState, viewModel: WorkoutsViewModel, onDis
 }
 
 @Composable
-private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: Boolean = false, onClick: () -> Unit) {
+private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val colors = Not.colors
     Row(
         Modifier
@@ -367,13 +368,14 @@ private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: B
             .clip(CircleShape)
             .pressable(onClick, pressedScale = 0.98f)
             .heightIn(min = 52.dp)
-            .padding(horizontal = 14.dp),
+            .padding(start = 14.dp, end = if (trailing == null) 14.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = if (accent) colors.accentInk else colors.inkMuted)
         Spacer(Modifier.width(14.dp))
         Text(title, style = Not.type.body, color = if (accent) colors.accentInk else colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
         if (detail != null) Text(detail, style = Not.type.caption, color = colors.inkFaint, modifier = Modifier.padding(start = 8.dp))
+        trailing?.invoke()
     }
 }
 
@@ -381,7 +383,7 @@ private fun SheetRow(icon: Int, title: String, detail: String? = null, accent: B
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (String) -> Unit) {
+private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: WorkoutsViewModel, onPin: (PinTarget) -> Unit) {
     val colors = Not.colors
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -414,7 +416,11 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(R.drawable.ic_arrow_back, "Back", { viewModel.open(null) })
+                IconButton(R.drawable.ic_arrow_back, "Back", {
+                    // Saves what's being typed first: whether anything changed decides if a new workout stays.
+                    focusManager.clearFocus()
+                    viewModel.open(null)
+                })
                 // The date takes what's left: with the rest timer here too, a long date shortens.
                 Box(Modifier.weight(1f)) { Row(
                     Modifier
@@ -443,11 +449,9 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
                 Box {
                     IconButton(R.drawable.ic_more_vert, "More", { menu = true })
                     Menu(menu, onDismiss = { menu = false }) {
-                        // Pins go by title: an untitled workout gets told so in the sheet.
-                        val pinned = state.pins.any { it.title.trim().equals(workout.title.trim(), ignoreCase = true) }
-                        MenuItem(if (pinned) "Change pin…" else "Pin…", icon = R.drawable.ic_pin, onClick = {
+                        MenuItem(if (state.pins.has(workout.title)) "Edit pin…" else "Pin…", icon = R.drawable.ic_pin, onClick = {
                             menu = false
-                            onPin(workout.title)
+                            onPin(PinTarget(workout.title, workout.id))
                         })
                         MenuItem("Delete workout", icon = R.drawable.ic_delete, danger = true, onClick = {
                             menu = false
@@ -1385,7 +1389,6 @@ private val PinBarHeight = 64.dp
 @Composable
 private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit: (WorkoutPin) -> Unit, onUnpin: (WorkoutPin) -> Unit, modifier: Modifier) {
     if (pins.isEmpty()) return
-    val colors = Not.colors
     val haptics = LocalHapticFeedback.current
     Row(
         modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -1394,7 +1397,9 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
         pins.forEach { pin ->
             var menu by remember(pin.title) { mutableStateOf(false) }
             Box(Modifier.weight(1f, fill = false)) {
-                Row(
+                PinPill(
+                    pin.title,
+                    PinIcon.of(pin.icon),
                     Modifier
                         .pressable(
                             { onStart(pin) },
@@ -1405,17 +1410,10 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
                                 menu = true
                             },
                             onLongClickLabel = "Pin options",
-                        )
-                        .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
-                        .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(PinIcon.of(pin.icon).drawable, null, tint = colors.accentInk, size = 20.dp)
-                    Text(pin.title, style = Not.type.label, color = colors.ink, maxLines = 1)
-                }
+                        ),
+                )
                 Menu(menu, onDismiss = { menu = false }) {
-                    MenuItem("Change icon", icon = R.drawable.ic_edit, onClick = {
+                    MenuItem("Edit pin…", icon = R.drawable.ic_edit, onClick = {
                         menu = false
                         onEdit(pin)
                     })
@@ -1429,59 +1427,118 @@ private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit
     }
 }
 
-/**
- * Pins workouts titled [title] with an icon, or changes the pin's. Pins go by title, so an
- * untitled workout is told to get one; with three pins already, the sheet offers to unpin one.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** A pinned workout as it floats above the tab bar; the pin sheet previews with the same one. */
 @Composable
-private fun PinSheet(title: String, pins: List<WorkoutPin>, onPick: (PinIcon) -> Unit, onUnpin: (String) -> Unit, onDismiss: () -> Unit) {
+private fun PinPill(title: String, icon: PinIcon, modifier: Modifier = Modifier) {
     val colors = Not.colors
-    val name = title.trim()
-    val current = pins.firstOrNull { it.title.trim().equals(name, ignoreCase = true) }
+    Row(
+        modifier
+            .clay(colors.clay.floating, CircleShape, ButtonDepth, floating = colors.clay.shadow)
+            .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon.drawable, null, tint = colors.accentInk, size = 20.dp)
+        Text(title, style = Not.type.label, color = colors.ink, maxLines = 1)
+    }
+}
+
+/** What to pin: workouts titled [title]. With none yet, the sheet asks for one and gives it to [workoutId]. */
+private data class PinTarget(val title: String, val workoutId: String? = null)
+
+/** The pin of workouts titled [title], if there is one. */
+private fun List<WorkoutPin>.of(title: String) = firstOrNull { it.title.trim().equals(title.trim(), ignoreCase = true) }
+
+private fun List<WorkoutPin>.has(title: String) = of(title) != null
+
+/**
+ * Makes or edits a pin: the row of pins as it will float above the tab bar, an icon to pick, and a
+ * button that does it. With three pinned already, tapping one gives its place to the new one.
+ */
+@Composable
+private fun PinSheet(target: PinTarget, pins: List<WorkoutPin>, viewModel: WorkoutsViewModel, onDismiss: () -> Unit) {
+    val colors = Not.colors
+    // As they were on opening: the sheet doesn't change while it slides away with the pin made.
+    val before = remember { pins }
+    val current = remember { before.of(target.title) }
+    val untitled = target.title.isBlank()
+    var name by rememberSaveable { mutableStateOf(target.title.trim()) }
+    var icon by rememberSaveable { mutableStateOf(current?.let { PinIcon.of(it.icon) } ?: PinIcon.Strength) }
+    // A name typed here may be one that's pinned already: then only its icon changes.
+    val same = before.of(name)
+    val full = same == null && before.size >= 3
+    var replaced by rememberSaveable { mutableStateOf<String?>(null) }
     Sheet(onDismiss) { close ->
-        Column(Modifier.padding(horizontal = 26.dp).padding(bottom = 20.dp)) {
-            Text(if (current != null) "Pin “$name”" else "Pin to Workouts", style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
-            when {
-                name.isEmpty() -> Text(
-                    "Name this workout to pin it. A pin starts a copy of the latest workout with that name.",
-                    style = Not.type.body,
-                    color = colors.inkMuted,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                current == null && pins.size >= 3 -> {
-                    Text("Three pins at most. Unpin one to make room for “$name”:", style = Not.type.body, color = colors.inkMuted, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
-                    pins.forEach { pin ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(PinIcon.of(pin.icon).drawable, null, tint = colors.inkMuted, size = 20.dp)
-                            Text(pin.title, style = Not.type.body, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 14.dp))
-                            Button("Unpin", { onUnpin(pin.title) }, kind = ButtonKind.Secondary)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 26.dp).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(if (current != null) "Edit pin" else "Pin to Workouts", style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
+            if (untitled) Field(name, { name = it }, "Name this workout", filled = true, modifier = Modifier.fillMaxWidth())
+
+            Column(
+                Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(24.dp), 2.dp).padding(horizontal = 12.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    val shown = name.trim().ifEmpty { "Workout" }
+                    before.forEach { pin ->
+                        val isThis = pin.title == same?.title || (full && pin.title == replaced)
+                        val slot = Modifier.weight(1f, fill = false)
+                        if (isThis) {
+                            PinPill(shown, icon, slot)
+                        } else {
+                            PinPill(
+                                pin.title,
+                                PinIcon.of(pin.icon),
+                                if (full) slot.pressable({ replaced = pin.title }, pressedScale = 0.95f, onClickLabel = "Replace ${pin.title}").alpha(if (replaced == null) 1f else 0.5f)
+                                else slot.alpha(0.5f),
+                            )
                         }
                     }
+                    if (same == null && !full) PinPill(shown, icon, Modifier.weight(1f, fill = false))
                 }
-                else -> {
-                    Text(
-                        "Tap it on the Workouts list to start from your latest “$name”.",
-                        style = Not.type.body,
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PinIcon.entries.forEach { icon ->
-                            val chosen = current != null && PinIcon.of(current.icon) == icon
-                            Column(
-                                Modifier
-                                    .width(64.dp)
-                                    .pressable({ onPick(icon); close() }, pressedScale = 0.92f, onClickLabel = "Pin with ${icon.label}")
-                                    .clay(if (chosen) colors.clay.soft else colors.clay.raised, RoundedCornerShape(16.dp), 2.dp)
-                                    .padding(vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Icon(icon.drawable, null, tint = if (chosen) colors.accentInk else colors.ink, size = 24.dp)
-                                Text(icon.label, style = Not.type.caption, color = colors.inkMuted, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-                            }
-                        }
-                    }
+                Text(
+                    if (full) "Three pins at most. Tap one to replace it." else "One tap starts it from the last time.",
+                    style = Not.type.caption,
+                    color = colors.inkMuted,
+                )
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                PinIcon.entries.forEach { choice ->
+                    val chosen = choice == icon
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .pressable({ icon = choice }, pressedScale = 0.9f)
+                            .clay(animateClay(if (chosen) colors.clay.accent else colors.clay.raised), CircleShape, 2.dp)
+                            .semantics {
+                                contentDescription = choice.label
+                                selected = chosen
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(choice.drawable, null, tint = if (chosen) colors.onAccent else colors.inkMuted, size = 22.dp) }
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val gone = replaced?.takeIf { full }
+                Button(
+                    if (current != null) "Save" else if (gone != null) "Replace “$gone”" else "Pin",
+                    {
+                        viewModel.pin(name, icon, replacing = gone, naming = target.workoutId.takeIf { untitled })
+                        close()
+                    },
+                    Modifier.fillMaxWidth(),
+                    enabled = name.isNotBlank() && (!full || gone != null),
+                )
+                if (current != null) {
+                    Button("Unpin", {
+                        viewModel.unpin(current.title)
+                        close()
+                    }, kind = ButtonKind.Quiet)
                 }
             }
         }

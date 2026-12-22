@@ -169,6 +169,13 @@ impl Store {
         self.transact(|| Ok(self.workouts.get_meta(id)?.insert(DELETED_AT, now_millis())?))
     }
 
+    /// Removes a workout that was made and left as it was. There's nothing in it to lose, so it
+    /// skips the trash. Undoable (it comes back under a new id).
+    pub fn discard_workout(&self, id: &str) -> Result<()> {
+        let id = self.workout_node(id)?;
+        self.transact(|| Ok(self.workouts.delete(id)?))
+    }
+
     pub fn add_exercise(&self, workout: &str, name: &str, sets: &str) -> Result<String> {
         let workout = self.workout_node(workout)?;
         let name = clean_title(name)?;
