@@ -1,5 +1,6 @@
 package dev.lysen.not.widget
 
+import dev.lysen.not.ui.picked
 import dev.lysen.not.ui.page
 import dev.lysen.not.ui.ButtonDepth
 import dev.lysen.not.ui.animateClay
@@ -390,7 +391,7 @@ private fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
     val colors = Not.colors
     val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
     Box(
-        Modifier.heightIn(min = 38.dp).pressable(onClick, role = Role.RadioButton, pressedScale = 0.94f)
+        Modifier.heightIn(min = 38.dp).pressable(onClick, role = Role.RadioButton, pressedScale = 0.94f).picked(on)
             .clay(clay, CircleShape, ButtonDepth)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,

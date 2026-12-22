@@ -1726,6 +1726,12 @@ impl NotStore {
         self.store.can_redo()
     }
 
+    /// How many changes this session has made itself (not what sync brought in). An "Undo" offered
+    /// for one change holds only while this stays the same.
+    pub fn edits(&self) -> u64 {
+        self.store.edits()
+    }
+
     // ---- queries ----
 
     /// Built-in views, then saved ones in order.

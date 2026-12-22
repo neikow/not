@@ -180,6 +180,8 @@ pub struct Store {
     dirty: Arc<Mutex<Dirty>>,
     /// This session's local edits; remote changes are never undone.
     history: Mutex<UndoManager>,
+    /// See [`Store::edits`].
+    edits: AtomicU64,
     listeners: Mutex<Vec<(ListenerId, Listener)>>,
     next_listener: AtomicU64,
     _subscription: Subscription,
@@ -310,6 +312,7 @@ impl Store {
             workout_pins,
             dirty,
             history,
+            edits: AtomicU64::new(0),
             listeners: Mutex::default(),
             next_listener: AtomicU64::new(0),
             _subscription: subscription,
@@ -674,6 +677,13 @@ impl Store {
         self.history.lock().unwrap().can_redo()
     }
 
+    /// How many changes this session has made itself, undo and redo included; what sync brings in
+    /// doesn't count. An "Undo" offered for one change checks it, so that it never takes back a
+    /// newer one.
+    pub fn edits(&self) -> u64 {
+        self.edits.load(Ordering::SeqCst)
+    }
+
     // ---- queries (read model) -------------------------------------------------------------
 
     /// Every task (top-level first, each level in tree order).
@@ -819,6 +829,7 @@ impl Store {
             (applied, self.flush(&mut inner)?)
         };
         if changed {
+            self.edits.fetch_add(1, Ordering::SeqCst);
             self.notify(ChangeOrigin::Local);
         }
         Ok(applied?)
@@ -851,6 +862,10 @@ impl Store {
             (out, self.flush(&mut inner)?)
         };
         if changed {
+            // A migration isn't something the user did, and undo skips it too.
+            if origin.is_empty() {
+                self.edits.fetch_add(1, Ordering::SeqCst);
+            }
             self.notify(ChangeOrigin::Local);
         }
         out

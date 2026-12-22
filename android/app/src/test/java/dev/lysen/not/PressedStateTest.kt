@@ -26,4 +26,15 @@ class PressedStateTest {
             .map { it.name }.toList()
         assertEquals(emptyList<String>(), bare)
     }
+
+    /** One of several choices says whether it's the picked one: on screen only its colour does. */
+    @Test
+    fun choicesSayWhichIsPicked() {
+        val silent = File("src/main/java/dev/lysen/not").walk().filter { it.extension == "kt" }.flatMap { file ->
+            val lines = file.readLines()
+            lines.indices.filter { i -> "Role.RadioButton" in lines[i] && ".picked(" !in lines.subList(i, minOf(i + 2, lines.size)).joinToString() }
+                .map { "${file.name}:${it + 1}" }
+        }.toList()
+        assertEquals(emptyList<String>(), silent)
+    }
 }

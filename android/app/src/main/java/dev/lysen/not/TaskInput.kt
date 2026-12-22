@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.core.TaskItem
 import dev.lysen.not.ui.clay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.activity.compose.BackHandler
@@ -83,11 +84,11 @@ fun scheduleLabel(due: String?, time: UInt?, repeat: String?): String? {
     return listOfNotNull(date, repeat?.let(::repeatLabel)).joinToString(" · ")
 }
 
-/** High, medium, low: a red, an amber and a blue that read on both themes. */
+/** High, medium, low: a red, an amber and a blue. */
 fun NotColors.priority(priority: UByte): Color? = when (priority.toInt()) {
     3 -> danger
-    2 -> Color(0xFFE29A2D)
-    1 -> Color(0xFF5B8DEF)
+    2 -> amber
+    1 -> blue
     else -> null
 }
 
@@ -161,6 +162,10 @@ private class TokenHighlight(private val draft: TaskDraft, private val colors: N
     }
 }
 
+/** A task's check for screen readers: which task it is, and its priority (only a colour on screen). */
+fun checkLabel(task: TaskItem): String =
+    if (task.priority == 0u.toUByte()) task.title else "${task.title}, ${priorityName(task.priority).lowercase()} priority"
+
 /** The field of a task draft: highlights recognised words; Done submits. */
 @Composable
 fun TaskDraftField(
@@ -221,9 +226,9 @@ private fun tokenLabel(token: ParsedToken, parsed: ParsedTask): Pair<Int, String
     TokenKind.TAG -> R.drawable.ic_tag to token.text.trimStart('#').lowercase()
 }
 
-/** A small pill for one fact; [quiet] ones aren't set yet. */
+/** A small pill for one fact; [quiet] ones aren't set yet. [removeLabel] says what its ✕ does. */
 @Composable
-fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? = null, quiet: Boolean = false, onClick: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? = null, quiet: Boolean = false, onClick: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, removeLabel: String = "Keep “$label” as text") {
     val colors = Not.colors
     val ink = tint ?: if (quiet) colors.inkMuted else colors.accentInk
     Row(
@@ -238,8 +243,8 @@ fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? =
         Spacer(Modifier.width(6.dp))
         Text(label, style = Not.type.caption.merge(fontWeight = FontWeight.Medium), color = colors.ink, maxLines = 1)
         if (onRemove != null) {
-            Box(Modifier.size(28.dp).clip(CircleShape).pressable(onRemove, onClickLabel = "Keep “$label” as text"), contentAlignment = Alignment.Center) {
-                Icon(R.drawable.ic_close, "Keep as text", tint = ink.copy(alpha = 0.7f), size = 14.dp)
+            Box(Modifier.size(28.dp).clip(CircleShape).pressable(onRemove), contentAlignment = Alignment.Center) {
+                Icon(R.drawable.ic_close, removeLabel, tint = ink.copy(alpha = 0.7f), size = 14.dp)
             }
         }
     }

@@ -238,9 +238,12 @@ fn undo_and_redo_cross_the_boundary() {
     let id = store
         .add_task(not_ffi::inbox_id(), "oops".into(), TODAY.into())
         .unwrap();
+    let before = store.edits();
     store.delete_item(id.clone()).unwrap();
+    assert_eq!(store.edits(), before + 1);
     assert!(store.can_undo());
     assert!(store.undo().unwrap());
+    assert_eq!(store.edits(), before + 2);
     assert_eq!(store.task_by_id(id.clone()).unwrap().title, "oops");
     assert!(store.can_redo());
     assert!(store.redo().unwrap());

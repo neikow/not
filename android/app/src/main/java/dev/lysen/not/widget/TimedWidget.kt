@@ -360,7 +360,7 @@ private fun DayBar(t: Timed, segments: List<TimeSegment>, width: androidx.compos
         paint.color = when {
             s.on -> colors.accent.toArgb()
             s.on == t.rule.usualOn -> colors.inkFaint.copy(alpha = 0.45f).toArgb()
-            else -> 0xFFE29A2D.toInt()
+            else -> colors.amber.toArgb()
         }
         canvas.drawRect(x0, 0f, maxOf(x1, x0 + 2f), pxH.toFloat(), paint)
     }

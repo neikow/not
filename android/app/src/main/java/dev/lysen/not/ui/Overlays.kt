@@ -1,5 +1,15 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.composed
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
@@ -452,6 +462,10 @@ fun DangerRow(icon: Int, text: String, onClick: () -> Unit, modifier: Modifier =
 
 // ---- toast ----
 
+/** How long toasts stay, in ms: enough to read, or to read and reach the button. */
+internal const val TOAST = 4_000L
+internal const val TOAST_WITH_ACTION = 10_000L
+
 @Stable
 class ToastState {
     internal var current by mutableStateOf<Toast?>(null)
@@ -459,20 +473,40 @@ class ToastState {
 
     internal class Toast(val message: String, val action: String?, val result: CompletableDeferred<Boolean>)
 
-    /** Shows [message] for a few seconds; true if [action] was tapped. A newer toast replaces it. */
+    /** The system's "Time to take action" setting, applied to how long a toast stays (set by [ToastHost]). */
+    internal var stretch: (millis: Long, hasAction: Boolean) -> Long = { millis, _ -> millis }
+
+    /**
+     * Shows [message] for a few seconds, longer with an [action] to reach; true if it was tapped.
+     * A newer toast replaces it, and it goes when the caller is cancelled.
+     */
     suspend fun show(message: String, action: String? = null): Boolean {
         current?.result?.complete(false)
         val toast = Toast(message, action, CompletableDeferred())
         current = toast
-        val tapped = withTimeoutOrNull(4000) { toast.result.await() } ?: false
-        if (current === toast) current = null
-        return tapped
+        val stays = stretch(if (action != null) TOAST_WITH_ACTION else TOAST, action != null)
+        try {
+            return withTimeoutOrNull(stays) { toast.result.await() } ?: false
+        } finally {
+            if (current === toast) current = null
+        }
+    }
+
+    /** Takes away what's showing, as if it had run out. */
+    fun dismiss() {
+        current?.result?.complete(false)
     }
 }
 
 /** Where toasts appear: a floating inverted pill, rising from the bottom. */
 @Composable
 fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
+    val accessibility = LocalAccessibilityManager.current
+    SideEffect {
+        state.stretch = { millis, hasAction ->
+            accessibility?.calculateRecommendedTimeoutMillis(millis, containsIcons = false, containsText = true, containsControls = hasAction) ?: millis
+        }
+    }
     var last by remember { mutableStateOf<ToastState.Toast?>(null) }
     state.current?.let { last = it }
     AnimatedVisibility(
@@ -485,6 +519,7 @@ fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
         Row(
             Modifier
                 .padding(horizontal = 16.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }
                 .shadow(12.dp, CircleShape)
                 .clip(CircleShape)
                 .background(Not.colors.toast)
@@ -579,9 +614,24 @@ fun SwipeRow(
                         }
                     },
                 ),
-        ) { content() }
+        ) { CompositionLocalProvider(LocalSwipeActions provides listOfNotNull(start, end), content = content) }
     }
 }
 
-/** What a swipe does; [dismisses] slides the row away first (for deletes). */
-class SwipeAction(val icon: Int, val color: Color, val onColor: Color, val dismisses: Boolean = false, val onSwipe: () -> Unit)
+private val LocalSwipeActions = compositionLocalOf { emptyList<SwipeAction>() }
+
+/** Offers the row's swipes as named actions to screen readers, which can't swipe rows. For what takes the row's tap. */
+fun Modifier.swipeActions(): Modifier = composed {
+    val actions = LocalSwipeActions.current
+    semantics {
+        customActions = actions.map { action ->
+            CustomAccessibilityAction(action.label) {
+                action.onSwipe()
+                true
+            }
+        }
+    }
+}
+
+/** What a swipe does, said by [label]; [dismisses] slides the row away first (for deletes). */
+class SwipeAction(val label: String, val icon: Int, val color: Color, val onColor: Color, val dismisses: Boolean = false, val onSwipe: () -> Unit)

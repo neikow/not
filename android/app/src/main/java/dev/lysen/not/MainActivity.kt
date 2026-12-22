@@ -52,6 +52,10 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_TAB)?.let { name ->
             requestedTab.value = Tab.entries.firstOrNull { it.name == name }
         }
+        intent.getStringExtra(EXTRA_TASK)?.let {
+            viewModel.openFromReminder(it)
+            requestedTab.value = Tab.Tasks
+        }
         intent.getStringExtra(EXTRA_NOTE)?.let {
             notes.open(it)
             requestedTab.value = Tab.Notes
@@ -138,6 +142,7 @@ class MainActivity : ComponentActivity() {
         /** List id to show (or, for quick add, to add to). */
         const val EXTRA_LIST = "dev.lysen.not.LIST"
         const val EXTRA_TAB = "dev.lysen.not.TAB"
+        private const val EXTRA_TASK = "dev.lysen.not.TASK"
         private const val EXTRA_NOTE = "dev.lysen.not.NOTE"
         /** Folder id for the new note, "" for none. */
         private const val EXTRA_NEW_NOTE = "dev.lysen.not.NEW_NOTE"
@@ -147,6 +152,12 @@ class MainActivity : ComponentActivity() {
 
         fun openTab(context: Context, tab: Tab): Intent =
             Intent(context, MainActivity::class.java).putExtra(EXTRA_TAB, tab.name)
+
+        /** The data tells one task's intent from another's, which extras alone don't. */
+        fun openTask(context: Context, taskId: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .setData(android.net.Uri.parse("not://open/$taskId"))
+                .putExtra(EXTRA_TASK, taskId)
 
         fun openNote(context: Context, noteId: String): Intent =
             Intent(context, MainActivity::class.java).putExtra(EXTRA_NOTE, noteId)

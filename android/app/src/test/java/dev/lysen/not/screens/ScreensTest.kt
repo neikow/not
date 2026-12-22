@@ -176,7 +176,7 @@ class ScreensTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Process").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Process").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Process Inbox").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Delete").performClick()
         compose.waitUntil(5_000) { store.viewOutline(INBOX_ID, today()).open.none { it.task.id == id } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Process").fetchSemanticsNodes().isEmpty() }
     }

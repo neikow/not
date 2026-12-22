@@ -74,9 +74,9 @@ class Reminders(private val app: NotApp) {
         reschedule()
     }
 
+    /** Allowed in the system: the permission (Android 13+), or the app's switch in its settings. */
     val canNotify: Boolean
-        get() = Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        get() = NotificationManagerCompat.from(app).areNotificationsEnabled()
 
     /** Whether alarms can ring on the minute; when not, Settings → Reminders offers to allow it. */
     val canExact: Boolean
@@ -156,7 +156,7 @@ class Reminders(private val app: NotApp) {
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
-                .setContentIntent(openApp())
+                .setContentIntent(openTask(id))
                 .addAction(0, "Done", actionIntent(ACTION_DONE, id))
                 .addAction(0, "In 15 min", actionIntent(ACTION_SNOOZE, id, title))
                 .addAction(0, "Tomorrow", actionIntent(ACTION_TOMORROW, id))
@@ -245,6 +245,15 @@ class Reminders(private val app: NotApp) {
                 .setData(android.net.Uri.parse("not://$action/$id"))
                 .putExtra(EXTRA_ID, id)
                 .putExtra(EXTRA_TITLE, title),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /** What tapping a task's notification does: opens that task. Each task has its own (by the data). */
+    internal fun openTask(id: String): PendingIntent =
+        PendingIntent.getActivity(
+            app,
+            0,
+            MainActivity.openTask(app, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 

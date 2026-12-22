@@ -1,5 +1,6 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -142,6 +143,9 @@ fun Modifier.pressable(
     }
 }
 
+/** Tells screen readers whether this choice (one of several) is the one picked. After [pressable]. */
+fun Modifier.picked(on: Boolean): Modifier = semantics { selected = on }
+
 /** A 44dp round touch target around a 22dp icon. */
 @Composable
 fun IconButton(
@@ -174,6 +178,10 @@ fun Button(
     kind: ButtonKind = ButtonKind.Primary,
     icon: Int? = null,
     enabled: Boolean = true,
+    /** Its words and icon in another colour than its kind's. */
+    ink: Color? = null,
+    /** The icon after the words, for one that points onward. */
+    iconLast: Boolean = false,
 ) {
     val colors = Not.colors
     val (clay, fg) = when (kind) {
@@ -198,9 +206,10 @@ fun Button(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (enabled) fg else colors.inkFaint
-        if (icon != null) Icon(icon, null, tint = tint, size = 18.dp)
+        val tint = if (enabled) ink ?: fg else colors.inkFaint
+        if (icon != null && !iconLast) Icon(icon, null, tint = tint, size = 18.dp)
         Text(text, style = Not.type.label, color = tint, maxLines = 1)
+        if (icon != null && iconLast) Icon(icon, null, tint = tint, size = 18.dp)
     }
 }
 
@@ -304,7 +313,7 @@ fun Divider(modifier: Modifier = Modifier, color: Color = Not.colors.line) {
 
 /**
  * A text field without Material chrome: optional sunken pill, placeholder in faint ink. [onDone]
- * runs on the keyboard's Done for single-line fields. Text put in from outside lands with the
+ * runs on the keyboard's Done (or Next, as [imeAction]) key. Text put in from outside lands with the
  * cursor at its end. [onBackspaceWhenEmpty] runs when backspace is pressed with nothing left.
  */
 @Composable
@@ -340,7 +349,7 @@ fun Field(
         textStyle = style.merge(color = colors.ink),
         cursorBrush = SolidColor(colors.accentInk),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { onDone() }),
         modifier = modifier.then(
             if (onBackspaceWhenEmpty == null) Modifier
             else Modifier.onPreviewKeyEvent { event ->
@@ -376,10 +385,10 @@ fun Field(
  * a hint, sitting in the upper part of the screen where the eye already is.
  */
 @Composable
-fun EmptyState(icon: Int, title: String, hint: String, modifier: Modifier = Modifier) {
+fun EmptyState(icon: Int, title: String, hint: String, modifier: Modifier = Modifier, top: Dp = 72.dp) {
     val colors = Not.colors
     androidx.compose.foundation.layout.Column(
-        modifier.fillMaxWidth().padding(horizontal = 40.dp).padding(top = 72.dp),
+        modifier.fillMaxWidth().padding(horizontal = 40.dp).padding(top = top),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

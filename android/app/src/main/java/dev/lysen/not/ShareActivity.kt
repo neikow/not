@@ -1,5 +1,9 @@
 package dev.lysen.not
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import dev.lysen.not.ui.picked
 import dev.lysen.not.ui.clay
 import android.content.Intent
 import android.net.Uri
@@ -24,7 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,14 +100,13 @@ class ShareActivity : ComponentActivity() {
         val folders = runCatching { app.store.folders() }.getOrDefault(emptyList())
         setContent {
             NotTheme {
-                val scope = rememberCoroutineScope()
                 ShareSheet(
                     plan = plan,
                     images = images.size,
                     views = views.map { it.id to it.title },
                     folders = listOf("" to "Notes") + folders.map { it.id to it.title },
                     onSave = { asTask, title, body, target ->
-                        scope.launch {
+                        lifecycleScope.launch {
                             val saved = try {
                                 save(app, asTask, title, body, target, images)
                             } catch (e: NotException) {
@@ -139,10 +142,12 @@ class ShareActivity : ComponentActivity() {
             if (body.isNotBlank()) store.setNotes(id, body)
             return "Added to ${runCatching { store.views(today()).first { it.id == view }.title }.getOrDefault("Inbox")}"
         }
+        // Only notes hold pictures; the sheet keeps to Note when there are any.
         val pictures = images.mapNotNull { uri -> runCatching { imageMarkup(store.addImage(encodeForNote(this, uri))) }.getOrNull() }
         val text = (listOf(body.ifBlank { if (pictures.isNotEmpty()) "Shared pictures" else "Shared" }) + pictures).joinToString("\n")
         store.createNote(target.ifEmpty { null }, text)
-        return "Saved as a note"
+        val lost = images.size - pictures.size
+        return if (lost == 0) "Saved as a note" else "Saved as a note, without ${if (lost == 1) "a picture" else "$lost pictures"} that couldn't be read"
     }
 }
 
@@ -161,6 +166,8 @@ private fun ShareSheet(
     var body by remember { mutableStateOf(if (plan.asTask) plan.body else plan.body) }
     var view by remember { mutableStateOf(INBOX_ID) }
     var folder by remember { mutableStateOf("") }
+    // Task was tapped with pictures to save, which a task can't hold.
+    var picturesStay by remember { mutableStateOf(false) }
     CardDialog(
         title = "Save to not",
         onDismiss = onDismiss,
@@ -175,7 +182,7 @@ private fun ShareSheet(
                 listOf(true to "Task", false to "Note").forEach { (task, label) ->
                     val on = task == asTask
                     Row(
-                        Modifier.weight(1f).heightIn(min = 40.dp).pressable({ if (!on) asTask = task }, role = Role.RadioButton, pressedScale = 0.95f)
+                        Modifier.weight(1f).heightIn(min = 40.dp).pressable({ if (task && images > 0) picturesStay = true else asTask = task }, role = Role.RadioButton, pressedScale = 0.95f).picked(on)
                             .then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape)),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
@@ -194,7 +201,13 @@ private fun ShareSheet(
             } else {
                 Field(body, { body = it }, "Note", singleLine = false, minLines = 3, modifier = Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp))
                 if (images > 0) {
-                    Text(if (images == 1) "With 1 picture" else "With $images pictures", style = Not.type.caption, color = colors.inkMuted)
+                    val with = if (images == 1) "With 1 picture" else "With $images pictures"
+                    Text(
+                        if (picturesStay) "$with. Only notes can hold pictures." else with,
+                        style = Not.type.caption,
+                        color = if (picturesStay) colors.ink else colors.inkMuted,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
                 Targets(folders, folder) { folder = it }
             }
@@ -210,7 +223,7 @@ private fun Targets(options: List<Pair<String, String>>, chosen: String, onPick:
         options.forEach { (id, label) ->
             val on = id == chosen
             Box(
-                Modifier.heightIn(min = 36.dp).pressable({ onPick(id) }, role = Role.RadioButton, pressedScale = 0.94f)
+                Modifier.heightIn(min = 36.dp).pressable({ onPick(id) }, role = Role.RadioButton, pressedScale = 0.94f).picked(on)
                     .clay(if (on) colors.clay.accent else colors.clay.raised, CircleShape, 2.dp)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,

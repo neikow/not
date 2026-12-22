@@ -1,5 +1,6 @@
 package dev.lysen.not.screens
 
+import androidx.lifecycle.ViewModelProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.lysen.not.NotApp
 import dev.lysen.not.WhatsNew
@@ -12,6 +13,9 @@ class TestApp : NotApp() {
     override fun onCreate() {
         WorkManagerTestInitHelper.initializeTestWorkManager(this)
         super.onCreate()
+        // `by viewModels()` goes through a process-wide factory that keeps the first test's app, so
+        // a later test's activity would work on that one's store.
+        ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
         // Seen already: on a release's own version, What's new would open over the screen under test.
         WhatsNew.pending(this, freshInstall = true)
     }

@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
@@ -128,10 +129,11 @@ import kotlinx.coroutines.delay
 fun NotesScreen(viewModel: NotesViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toasts = remember { ToastState() }
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as NotApp
 
     LaunchedEffect(Unit) {
-        viewModel.undoables.collect { undoable ->
-            if (toasts.show(undoable.message, action = "Undo")) viewModel.undo()
+        viewModel.undoables.collectLatest { undoable ->
+            toasts.offerUndo(app, undoable.message, viewModel::undo)
         }
     }
 

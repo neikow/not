@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.shape.CircleShape
@@ -283,26 +284,53 @@ private fun BackupPage(toasts: ToastState) {
     }
 }
 
+/** The system's page for this app's notifications. */
+private fun openNotificationSettings(context: android.content.Context) {
+    runCatching {
+        context.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+}
+
 @Composable
 private fun RemindersPage() {
     val context = LocalContext.current
     val reminders = (context.applicationContext as NotApp).reminders
     val s by reminders.settings.collectAsStateWithLifecycle()
     var allowed by remember { mutableStateOf(reminders.canNotify) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    val activity = LocalActivity.current
+    fun mayExplain() = Build.VERSION.SDK_INT >= 33 &&
+        activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+    var couldExplain by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed = granted
+        // Refused for good earlier, Android answers no without asking: its settings page is the way left.
+        if (!granted && !couldExplain && !mayExplain()) openNotificationSettings(context)
+    }
     if (!allowed) {
         Section(null) {
             Text("Notifications are off", style = Not.type.bodyStrong)
             Button("Allow notifications", {
-                if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                val granted = Build.VERSION.SDK_INT < 33 ||
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    // Nothing to ask for: they're switched off in the system's settings.
+                    openNotificationSettings(context)
+                } else {
+                    couldExplain = mayExplain()
+                    ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }, icon = R.drawable.ic_schedule)
         }
     }
-    // Rechecked when the page comes back from the system screen that allows it.
+    // Both are rechecked when the page comes back from the system screen that allows them.
     var exact by remember { mutableStateOf(reminders.canExact) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allowed = reminders.canNotify
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && exact != reminders.canExact) {
                 exact = reminders.canExact
                 reminders.reschedule()

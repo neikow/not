@@ -1,5 +1,9 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.swipeActions
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import dev.lysen.not.ui.ButtonDepth
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
@@ -104,6 +108,8 @@ import kotlinx.coroutines.delay
 fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHabit: (String) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toasts = remember { ToastState() }
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as NotApp
+    val scope = rememberCoroutineScope()
     var showsLists by remember { mutableStateOf(false) }
     var composing by rememberSaveable { mutableStateOf(false) }
     var showsCompleted by rememberSaveable { mutableStateOf(false) }
@@ -130,8 +136,9 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
 
     // Destructive actions confirm after the fact, with Undo, instead of asking first.
     LaunchedEffect(Unit) {
-        viewModel.undoables.collect { undoable ->
-            if (toasts.show(undoable.message, action = "Undo")) viewModel.undo()
+        viewModel.undoables.collectLatest { undoable ->
+            // Going through the Inbox, the sheet has its own Undo; a toast would be behind it.
+            if (!processing) toasts.offerUndo(app, undoable.message, viewModel::undo)
         }
     }
 
@@ -156,7 +163,14 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             actions = {
                 SyncStatus(state.sync, onClick = onOpenSettings)
                 // Upcoming is always by date.
-                if (!state.isUpcoming) SortMenu(state.sort) { viewModel.setSort(state.selectedViewId, it) }
+                SortMenu(
+                    state.sort.takeUnless { state.isUpcoming },
+                    canUndo = viewModel::canUndo,
+                    onUndo = {
+                        viewModel.undo()
+                        scope.launch { toasts.show("Undone") }
+                    },
+                ) { viewModel.setSort(state.selectedViewId, it) }
             },
             // Room for the list dots under the title, kept even when they're hidden.
             header = { Spacer(Modifier.height(4.dp)) },
@@ -294,16 +308,12 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .imePadding()
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
-            ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-            // One place for both, so switching lists swaps one for the other without a jump. Lists that
-            // offer one keep its room, so the toast above stays put when the button goes.
-            val keepsRoom = (state.isInbox || state.isToday) && !composing
-            Box(
-                Modifier.align(Alignment.CenterHorizontally).heightIn(min = if (keepsRoom) FLOATING_ROOM else 0.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Offer(offersProcess && !composing) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
-                Offer(offersEarlier && !composing) {
+            // One place for all of them, just above the tab bar: a list's button steps aside while a
+            // toast is up, and nothing jumps when switching lists.
+            val offers = !composing && toasts.current == null
+            Box(Modifier.align(Alignment.CenterHorizontally), contentAlignment = Alignment.BottomCenter) {
+                Offer(offersProcess && offers) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
+                Offer(offersEarlier && offers) {
                     // Keeps its count while it fades out.
                     var count by remember { mutableStateOf(state.earlier.size) }
                     if (offersEarlier) count = state.earlier.size
@@ -313,6 +323,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                         clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
                     ) { viewModel.moveToToday(state.earlier) }
                 }
+                ToastHost(toasts, Modifier.padding(bottom = 8.dp))
             }
             if (composing) {
                 TaskComposer(
@@ -566,8 +577,8 @@ private fun TaskRow(
     val indent by animateDpAsState(ROW_INDENT * level, spring(stiffness = Spring.StiffnessMedium), label = "indent")
     val checkSize by animateDpAsState(if (level > 0) 20.dp else 24.dp, label = "check")
     SwipeRow(
-        start = SwipeAction(if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
-        end = SwipeAction(R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
+        start = SwipeAction(if (done) "Reopen" else "Complete", if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
+        end = SwipeAction("Delete", R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             viewModel.delete(row.task)
         },
@@ -583,6 +594,7 @@ private fun TaskRow(
                     onLongClick = onHold,
                     onLongClickLabel = onHold?.let { "Actions" },
                 )
+                .swipeActions()
                 .heightIn(min = 56.dp)
                 .padding(start = 12.dp + indent.coerceAtLeast(0.dp), end = 24.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -591,6 +603,7 @@ private fun TaskRow(
                 done,
                 { viewModel.toggle(row.task) },
                 size = checkSize,
+                contentDescription = checkLabel(row.task),
                 ring = colors.priority(row.task.priority).takeUnless { row.done },
             )
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
@@ -622,12 +635,12 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
     val done = summary.doneToday
     if (habit.timed != null) return TodayTimedRow(summary, viewModel, modifier, onOpen, menu, onMenu, onOtherTime)
     SwipeRow(
-        start = SwipeAction(R.drawable.ic_check, colors.accent, colors.onAccent) {
+        start = SwipeAction("Check in", R.drawable.ic_check, colors.accent, colors.onAccent) {
             if (done) return@SwipeAction
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
             viewModel.logHabit(habit.id, 1)
         },
-        end = SwipeAction(R.drawable.ic_remove, colors.track, colors.ink) {
+        end = SwipeAction("Take back a check-in", R.drawable.ic_remove, colors.track, colors.ink) {
             if (summary.count == 0u) return@SwipeAction
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
             viewModel.logHabit(habit.id, -1)
@@ -638,6 +651,7 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
             Modifier
                 .fillMaxWidth()
                 .pressable(onOpen, pressedScale = 0.985f, onClickLabel = "Open habit")
+                .swipeActions()
                 .heightIn(min = 56.dp)
                 .padding(start = 12.dp, end = 24.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1111,10 +1125,18 @@ private val TaskSort.label: String
         TaskSort.TITLE -> "Title"
     }
 
-/** Faint until the list is sorted; dragging a task in a sorted list switches it back to Manual. */
+/**
+ * How the list is sorted (null: it can't be), and Undo for the last change, for when its toast is
+ * gone. Faint until the list is sorted; dragging a task in a sorted list switches it back to Manual.
+ */
 @Composable
-private fun SortMenu(sort: TaskSort, onSort: (TaskSort) -> Unit) {
+private fun SortMenu(sort: TaskSort?, canUndo: () -> Boolean, onUndo: () -> Unit, onSort: (TaskSort) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    if (sort == null) {
+        // Only Undo to offer: straight away, when there is something to take back.
+        if (canUndo()) IconButton(R.drawable.ic_undo, "Undo", onUndo, tint = Not.colors.inkFaint)
+        return
+    }
     Box {
         IconButton(
             R.drawable.ic_sort,
@@ -1127,6 +1149,12 @@ private fun SortMenu(sort: TaskSort, onSort: (TaskSort) -> Unit) {
                 MenuItem(option.label, checked = option == sort, onClick = {
                     open = false
                     onSort(option)
+                })
+            }
+            if (canUndo()) {
+                MenuItem("Undo last change", icon = R.drawable.ic_undo, onClick = {
+                    open = false
+                    onUndo()
                 })
             }
         }

@@ -1,40 +1,38 @@
 package dev.lysen.not
 
 import dev.lysen.not.ui.clay
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.lysen.not.core.TaskItem
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
-import dev.lysen.not.ui.CardDialog
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.Menu
@@ -43,17 +41,33 @@ import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
-import dev.lysen.not.ui.pressable
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 
-/** Everything about one task: title, notes, dates, tags, subtasks, delete. Edits save as you go. */
+/** What a dialog over the sheet is changing. */
+private enum class Editing { When, Deadline, Tags, Parent, Place }
+
+/**
+ * Everything about one task: its two dates up front, what else is set as chips, the rest behind
+ * Tag and More. The note shows once there is one; Enter in the title starts it. Edits save as you go.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, onDismiss: () -> Unit) {
     var title by remember(task.id) { mutableStateOf(task.title) }
     var notes by remember(task.id) { mutableStateOf(task.notes) }
     var subtaskDraft by remember(task.id) { mutableStateOf("") }
+    var editing by remember(task.id) { mutableStateOf<Editing?>(null) }
     val colors = Not.colors
+    val places = (LocalContext.current.applicationContext as NotApp).places
+    var placed by remember { mutableIntStateOf(0) }
+    val place = remember(task.id, placed) { places.labelFor(task.id) }
+    val parent = remember(task.parentId) { task.parentId?.let(viewModel::taskById) }
+
+    // Asked for from the title or More: the note's field shows, empty, with the cursor in it.
+    var noteAsked by remember(task.id) { mutableIntStateOf(0) }
+    val noteFocus = remember { FocusRequester() }
+    LaunchedEffect(task.id, noteAsked) { if (noteAsked > 0) noteFocus.requestFocus() }
 
     // Notes save once typing pauses; each save is one undo step.
     LaunchedEffect(task.id, notes) {
@@ -66,6 +80,10 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
     fun saveTitle() {
         if (title.isNotBlank() && title != task.title) viewModel.rename(task.id, title)
     }
+    fun writeNote() {
+        saveTitle()
+        noteAsked++
+    }
 
     Sheet(onDismiss = {
         saveTitle()
@@ -75,260 +93,258 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(start = 12.dp, end = 24.dp, bottom = 20.dp),
+                .padding(bottom = 20.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RoundCheck(task.completedAt != null, { viewModel.toggle(task) }, ring = colors.priority(task.priority))
+            Row(Modifier.padding(start = 12.dp, end = 20.dp)) {
+                RoundCheck(task.completedAt != null, { viewModel.toggle(task) }, ring = colors.priority(task.priority), contentDescription = checkLabel(task))
                 Field(
                     title,
-                    { title = it },
+                    // A title is one line, however many it wraps to: a keyboard's Enter goes on to the note.
+                    {
+                        val entered = it.length == title.length + 1 && it.count { c -> c == '\n' } == 1
+                        if (entered) writeNote() else title = it.replace('\n', ' ')
+                    },
                     "Title",
                     style = Not.type.title,
-                    onDone = ::saveTitle,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    singleLine = false,
+                    imeAction = ImeAction.Next,
+                    onDone = ::writeNote,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp, top = 4.dp),
                 )
             }
-            Field(
-                notes,
-                { notes = it },
-                "Notes",
-                style = Not.type.body.merge(color = colors.inkMuted),
-                singleLine = false,
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth().padding(start = 48.dp, top = 4.dp, bottom = 12.dp),
-            )
-            FlowRow(
-                Modifier.padding(start = 48.dp, bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SchedulePill(task, viewModel)
-                DeadlinePill(task, viewModel)
-                PriorityPill(task, viewModel)
-                TagsPill(task, state, viewModel)
-                ParentPill(task, state, viewModel)
-                PlacePill(task)
+            if (notes.isNotEmpty() || noteAsked > 0) {
+                Field(
+                    notes,
+                    { notes = it },
+                    "Note",
+                    style = Not.type.body.merge(color = colors.inkMuted),
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth().padding(start = 60.dp, end = 20.dp).focusRequester(noteFocus),
+                )
             }
 
-            // Subtasks sit in a soft card, like a checklist inside the task.
-            Column(
-                Modifier
-                    .padding(start = 12.dp)
-                    .fillMaxWidth()
-                    .clay(colors.clay.well, RoundedCornerShape(22.dp))
-                    .padding(vertical = 6.dp),
-            ) {
-                Text("Subtasks", style = Not.type.label, color = colors.inkMuted, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp))
-                state.openSubtasks.forEach { subtask ->
-                    val done = subtask.completedAt != null
-                    Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp)
-                        Text(
-                            subtask.title,
-                            style = Not.type.body,
-                            color = if (done) colors.inkFaint else colors.ink,
-                            textDecoration = if (done) TextDecoration.LineThrough else null,
-                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            Column(Modifier.padding(horizontal = 20.dp).padding(top = 12.dp)) {
+                TaskDates(task, onWhen = { editing = Editing.When }, onDeadline = { editing = Editing.Deadline })
+
+                val prioritized = task.priority > 0u
+                if (prioritized || task.tags.isNotEmpty() || place != null || parent != null) {
+                    FlowRow(
+                        Modifier.padding(top = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (prioritized) PriorityPill(task, viewModel)
+                        if (task.tags.isNotEmpty()) Chip(R.drawable.ic_tag, task.tags.joinToString(" ") { "#$it" }, onClick = { editing = Editing.Tags })
+                        if (place != null) Chip(R.drawable.ic_place, place, onClick = { editing = Editing.Place })
+                        if (parent != null) {
+                            Chip(
+                                R.drawable.ic_indent,
+                                "Under “${parent.title}”",
+                                onClick = { editing = Editing.Parent },
+                                onRemove = { viewModel.moveOut(task) },
+                                removeLabel = "Move out of “${parent.title}”",
+                            )
+                        }
+                    }
+                }
+
+                // Subtasks sit in a soft card, like a checklist inside the task.
+                Column(
+                    Modifier
+                        .padding(top = 14.dp)
+                        .fillMaxWidth()
+                        .clay(colors.clay.well, RoundedCornerShape(22.dp))
+                        .padding(vertical = 4.dp),
+                ) {
+                    state.openSubtasks.forEach { subtask ->
+                        val done = subtask.completedAt != null
+                        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp, contentDescription = checkLabel(subtask))
+                            Text(
+                                subtask.title,
+                                style = Not.type.body,
+                                color = if (done) colors.inkFaint else colors.ink,
+                                textDecoration = if (done) TextDecoration.LineThrough else null,
+                                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            )
+                        }
+                    }
+                    Row(Modifier.padding(start = 16.dp, end = 12.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(R.drawable.ic_add, null, tint = colors.accentInk, size = 20.dp)
+                        Field(
+                            subtaskDraft,
+                            { subtaskDraft = it },
+                            "Add subtask",
+                            onDone = {
+                                if (subtaskDraft.isNotBlank()) viewModel.addSubtask(subtaskDraft, parentId = task.id)
+                                subtaskDraft = ""
+                            },
+                            modifier = Modifier.weight(1f).padding(start = 12.dp),
                         )
                     }
                 }
-                Row(Modifier.padding(start = 16.dp, end = 12.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(R.drawable.ic_add, null, tint = colors.accentInk, size = 20.dp)
-                    Spacer(Modifier.size(14.dp))
-                    Field(
-                        subtaskDraft,
-                        { subtaskDraft = it },
-                        "Add subtask",
-                        onDone = {
-                            if (subtaskDraft.isNotBlank()) viewModel.addSubtask(subtaskDraft, parentId = task.id)
-                            subtaskDraft = ""
-                        },
-                        modifier = Modifier.weight(1f),
+
+                // As in Process Inbox; their words, not their touch areas, line up with the card.
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Row(Modifier.weight(1f).offset(x = -QUIET_INSET)) {
+                        Button("Tag", { editing = Editing.Tags }, kind = ButtonKind.Quiet, icon = R.drawable.ic_tag, ink = colors.inkMuted)
+                        Button("Delete", {
+                            close()
+                            viewModel.delete(task)
+                        }, kind = ButtonKind.Quiet, icon = R.drawable.ic_delete, ink = colors.danger)
+                    }
+                    MoreButton(
+                        task,
+                        viewModel,
+                        Modifier.offset(x = QUIET_INSET),
+                        onNote = if (notes.isEmpty()) ::writeNote else null,
+                        onPlace = if (place == null) ({ editing = Editing.Place }) else null,
+                        onParent = if (parent == null) ({ editing = Editing.Parent }) else null,
                     )
                 }
             }
-
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, top = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Spacer(Modifier.weight(1f))
-                Button("Delete", {
-                    close()
-                    viewModel.delete(task)
-                }, kind = ButtonKind.Danger, icon = R.drawable.ic_delete)
-            }
         }
+    }
+
+    val done = { editing = null }
+    when (editing) {
+        Editing.When -> ScheduleDialog(task, viewModel, onDismiss = done)
+        Editing.Deadline -> DeadlineDialog(task, viewModel, onDismiss = done)
+        Editing.Tags -> TagsDialog(task.tags, state, onSave = { viewModel.setTags(task.id, it) }, onDismiss = done)
+        Editing.Place -> PlaceDialog(task, places, onChanged = { placed++ }, onDismiss = done)
+        Editing.Parent -> ParentPicker(task, state, viewModel, onPick = {
+            done()
+            viewModel.nest(task, it.id, null, say = true)
+        }, onDismiss = done)
+        null -> {}
     }
 }
 
-/** When the task is planned for: tap to change it in words ("fri 9am", "every mon", "someday"). */
+/** When it's planned for and when it must be done by; the first in mint once it's set. */
 @Composable
-private fun SchedulePill(task: TaskItem, viewModel: TasksViewModel) {
-    var editing by remember { mutableStateOf(false) }
-    val label = when {
+private fun TaskDates(task: TaskItem, onWhen: () -> Unit, onDeadline: () -> Unit) {
+    val planned = when {
         task.someday -> "Someday"
         else -> scheduleLabel(task.start, task.time, task.repeat.takeIf { task.start != null })
     }
-    val colors = Not.colors
-    Chip(
-        when {
-            task.someday -> R.drawable.ic_someday
-            task.repeat != null && task.start != null -> R.drawable.ic_repeat
-            else -> R.drawable.ic_calendar
+    val due = task.deadline?.let { "Due " + (scheduleLabel(it, null, task.repeat.takeIf { task.start == null }) ?: it) }
+    val late = task.deadline?.let { it < today() } == true && task.completedAt == null
+    ButtonPair(
+        long = listOfNotNull(planned, due).any { it.length > 16 },
+        first = {
+            Button(
+                planned ?: "When",
+                onWhen,
+                it,
+                kind = if (planned == null) ButtonKind.Secondary else ButtonKind.Primary,
+                icon = when {
+                    task.someday -> R.drawable.ic_someday
+                    task.repeat != null && task.start != null -> R.drawable.ic_repeat
+                    else -> R.drawable.ic_calendar
+                },
+            )
         },
-        label ?: "When",
-        quiet = task.start == null && !task.someday,
-        onClick = { editing = true },
+        second = { Button(due ?: "Deadline", onDeadline, it, kind = if (late) ButtonKind.Danger else ButtonKind.Secondary, icon = R.drawable.ic_deadline) },
     )
-    if (editing) ScheduleDialog(task, viewModel, onDismiss = { editing = false })
 }
 
-/** The day it must be done by: accent on the day, red after. */
+/** What isn't set yet and is wanted less often; what is set shows as a chip instead. */
 @Composable
-private fun DeadlinePill(task: TaskItem, viewModel: TasksViewModel) {
-    var editing by remember { mutableStateOf(false) }
-    val colors = Not.colors
-    val deadline = task.deadline
-    val today = today()
-    Chip(
-        R.drawable.ic_deadline,
-        deadline?.let { "Due " + (scheduleLabel(it, null, task.repeat.takeIf { task.start == null }) ?: it) } ?: "Deadline",
-        tint = when {
-            deadline == null -> null
-            deadline < today -> colors.danger
-            else -> colors.accentInk
-        },
-        quiet = deadline == null,
-        onClick = { editing = true },
-    )
-    if (editing) {
-        val chips = listOf("Today" to "today", "Tomorrow" to "tomorrow", "Friday" to "fri", "End of month" to "end of month")
-        WordsDialog("Deadline", "fri, 12 dec, end of month…", chips, canClear = deadline != null, onPick = { viewModel.setDeadline(task, it) }, onDismiss = { editing = false })
+private fun MoreButton(
+    task: TaskItem,
+    viewModel: TasksViewModel,
+    modifier: Modifier,
+    onNote: (() -> Unit)?,
+    onPlace: (() -> Unit)?,
+    onParent: (() -> Unit)?,
+) {
+    var open by remember { mutableStateOf(false) }
+    var priorities by remember { mutableStateOf(false) }
+    if (onNote == null && onPlace == null && onParent == null && task.priority > 0u) return
+    fun then(action: () -> Unit) = {
+        open = false
+        action()
     }
-}
-
-@Composable
-private fun TagsPill(task: TaskItem, state: UiState, viewModel: TasksViewModel) {
-    var editing by remember { mutableStateOf(false) }
-    Chip(
-        R.drawable.ic_tag,
-        if (task.tags.isEmpty()) "Tags" else task.tags.joinToString(" ") { "#$it" },
-        quiet = task.tags.isEmpty(),
-        onClick = { editing = true },
-    )
-    if (editing) TagsDialog(task.tags, state, onSave = { viewModel.setTags(task.id, it) }, onDismiss = { editing = false })
-}
-
-/** "Under Trip" (tap to change, × to move it out), or "Make subtask" to pick a parent. */
-@Composable
-private fun ParentPill(task: TaskItem, state: UiState, viewModel: TasksViewModel) {
-    var picking by remember { mutableStateOf(false) }
-    val parent = remember(task.parentId) { task.parentId?.let(viewModel::taskById) }
-    if (parent == null) {
-        Chip(R.drawable.ic_indent, "Make subtask", quiet = true, onClick = { picking = true })
-    } else {
-        Chip(
-            R.drawable.ic_indent,
-            "Under “${parent.title}”",
-            onClick = { picking = true },
-            onRemove = { viewModel.moveOut(task) },
-        )
-    }
-    if (picking) {
-        ParentPicker(task, state, viewModel, onPick = {
-            picking = false
-            viewModel.nest(task, it.id, null, say = true)
-        }, onDismiss = { picking = false })
-    }
-}
-
-/** A plain field for a date in words, with a few quick picks. */
-@Composable
-private fun WordsDialog(title: String, placeholder: String, chips: List<Pair<String, String>>, canClear: Boolean, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    fun pick(words: String) {
-        onPick(words)
-        onDismiss()
-    }
-    CardDialog(
-        title = title,
-        onDismiss = onDismiss,
-        buttons = {
-            if (canClear) Button("Clear", { pick("") }, kind = ButtonKind.Quiet)
-            Button("Cancel", onDismiss, kind = ButtonKind.Quiet)
-            Button("Save", { pick(text) }, enabled = text.isNotBlank())
-        },
-    ) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((label, words) in chips) Chip(R.drawable.ic_calendar, label, onClick = { pick(words) })
-        }
-        Field(text, { text = it }, placeholder, filled = true, onDone = { if (text.isNotBlank()) pick(text) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-    }
-}
-
-@Composable
-private fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss: () -> Unit) {
-    val draft = rememberTaskDraft()
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    fun save() {
-        if (!draft.isBlank) viewModel.setSchedule(task.id, draft.text, draft.dismissed)
-        onDismiss()
-    }
-    fun pick(words: String) {
-        viewModel.setSchedule(task.id, words)
-        onDismiss()
-    }
-    CardDialog(
-        title = "When",
-        onDismiss = onDismiss,
-        buttons = {
-            if (task.start != null || task.someday || task.deadline != null) Button("Clear", { pick("") }, kind = ButtonKind.Quiet)
-            Button("Cancel", onDismiss, kind = ButtonKind.Quiet)
-            Button("Save", ::save, enabled = !draft.isBlank)
-        },
-    ) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((label, words) in listOf("Today" to "today", "This evening" to "tonight", "Tomorrow" to "tomorrow", "This weekend" to "this weekend", "Next week" to "next week", "Someday" to "someday")) {
-                Chip(R.drawable.ic_calendar, label, onClick = { pick(words) })
+    Box(modifier) {
+        Button("More", {
+            priorities = false
+            open = true
+        }, kind = ButtonKind.Quiet, icon = R.drawable.ic_more_vert, ink = Not.colors.inkMuted)
+        Menu(open, onDismiss = { open = false }) {
+            if (priorities) {
+                PriorityItems(task, viewModel, onDone = { open = false })
+            } else {
+                if (onNote != null) MenuItem("Add a note", then(onNote), icon = R.drawable.ic_note)
+                if (task.priority == 0u.toUByte()) MenuItem("Priority", { priorities = true }, icon = R.drawable.ic_flag)
+                if (onPlace != null) MenuItem("Place", then(onPlace), icon = R.drawable.ic_place)
+                if (onParent != null) MenuItem("Make subtask", then(onParent), icon = R.drawable.ic_indent)
             }
         }
-        TaskDraftField(
-            draft,
-            "fri 9am, every last fri, in 2 hours…",
-            onSubmit = ::save,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp)
-                .clay(Not.colors.clay.well, RoundedCornerShape(16.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .focusRequester(focus),
-        )
-        TokenChips(draft, Modifier.padding(top = 8.dp))
     }
 }
 
+/** The day it must be done by. */
+@Composable
+private fun DeadlineDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss: () -> Unit) {
+    val deadline = task.deadline
+    DateDialog(
+        title = "Deadline",
+        placeholder = "fri, 12 dec, end of month…",
+        chips = listOf("Today" to "today", "Tomorrow" to "tomorrow", "Friday" to "fri", "End of month" to "end of month"),
+        day = deadline?.let(LocalDate::parse),
+        time = null,
+        timed = false,
+        says = { day, _, _ -> day?.let { "Due " + (scheduleLabel(it.toString(), null, null) ?: it) } ?: "No deadline" },
+        canClear = deadline != null,
+        onWords = { words, _ -> viewModel.setDeadline(task, words) },
+        onPick = { day, _ -> viewModel.setDeadlineDay(task, day.toString()) },
+        onDismiss = onDismiss,
+    )
+}
+
+/**
+ * The start: a day and maybe a time. Picking them keeps the deadline and the repeat. What is set goes
+ * through [save], for a caller that has more to do then.
+ */
+@Composable
+internal fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, save: (() -> Unit) -> Unit = { it() }, onDismiss: () -> Unit) {
+    DateDialog(
+        title = "When",
+        placeholder = "fri 9am, every last fri, in 2 hours…",
+        chips = listOf("Today" to "today", "This evening" to "tonight", "Tomorrow" to "tomorrow", "This weekend" to "this weekend", "Next week" to "next week", "Someday" to "someday"),
+        day = task.start?.let(LocalDate::parse),
+        time = task.time,
+        timed = true,
+        says = { day, time, typed ->
+            when {
+                typed?.someday == true || (typed == null && day == null && task.someday) -> "Someday"
+                day == null -> typed?.deadline?.let { "Due " + (scheduleLabel(it, null, null) ?: it) } ?: "No date"
+                else -> scheduleLabel(day.toString(), time, if (typed != null) typed.repeat else task.repeat).orEmpty()
+            }
+        },
+        canClear = task.start != null || task.someday || task.deadline != null,
+        onWords = { words, dismissed -> save { viewModel.setSchedule(task.id, words, dismissed) } },
+        onPick = { day, time -> save { viewModel.setStart(task, day.toString(), time) } },
+        onDismiss = onDismiss,
+    )
+}
+
+/** The priority a task has; tap for another, or none. */
 @Composable
 private fun PriorityPill(task: TaskItem, viewModel: TasksViewModel) {
     var open by remember { mutableStateOf(false) }
-    val colors = Not.colors
     Box {
-        Chip(
-            R.drawable.ic_flag,
-            if (task.priority > 0u) priorityName(task.priority) else "Priority",
-            tint = colors.priority(task.priority),
-            quiet = task.priority == 0u.toUByte(),
-            onClick = { open = true },
-        )
-        Menu(open, onDismiss = { open = false }) {
-            for (p in listOf<UByte>(3u, 2u, 1u, 0u)) {
-                MenuItem(priorityName(p), icon = R.drawable.ic_flag, enabled = p != task.priority, onClick = {
-                    viewModel.setPriority(task.id, p)
-                    open = false
-                })
-            }
-        }
+        Chip(R.drawable.ic_flag, priorityName(task.priority), tint = Not.colors.priority(task.priority), onClick = { open = true })
+        Menu(open, onDismiss = { open = false }) { PriorityItems(task, viewModel, onDone = { open = false }) }
+    }
+}
+
+@Composable
+private fun PriorityItems(task: TaskItem, viewModel: TasksViewModel, onDone: () -> Unit) {
+    for (p in listOf<UByte>(3u, 2u, 1u, 0u)) {
+        MenuItem(priorityName(p), icon = R.drawable.ic_flag, enabled = p != task.priority, onClick = {
+            viewModel.setPriority(task.id, p)
+            onDone()
+        })
     }
 }
