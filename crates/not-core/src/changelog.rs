@@ -13,6 +13,18 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.4.0",
+        highlights: &[
+            "The web companion has a new look to match the app, and tasks can be edited there: dates, repeats, tags, notes and subtasks, with Undo after deleting.",
+            "Android: make a smart list by tapping what it shows; no filter to type.",
+            "Android: hold a task or a timed habit for a menu right beside it.",
+            "Android: pages, notes and workouts open into place, and subtasks slide as you drag them.",
+            "Android: drag today's habits into the order you want, timed ones too.",
+            "The weekly review is gone, along with its Sunday notification.",
+            "Fixed: the Mac app crashing when opening Notes, the + button cut off in compact widgets, and text sitting far below a picture in notes on Android.",
+        ],
+    },
+    Release {
         version: "0.3.0",
         highlights: &[
             "A new look on Android: soft, moulded surfaces, a new typeface, and widgets and light mode to match.",
