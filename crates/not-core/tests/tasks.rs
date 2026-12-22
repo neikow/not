@@ -855,7 +855,7 @@ fn devices_migrating_at_once_converge() {
     assert_eq!(open(&mac, GROCERIES), open(&phone, GROCERIES));
 }
 
-// ---- snooze, paste, progress, logbook, review ---------------------------------------------------
+// ---- snooze, paste, progress, logbook -----------------------------------------------------------
 
 #[test]
 fn snoozing_puts_tasks_off() {
@@ -940,28 +940,16 @@ fn rows_count_their_subtasks() {
 }
 
 #[test]
-fn logbook_and_stale_tasks() {
+fn the_logbook_is_latest_first() {
     let s = Store::open_in_memory().unwrap();
     let a = add(&s, INBOX, "a");
     let b = add(&s, INBOX, "b");
     add(&s, INBOX, "c");
-    add(&s, INBOX, "later fri");
-    add(&s, INBOX, "maybe someday");
     s.set_completed(&a, true, today()).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(3));
     s.set_completed(&b, true, today()).unwrap();
     assert_eq!(titles(&s.logbook(10).unwrap()), ["b", "a"]);
     assert_eq!(titles(&s.logbook(1).unwrap()), ["b"]);
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    assert!(s.stale_tasks(now, 30).unwrap().is_empty(), "just made");
-    let month = now + 31 * 86_400_000;
-    assert_eq!(titles(&s.stale_tasks(month, 30).unwrap()), ["c"]);
-    s.rename(&find(&s, "c").id, "c2").unwrap();
-    assert!(s.stale_tasks(now + 86_400_000, 30).unwrap().is_empty());
 }
 
 // ---- later in a view ----------------------------------------------------------------------------

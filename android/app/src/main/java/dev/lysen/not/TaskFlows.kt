@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lysen.not.core.Snooze
-import dev.lysen.not.core.TaskItem
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.EmptyState
@@ -112,106 +111,6 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
             }
         }
     }
-}
-
-/**
- * A weekly look over everything: empty the Inbox, deal with what slipped, go through Someday, and ask
- * about tasks nobody touched for a month. Each step lists its tasks with a few actions each.
- */
-@Composable
-fun ReviewFlow(viewModel: TasksViewModel, onProcessInbox: () -> Unit, onDismiss: () -> Unit) {
-    var step by remember { mutableIntStateOf(0) }
-    // Tasks dealt with in this review, hidden from its lists.
-    var handled by remember { mutableStateOf(setOf<String>()) }
-    fun done(task: TaskItem) {
-        handled = handled + task.id
-    }
-    Sheet(onDismiss) { close ->
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
-            Text("Weekly review", style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
-            Text(if (step < 4) "Step ${step + 1} of 4" else "Done", style = Not.type.caption, color = Not.colors.inkMuted, modifier = Modifier.padding(bottom = 12.dp))
-            when (step) {
-                0 -> {
-                    val inbox = remember { viewModel.viewTasks(INBOX_ID) }
-                    ReviewHeading("Inbox", if (inbox.isEmpty()) "Empty: nothing to sort." else "${inbox.size} waiting for a day, a tag or Someday.")
-                    if (inbox.isNotEmpty()) {
-                        Button("Process Inbox", {
-                            close()
-                            onProcessInbox()
-                        }, icon = R.drawable.ic_play)
-                    }
-                }
-                1 -> {
-                    val earlier = remember { viewModel.viewTasks(TODAY_ID).filter { it.start?.let { d -> d < today() } == true } }
-                    ReviewHeading("Slipped", if (earlier.isEmpty()) "Nothing left over from earlier days." else "Planned for an earlier day and not done yet.")
-                    if (earlier.any { it.id !in handled }) {
-                        Button("Move all to today", {
-                            viewModel.moveToToday(earlier.filter { it.id !in handled })
-                            handled = handled + earlier.map { it.id }
-                        }, kind = ButtonKind.Secondary, icon = R.drawable.ic_today)
-                    }
-                    earlier.filter { it.id !in handled }.forEach { task ->
-                        ReviewRow(task) {
-                            ReviewAction("Today") { viewModel.moveToToday(listOf(task)); done(task) }
-                            ReviewAction("Next week") { viewModel.snooze(listOf(task), Snooze.NEXT_WEEK); done(task) }
-                            ReviewAction("Someday") { viewModel.setSomeday(task); done(task) }
-                            ReviewAction("Done") { viewModel.toggle(task); done(task) }
-                        }
-                    }
-                }
-                2 -> {
-                    val someday = remember { viewModel.viewTasks(SOMEDAY_ID) }
-                    ReviewHeading("Someday", if (someday.isEmpty()) "Nothing parked." else "Still maybe? Bring one back or let it go.")
-                    someday.filter { it.id !in handled }.forEach { task ->
-                        ReviewRow(task) {
-                            ReviewAction("Today") { viewModel.moveToToday(listOf(task)); done(task) }
-                            ReviewAction("Keep") { viewModel.keep(task); done(task) }
-                            ReviewAction("Delete") { viewModel.delete(task); done(task) }
-                        }
-                    }
-                }
-                3 -> {
-                    val stale = remember { viewModel.staleTasks() }
-                    ReviewHeading("Untouched for a month", if (stale.isEmpty()) "Every undated task has been looked at lately." else "No date and no change in 30 days: still relevant?")
-                    stale.filter { it.id !in handled }.forEach { task ->
-                        ReviewRow(task) {
-                            ReviewAction("Keep") { viewModel.keep(task); done(task) }
-                            ReviewAction("Today") { viewModel.moveToToday(listOf(task)); done(task) }
-                            ReviewAction("Someday") { viewModel.setSomeday(task); done(task) }
-                            ReviewAction("Done") { viewModel.toggle(task); done(task) }
-                            ReviewAction("Delete") { viewModel.delete(task); done(task) }
-                        }
-                    }
-                }
-                else -> EmptyState(R.drawable.ic_review, "Reviewed", "Everything has a place. See you next week.")
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                if (step in 1..3) Button("Back", { step-- }, kind = ButtonKind.Quiet)
-                if (step < 4) Button("Next", { step++ }) else Button("Close", close)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReviewHeading(title: String, hint: String) {
-    Text(title, style = Not.type.bodyStrong)
-    Text(hint, style = Not.type.body, color = Not.colors.inkMuted, modifier = Modifier.padding(bottom = 12.dp))
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReviewRow(task: TaskItem, actions: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(task.title, style = Not.type.body)
-        TaskMeta(task, done = false)
-        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
-    }
-}
-
-@Composable
-private fun ReviewAction(label: String, onClick: () -> Unit) {
-    Chip(R.drawable.ic_check, label, tint = Not.colors.ink, quiet = true, onClick = onClick)
 }
 
 /** Everything completed, by day, latest first; tapping the check reopens one. */

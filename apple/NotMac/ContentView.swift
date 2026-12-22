@@ -112,7 +112,6 @@ private struct Sidebar: View {
     @State private var editing: ViewDraft?
     @State private var renamingTag: String?
     @State private var tagDraft = ""
-    @State private var reviewing = false
     @State private var showsLogbook = false
 
     var body: some View {
@@ -222,9 +221,6 @@ private struct Sidebar: View {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 Spacer()
-                Button { reviewing = true } label: { Label("Weekly Review", systemImage: "checklist") }
-                    .labelStyle(.iconOnly)
-                    .help("Weekly review")
                 Button { showsLogbook = true } label: { Label("Logbook", systemImage: "book.closed") }
                     .labelStyle(.iconOnly)
                     .help("Logbook: everything completed, by day")
@@ -241,7 +237,6 @@ private struct Sidebar: View {
         }
         .sheet(item: $sharing) { list in ShareSheet(model: model, list: list) }
         .sheet(item: $editing) { draft in ViewEditor(model: model, draft: draft) }
-        .sheet(isPresented: $reviewing) { ReviewSheet(model: model) }
         .sheet(isPresented: $showsLogbook) { LogbookSheet(model: model) }
         .sheet(isPresented: $model.processingInbox) { ProcessInboxSheet(model: model) }
     }

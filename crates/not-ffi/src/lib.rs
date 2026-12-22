@@ -1120,11 +1120,6 @@ impl NotStore {
         Ok(s.start.map(|d| d.to_string()).unwrap_or_default())
     }
 
-    /// "Still relevant" in the weekly review: the task counts as looked at now.
-    pub fn keep_task(&self, id: String) -> Result<(), NotError> {
-        Ok(self.store.keep_task(&id)?)
-    }
-
     /// 0 = none … 3 = high.
     pub fn set_priority(&self, id: String, priority: u8) -> Result<(), NotError> {
         Ok(self.store.set_priority(&id, priority)?)
@@ -1787,16 +1782,6 @@ impl NotStore {
             .collect())
     }
 
-    /// Open undated tasks nobody has touched for `days`, oldest first (for the weekly review).
-    pub fn stale_tasks(&self, days: u32) -> Result<Vec<TaskItem>, NotError> {
-        Ok(self
-            .store
-            .stale_tasks(now_millis(), days)?
-            .into_iter()
-            .map(TaskItem::from)
-            .collect())
-    }
-
     /// Tasks whose title or notes contain every word of `query`, open first. At most `limit`.
     pub fn search_tasks(&self, query: String, limit: u32) -> Result<Vec<TaskItem>, NotError> {
         Ok(self
@@ -2222,12 +2207,6 @@ impl From<SyncStatus> for SyncState {
 /// Clones the observer out so callbacks never run while holding the lock.
 fn current(observer: &SharedObserver) -> Option<Arc<dyn StoreObserver>> {
     observer.lock().unwrap().clone()
-}
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn share(server_url: &str, s: not_core::ShareInfo) -> ListShare {

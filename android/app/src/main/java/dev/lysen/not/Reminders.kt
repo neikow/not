@@ -34,8 +34,6 @@ data class ReminderSettings(
     /** An evening nudge naming the habits still to do today. */
     val habits: Boolean = true,
     val habitsAt: Int = 20 * 60,
-    /** Sunday evening: time for the weekly review. */
-    val review: Boolean = true,
 )
 
 /**
@@ -72,7 +70,6 @@ class Reminders(private val app: NotApp) {
             .putInt(KEY_DIGEST_AT, settings.digestAt)
             .putBoolean(KEY_HABITS, settings.habits)
             .putInt(KEY_HABITS_AT, settings.habitsAt)
-            .putBoolean(KEY_REVIEW, settings.review)
             .apply()
         reschedule()
     }
@@ -98,7 +95,6 @@ class Reminders(private val app: NotApp) {
 
         dailyIntent(ACTION_DIGEST).let { if (s.digest) setAlarm(next(now, s.digestAt), it) else alarms.cancel(it) }
         dailyIntent(ACTION_HABITS).let { if (s.habits) setAlarm(next(now, s.habitsAt), it) else alarms.cancel(it) }
-        dailyIntent(ACTION_REVIEW).let { if (s.review) setAlarm(nextSunday(now), it) else alarms.cancel(it) }
         app.places.registerAll()
     }
 
@@ -208,22 +204,6 @@ class Reminders(private val app: NotApp) {
         reschedule()
     }
 
-    internal fun showReview() {
-        val inbox = runCatching { app.store.views(LocalDate.now().toString()) }.getOrNull()
-            ?.firstOrNull { it.id == INBOX_ID }?.openCount?.toInt() ?: 0
-        notify(
-            NOTIFICATION_REVIEW,
-            NotificationCompat.Builder(app, CHANNEL_DIGEST)
-                .setSmallIcon(R.drawable.ic_review)
-                .setContentTitle("Weekly review")
-                .setContentText(if (inbox > 0) "$inbox in the Inbox, plus what slipped and Someday." else "A few minutes to look over what's slipped and Someday.")
-                .setAutoCancel(true)
-                .setContentIntent(openApp(tab = Tab.Tasks.name, review = true))
-                .build(),
-        )
-        reschedule()
-    }
-
     /** "Tomorrow" on a task's notification: its start date moves to tomorrow, time kept. */
     internal fun putOff(id: String) {
         NotificationManagerCompat.from(app).cancel(id.hashCode())
@@ -268,15 +248,14 @@ class Reminders(private val app: NotApp) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun openApp(tab: String? = null, review: Boolean = false): PendingIntent =
+    private fun openApp(tab: String? = null): PendingIntent =
         PendingIntent.getActivity(
             app,
-            tab.hashCode() + if (review) 1 else 0,
+            tab.hashCode(),
             Intent(app, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .apply {
                     if (tab != null) putExtra(MainActivity.EXTRA_TAB, tab)
-                    if (review) putExtra(MainActivity.EXTRA_REVIEW, true)
                 },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -291,7 +270,6 @@ class Reminders(private val app: NotApp) {
         digestAt = prefs.getInt(KEY_DIGEST_AT, 9 * 60),
         habits = prefs.getBoolean(KEY_HABITS, true),
         habitsAt = prefs.getInt(KEY_HABITS_AT, 20 * 60),
-        review = prefs.getBoolean(KEY_REVIEW, true),
     )
 
     companion object {
@@ -299,7 +277,6 @@ class Reminders(private val app: NotApp) {
         const val CHANNEL_DIGEST = "daily_summaries"
         private const val NOTIFICATION_DIGEST = 2001
         private const val NOTIFICATION_HABITS = 2002
-        private const val NOTIFICATION_REVIEW = 2003
 
         internal const val ACTION_TASK = "dev.lysen.not.REMIND_TASK"
         internal const val ACTION_DIGEST = "dev.lysen.not.REMIND_DIGEST"
@@ -308,7 +285,6 @@ class Reminders(private val app: NotApp) {
         internal const val ACTION_SNOOZE = "dev.lysen.not.REMIND_SNOOZE"
         internal const val ACTION_SNOOZED = "dev.lysen.not.REMIND_SNOOZED"
         internal const val ACTION_TOMORROW = "dev.lysen.not.REMIND_TOMORROW"
-        internal const val ACTION_REVIEW = "dev.lysen.not.REMIND_REVIEW"
         internal const val EXTRA_ID = "id"
         internal const val EXTRA_TITLE = "title"
 
@@ -318,18 +294,11 @@ class Reminders(private val app: NotApp) {
         private const val KEY_DIGEST_AT = "digest_at"
         private const val KEY_HABITS = "habits"
         private const val KEY_HABITS_AT = "habits_at"
-        private const val KEY_REVIEW = "review"
 
         /** The next [minutes]-after-midnight from [now], today or tomorrow. */
         fun next(now: LocalDateTime, minutes: Int): LocalDateTime {
             val today = now.toLocalDate().atTime(LocalTime.of(minutes / 60, minutes % 60))
             return if (today.isAfter(now)) today else today.plusDays(1)
-        }
-
-        /** The coming Sunday at 18:00 (next week's once past). */
-        fun nextSunday(now: LocalDateTime): LocalDateTime {
-            val sunday = now.toLocalDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY)).atTime(18, 0)
-            return if (sunday.isAfter(now)) sunday else sunday.plusWeeks(1)
         }
     }
 }
@@ -353,7 +322,6 @@ class ReminderReceiver : BroadcastReceiver() {
             Reminders.ACTION_DONE -> if (id != null) reminders.complete(id)
             Reminders.ACTION_SNOOZE -> if (id != null) reminders.snooze(id, title)
             Reminders.ACTION_TOMORROW -> if (id != null) reminders.putOff(id)
-            Reminders.ACTION_REVIEW -> reminders.showReview()
             // Boot, clock or time zone change, app update: alarms were cleared or are off.
             else -> reminders.reschedule()
         }
