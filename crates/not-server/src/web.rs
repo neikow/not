@@ -7,7 +7,7 @@
 //! - `/s/<token>`: one view (smart list, ADR 0014), for anyone with the link; the owner chose
 //!   read-only or edit.
 //!
-//! A task's own page is in `web/task.rs`.
+//! A task's own page is in `web/task.rs`, notes are in `web/note.rs`.
 //!
 //! Plain HTML forms that work without scripts. `web/app.js` makes the owner's quicker, and scripts
 //! report the browser's UTC offset, so dates typed in
@@ -31,6 +31,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod note;
 mod task;
 mod ui;
 
@@ -53,8 +54,7 @@ pub fn routes() -> Router<AppState> {
         .route("/habits", get(habits_page))
         .route("/h/{habit}/toggle", post(toggle_habit))
         .route("/workouts", get(workouts_page))
-        .route("/notes", get(notes_page))
-        .route("/n/{note}", get(note_page))
+        .merge(note::routes())
         .route("/img/{id}", get(image))
         .route("/s/{token}", get(shared_page))
         .route("/s/{token}/live", get(shared_live))
@@ -150,7 +150,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     response
 }
 
-/// Set right after deleting a task, on the page that offers to undo it.
+/// Set right after deleting a task or note, on the page that offers to undo it.
 #[derive(Deserialize)]
 struct AfterDelete {
     deleted: Option<String>,
@@ -658,107 +658,6 @@ async fn toggle_task(
     Redirect::to(safe_back(&form.back, "/")).into_response()
 }
 
-async fn notes_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if signed_in(&state, &headers).is_none() {
-        return Redirect::to("/login").into_response();
-    }
-    let Some(store) = state.replica(true) else {
-        return unavailable();
-    };
-    let (folders, notes) = match (store.folders(), store.notes(None)) {
-        (Ok(f), Ok(n)) => (f, n),
-        (Err(e), _) | (_, Err(e)) => return core_error(e),
-    };
-    let mut body = String::from("<main><h1>Notes</h1>");
-    if notes.is_empty() {
-        body.push_str(&empty(
-            "notes",
-            "No notes yet",
-            "Write them in the app and read them here.",
-        ));
-    }
-    let mut groups: Vec<(Option<String>, String)> = vec![(None, String::new())];
-    groups.extend(folders.iter().map(|f| (Some(f.id.clone()), f.title.clone())));
-    for (folder, title) in groups {
-        let inside: Vec<_> = notes.iter().filter(|n| n.folder_id == folder).collect();
-        if inside.is_empty() {
-            continue;
-        }
-        if !title.is_empty() {
-            let _ = write!(body, "<h2>{}</h2>", esc(&title));
-        }
-        body.push_str(r#"<ul class="cards notes">"#);
-        for n in inside {
-            let _ = write!(
-                body,
-                r#"<li><strong>{}<a class="title" href="/n/{}">{}</a></strong><p>{}</p></li>"#,
-                if n.pinned { icon("pin") } else { String::new() },
-                esc(&n.id),
-                esc(if n.title.is_empty() { "Untitled" } else { &n.title }),
-                // Two lines as written; checklist marks (☐ ☑) come from the core.
-                n.preview
-                    .lines()
-                    .take(2)
-                    .map(esc)
-                    .collect::<Vec<_>>()
-                    .join("<br>")
-            );
-        }
-        body.push_str("</ul>");
-    }
-    body.push_str("</main>");
-    owner_page(
-        &store,
-        today(&headers),
-        &Place {
-            section: "notes",
-            ..Place::default()
-        },
-        "Notes",
-        &body,
-    )
-    .into_response()
-}
-
-async fn note_page(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    UrlPath(note): UrlPath<String>,
-) -> Response {
-    if signed_in(&state, &headers).is_none() {
-        return Redirect::to("/login").into_response();
-    }
-    let Some(store) = state.replica(true) else {
-        return unavailable();
-    };
-    let Ok(text) = store.note_body(&note) else {
-        return not_found();
-    };
-    let title = text
-        .lines()
-        .next()
-        .unwrap_or("Note")
-        .trim_start_matches('#')
-        .trim()
-        .to_owned();
-    let body = format!(
-        r#"<main><p class="up"><a href="/notes">{}Notes</a></p><article class="note">{}</article></main>"#,
-        icon("back"),
-        markdown_html(&text)
-    );
-    owner_page(
-        &store,
-        today(&headers),
-        &Place {
-            section: "notes",
-            ..Place::default()
-        },
-        &title,
-        &body,
-    )
-    .into_response()
-}
-
 /// A note's image, for the signed-in owner only.
 async fn image(State(state): State<AppState>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Response {
     if signed_in(&state, &headers).is_none() {
@@ -1141,77 +1040,6 @@ fn task_rows(
         );
     }
     out.push_str("</ul>");
-    out
-}
-
-/// Headings, bullets, checkboxes and paragraphs: enough to read a note; everything escaped.
-fn markdown_html(text: &str) -> String {
-    let mut out = String::new();
-    let mut in_list = false;
-    let images: std::collections::HashMap<usize, String> = {
-        // Line index → image id, from the core's parser.
-        let mut by_start = std::collections::HashMap::new();
-        let mut line_of = std::collections::HashMap::new();
-        let mut offset = 0u32;
-        for (i, line) in text.split('\n').enumerate() {
-            line_of.insert(offset, i);
-            offset += line.encode_utf16().count() as u32 + 1;
-        }
-        for img in not_core::markdown::images(text) {
-            if let Some(&i) = line_of.get(&img.start) {
-                by_start.insert(i, img.id);
-            }
-        }
-        by_start
-    };
-    for (index, line) in text.lines().enumerate() {
-        let trimmed = line.trim_start();
-        // A task block of an earlier version, until the note is opened in an app: markup only.
-        if !not_core::markdown::task_blocks(line).is_empty() {
-            continue;
-        }
-        if let Some(id) = images.get(&index) {
-            if in_list {
-                out.push_str("</ul>");
-                in_list = false;
-            }
-            let _ = write!(out, r#"<img src="/img/{}" alt="" loading="lazy">"#, esc(id));
-            continue;
-        }
-        let item = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* "));
-        if item.is_none() && in_list {
-            out.push_str("</ul>");
-            in_list = false;
-        }
-        if let Some(item) = item {
-            if !in_list {
-                out.push_str("<ul>");
-                in_list = true;
-            }
-            let (mark, rest) = if let Some(r) = item.strip_prefix("[ ] ") {
-                ("☐ ", r)
-            } else if let Some(r) = item.strip_prefix("[x] ").or_else(|| item.strip_prefix("[X] ")) {
-                ("☑ ", r)
-            } else {
-                ("", item)
-            };
-            let todo = if mark.is_empty() { "" } else { r#" class="todo""# };
-            let _ = write!(out, "<li{todo}>{mark}{}</li>", esc(rest));
-        } else if let Some(h) = trimmed.strip_prefix("### ") {
-            let _ = write!(out, "<h3>{}</h3>", esc(h));
-        } else if let Some(h) = trimmed.strip_prefix("## ") {
-            let _ = write!(out, "<h2>{}</h2>", esc(h));
-        } else if let Some(h) = trimmed.strip_prefix("# ") {
-            let _ = write!(out, "<h1>{}</h1>", esc(h));
-        } else if trimmed.is_empty() {
-            out.push_str("<br>");
-        } else {
-            let _ = write!(out, "<p>{}</p>", esc(line));
-        }
-    }
-    if in_list {
-        out.push_str("</ul>");
-    }
     out
 }
 

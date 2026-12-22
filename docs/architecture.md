@@ -184,9 +184,11 @@ never moves backwards, so a worker and live sync running at once are harmless.
 Plain HTML pages rendered by the server from its replica (ADR 0009); online only. Tasks can be added
 (quick add), ticked and searched, and each has a page to edit all of it, with its subtasks and a
 delete that can be undone. Saving writes only the fields edited on that page, so what another device
-changed meanwhile stays; notes changed in both places are shown before anything is replaced. Habits
-can be checked in; notes and workouts are read-only for now. Guests of a shared list never reach the
-task pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
+changed meanwhile stays; notes changed in both places are shown before anything is replaced. Notes
+can be written, moved between folders, pinned and deleted with undo (`web/note.rs`); a note edited on
+another device meanwhile is merged when the edits are in different places (`merge_bodies`), otherwise
+the page shows the other version first. Folders and images are made in the apps. Habits can be checked
+in; workouts are read-only for now. Guests of a shared list never reach the task and note pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
 everything works without it.
 
 ## Roadmap

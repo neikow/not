@@ -56,7 +56,7 @@
       const typed = $(".add input[name=text]", part)?.value, open = !!$("details", part)?.open;
       // Rows that didn't change stay the same elements, so what's under the pointer keeps its state.
       const rows = new Map($$("li", part).map(li => [li.outerHTML, li]));
-      $$("li", next).forEach(li => { const same = rows.get(li.outerHTML); if (same) li.replaceWith(same); });
+      $$("li", next).forEach(li => { const same = rows.get(li.outerHTML); if (same) { rows.delete(li.outerHTML); li.replaceWith(same); } });
       part.replaceChildren(...next.childNodes);
       const add = $(".add input[name=text]", part);
       if (add && typed) add.value = typed;
@@ -118,7 +118,7 @@
     load(location.href).then(page => page && !pending && swap(page.html, page.url), () => {});
   });
 
-  // The task's form: choices to tap that fill in its fields.
+  // A task's form: choices to tap that fill in its fields.
   const field = name => $(`.edit [name="${name}"]`);
   const tags = () => (field("tags")?.value || "").split(/[\s,]+/).filter(Boolean).map(t => "#" + t.replace(/^#+/, "").toLowerCase());
   const chips = () => {
@@ -158,7 +158,9 @@
     else if (e.key === "Escape" && typing) e.target.blur();
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     const to = e.key === "/" ? $(".search input") : e.key === "n" ? $(".add input[name=text]") : null;
-    if (to) { e.preventDefault(); to.focus(); }
+    if (to) { e.preventDefault(); to.focus(); return; }
+    const link = /^[a-z]$/.test(e.key) && $(`a[aria-keyshortcuts="${e.key}"]`);
+    if (link) { e.preventDefault(); link.click(); }
   });
 
   // Where the stylesheet can't size a text box to its words.

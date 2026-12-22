@@ -1149,3 +1149,196 @@ async fn pages_find_their_style_script_and_fonts() {
         );
     }
 }
+
+/// A note form as sent by a browser: untouched but for `edits`, its lines ending in CRLF.
+fn note_form(html: &str, edits: &[(&str, &str)]) -> String {
+    let was = value(html, "was");
+    let mut fields: std::collections::BTreeMap<String, String> = serde_json::from_str(&was).unwrap();
+    for (k, v) in edits {
+        fields.insert((*k).to_owned(), (*v).to_owned());
+    }
+    let body = fields["body"].replace('\n', "\r\n");
+    form(&[("body", &body), ("folder", &fields["folder"]), ("was", &was)])
+}
+
+#[tokio::test]
+async fn notes_are_written_moved_and_pinned_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let trips = phone.create_folder(None, "Trips <3").unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+
+    let (_, _, html) = send(&state, get("/notes", c)).await;
+    assert!(html.contains("No notes yet") && html.contains(r#"href="/notes/new""#));
+    let (status, _, html) = send(&state, get("/notes/new", c)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Trips &lt;3</option>"));
+
+    // Nothing written, nothing made.
+    let (_, location, _) = send(
+        &state,
+        post("/notes/new", &note_form(&html, &[("body", " \n")]), c),
+    )
+    .await;
+    assert_eq!(location.as_deref(), Some("/notes"));
+    let text = "\nLisbon\n- [ ] book </textarea><b>";
+    let (_, location, _) = send(
+        &state,
+        post(
+            "/notes/new",
+            &note_form(&html, &[("body", text), ("folder", &trips)]),
+            c,
+        ),
+    )
+    .await;
+    client.sync(&phone).await.unwrap();
+    let notes = phone.notes(None).unwrap();
+    assert_eq!(notes.len(), 1);
+    let id = notes[0].id.clone();
+    let page = format!("/n/{id}");
+    assert_eq!(location.as_deref(), Some(page.as_str()));
+    assert_eq!(phone.note_body(&id).unwrap(), text, "with plain line breaks");
+    assert_eq!(notes[0].folder_id.as_deref(), Some(trips.as_str()));
+
+    // Edited, and out of its folder.
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(html.contains(&format!(r#"href="{page}/edit""#)));
+    let (_, _, html) = send(&state, get(&format!("{page}/edit"), c)).await;
+    assert!(html.contains(">\n\nLisbon\n- [ ] book &lt;/textarea&gt;&lt;b&gt;</textarea>"));
+    assert!(html.contains(&format!(r#"value="{trips}" selected"#)));
+    let sent = note_form(&html, &[("body", "Porto\n- [x] book"), ("folder", "")]);
+    let (_, location, _) = send(&state, post(&page, &sent, c)).await;
+    assert_eq!(location.as_deref(), Some(page.as_str()));
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.note_body(&id).unwrap(), "Porto\n- [x] book");
+    assert_eq!(phone.notes(None).unwrap()[0].folder_id, None);
+
+    // Pinning twice keeps it pinned.
+    for (pinned, expected) in [("on", true), ("on", true), ("", false)] {
+        send(
+            &state,
+            post(&format!("{page}/pin"), &form(&[("pinned", pinned)]), c),
+        )
+        .await;
+        client.sync(&phone).await.unwrap();
+        assert_eq!(phone.notes(None).unwrap()[0].pinned, expected);
+    }
+}
+
+#[tokio::test]
+async fn saving_a_note_keeps_what_changed_elsewhere() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let trips = phone.create_folder(None, "Trips").unwrap();
+    let work = phone.create_folder(None, "Work").unwrap();
+    let id = phone.create_note(None, "Trip\npack\nbook\nend").unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+    let (page, edit) = (format!("/n/{id}"), format!("/n/{id}/edit"));
+    let body = |phone: &Store| phone.note_body(&id).unwrap();
+
+    // Different lines, and a move on the phone: all of it stays.
+    let (_, _, html) = send(&state, get(&edit, c)).await;
+    phone.set_note_body(&id, "Trip\npack\nbook\nend\nbus").unwrap();
+    phone.move_note(&id, Some(&trips)).unwrap();
+    client.sync(&phone).await.unwrap();
+    let sent = note_form(&html, &[("body", "Lisbon\npack\nbook\nend")]);
+    let (status, _, _) = send(&state, post(&page, &sent, c)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    client.sync(&phone).await.unwrap();
+    assert_eq!(body(&phone), "Lisbon\npack\nbook\nend\nbus");
+    assert_eq!(
+        phone.notes(None).unwrap()[0].folder_id.as_deref(),
+        Some(trips.as_str())
+    );
+
+    // The same line: shown first, replaced only when saved again.
+    let (_, _, html) = send(&state, get(&edit, c)).await;
+    phone
+        .set_note_body(&id, "Porto <b>\npack\nbook\nend\nbus")
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let sent = note_form(&html, &[("body", "Faro\npack")]);
+    let (status, _, warned) = send(&state, post(&page, &sent, c)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(warned.contains("Porto &lt;b&gt;") && warned.contains(">\nFaro\npack</textarea>"));
+    client.sync(&phone).await.unwrap();
+    assert!(body(&phone).starts_with("Porto"));
+    let sent = note_form(&warned, &[("body", "Faro\npack")]);
+    send(&state, post(&page, &sent, c)).await;
+    client.sync(&phone).await.unwrap();
+    assert_eq!(body(&phone), "Faro\npack");
+
+    // Into a folder that's gone: refused, with the text kept.
+    let (_, _, html) = send(&state, get(&edit, c)).await;
+    phone.delete_note_or_folder(&work).unwrap();
+    client.sync(&phone).await.unwrap();
+    let sent = note_form(&html, &[("body", "typed"), ("folder", &work)]);
+    let (status, _, html) = send(&state, post(&page, &sent, c)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(html.contains("folder was deleted") && html.contains(">\ntyped</textarea>"));
+
+    // Deleted on the phone: what was typed can still become a note.
+    phone.delete_note_or_folder(&id).unwrap();
+    client.sync(&phone).await.unwrap();
+    let sent = note_form(&html, &[("body", "typed"), ("folder", &trips)]);
+    let (status, _, html) = send(&state, post(&page, &sent, c)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(html.contains(r#"action="/notes/new""#) && html.contains(">\ntyped</textarea>"));
+}
+
+#[tokio::test]
+async fn deleted_notes_come_back_with_undo() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let trips = phone.create_folder(None, "Trips").unwrap();
+    let id = phone.create_note(Some(&trips), "Lisbon\ntram").unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+
+    // With the button, or by emptying it.
+    let (_, _, html) = send(&state, get(&format!("/n/{id}/edit"), c)).await;
+    for (path, sent) in [
+        (format!("/n/{id}/delete"), String::new()),
+        (format!("/n/{id}"), note_form(&html, &[("body", "")])),
+    ] {
+        let (_, location, _) = send(&state, post(&path, &sent, c)).await;
+        assert_eq!(location.as_deref(), Some(format!("/notes?deleted={id}").as_str()));
+        client.sync(&phone).await.unwrap();
+        assert!(phone.notes(None).unwrap().is_empty());
+        let (_, _, html) = send(&state, get(&location.unwrap(), c)).await;
+        assert!(html.contains("“Lisbon” deleted") && html.contains(&format!("/n/{id}/restore")));
+        let (status, _, _) = send(&state, get(&format!("/n/{id}"), c)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        for _ in 0..2 {
+            let (status, _, _) = send(&state, post(&format!("/n/{id}/restore"), "back=/notes", c)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+        }
+        client.sync(&phone).await.unwrap();
+        assert_eq!(phone.note_body(&id).unwrap(), "Lisbon\ntram");
+    }
+
+    // A folder isn't a note: it can't be deleted this way.
+    let (status, _, _) = send(&state, post(&format!("/n/{trips}/delete"), "", c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Signed out, nothing opens or changes.
+    for request in [
+        get("/notes/new", None),
+        post("/notes/new", "body=x", None),
+        get(&format!("/n/{id}/edit"), None),
+        post(&format!("/n/{id}"), "body=x", None),
+        post(&format!("/n/{id}/pin"), "pinned=on", None),
+        post(&format!("/n/{id}/delete"), "", None),
+        post(&format!("/n/{id}/restore"), "", None),
+    ] {
+        let (status, location, _) = send(&state, request).await;
+        assert_eq!(
+            (status, location.as_deref()),
+            (StatusCode::SEE_OTHER, Some("/login"))
+        );
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.note_body(&id).unwrap(), "Lisbon\ntram");
+}

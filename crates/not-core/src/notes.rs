@@ -464,6 +464,50 @@ fn push_folders(all: &[Folder], parent: Option<&str>, depth: u32, out: &mut Vec<
     }
 }
 
+/// A body edited away from the editor (a web form, sent back whole): `mine` was made from `base`,
+/// while the note went from `base` to `now`. Puts both edits together when unchanged lines lie
+/// between them; `None` when they touch, and someone has to choose.
+pub fn merge_bodies(base: &str, mine: &str, now: &str) -> Option<String> {
+    if now == base || now == mine {
+        return Some(mine.to_owned());
+    }
+    if mine == base {
+        return Some(now.to_owned());
+    }
+    let lines = |text: &'_ str| text.split('\n').map(str::to_owned).collect::<Vec<_>>();
+    let (base, mine, now) = (lines(base), lines(mine), lines(now));
+    let (a, b) = (changed_lines(&base, &mine), changed_lines(&base, &now));
+    // Not even side by side: an edit made on top of the other one would otherwise be added to it.
+    let (first, second) = if a.0.end < b.0.start {
+        ((&a, &mine), (&b, &now))
+    } else if b.0.end < a.0.start {
+        ((&b, &now), (&a, &mine))
+    } else {
+        return None;
+    };
+    let ((first, first_text), (second, second_text)) = (first, second);
+    let merged = [
+        &base[..first.0.start],
+        &first_text[first.1.clone()],
+        &base[first.0.end..second.0.start],
+        &second_text[second.1.clone()],
+        &base[second.0.end..],
+    ];
+    Some(merged.concat().join("\n"))
+}
+
+/// The one stretch of lines that differs: where it is in `from`, and in `to`.
+fn changed_lines(from: &[String], to: &[String]) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let before = from.iter().zip(to).take_while(|(a, b)| a == b).count();
+    let after = from[before..]
+        .iter()
+        .rev()
+        .zip(to[before..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (before..from.len() - after, before..to.len() - after)
+}
+
 /// Title and preview: the first non-empty line, and the few lines after it without markdown
 /// markers. The preview keeps the note's line breaks (`\n`, at most [PREVIEW_LINES] lines);
 /// checklist items start with [UNCHECKED] or [CHECKED] and list items with "• ", so the apps can
@@ -670,7 +714,42 @@ fn remove_subtree(db: &Connection, id: TreeID) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::title_and_preview;
+    use super::{merge_bodies, title_and_preview};
+
+    #[test]
+    fn edits_of_different_lines_merge() {
+        let base = "Trip\npack\nbook\ntickets\nend";
+        let merged = Some("Lisbon\npack\nbook\ntickets\nend\nmore".to_owned());
+        let (top, bottom) = (
+            "Lisbon\npack\nbook\ntickets\nend",
+            "Trip\npack\nbook\ntickets\nend\nmore",
+        );
+        assert_eq!(merge_bodies(base, top, bottom), merged);
+        assert_eq!(merge_bodies(base, bottom, top), merged);
+        // Lines taken out on one side, put in on the other.
+        assert_eq!(
+            merge_bodies(
+                base,
+                "Trip\nbook\ntickets\nend",
+                "Trip\npack\nbook\ntickets\nbus\nend"
+            )
+            .as_deref(),
+            Some("Trip\nbook\ntickets\nbus\nend")
+        );
+        // Only one side changed, or both the same way.
+        assert_eq!(merge_bodies(base, top, base).as_deref(), Some(top));
+        assert_eq!(merge_bodies(base, base, top).as_deref(), Some(top));
+        assert_eq!(merge_bodies(base, top, top).as_deref(), Some(top));
+    }
+
+    #[test]
+    fn edits_that_touch_dont_merge() {
+        assert_eq!(merge_bodies("a\nb\nc", "a\nB\nc", "a\nbb\nc"), None);
+        assert_eq!(merge_bodies("a\nb", "a\nb\nmine", "a\nb\ntheirs"), None);
+        // The page was saved, gone back to and saved again with more: not the first edit twice.
+        assert_eq!(merge_bodies("a\nb", "A\nb\nc\nd", "a\nb\nc"), None);
+        assert_eq!(merge_bodies("", "mine", "theirs"), None);
+    }
 
     #[test]
     fn titles_skip_markdown() {
