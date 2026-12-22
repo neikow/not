@@ -226,24 +226,23 @@ async fn list_page(
     if rows.is_empty() {
         // What the list will hold once their day comes.
         let later = store.view_later(&list, today).unwrap_or_default();
-        if later.is_empty() {
-            let (title, hint) = match list.as_str() {
-                TODAY => ("Nothing left for today", "Add something above, or enjoy the day."),
-                UPCOMING => ("Nothing planned", "Tasks with a date show up here."),
-                not_core::INBOX => ("Inbox is empty", "New tasks without a date or tag land here."),
-                not_core::SOMEDAY_VIEW => ("Nothing parked", "Tasks you put off without a date wait here."),
-                _ => ("Nothing here", "Add a task above."),
-            };
-            let kind = if list.starts_with('#') {
-                "tag"
-            } else if views.iter().any(|v| v.id == list && v.built_in) {
-                &list
-            } else {
-                "filter"
-            };
-            body.push_str(&empty(kind, title, hint));
+        let (title, hint) = match list.as_str() {
+            TODAY => ("Nothing left for today", "Add something above, or enjoy the day."),
+            UPCOMING => ("Nothing planned", "Tasks with a date show up here."),
+            not_core::INBOX => ("Inbox is empty", "New tasks without a date or tag land here."),
+            not_core::SOMEDAY_VIEW => ("Nothing parked", "Tasks you put off without a date wait here."),
+            _ => ("Nothing here", "Add a task above."),
+        };
+        let kind = if list.starts_with('#') {
+            "tag"
+        } else if views.iter().any(|v| v.id == list && v.built_in) {
+            &list
         } else {
-            body.push_str(r#"<p class="muted">Nothing here for now.</p><h2 class="day">Later</h2>"#);
+            "filter"
+        };
+        body.push_str(&empty(kind, title, hint));
+        if !later.is_empty() {
+            body.push_str(r#"<h2 class="day">Later</h2>"#);
             let later: Vec<OutlineRow> = later
                 .into_iter()
                 .map(|task| OutlineRow {

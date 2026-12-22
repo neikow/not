@@ -503,6 +503,18 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
         "{html}"
     );
 
+    // Only tasks for later: the usual empty state, then those.
+    phone
+        .quick_add("inbox", "Regatta in 9 days #sailing", today, &[])
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let (_, _, html) = send(&state, get("/l/%23sailing", Some(&cookie))).await;
+    let empty = html.find(r#"<div class="empty">"#).expect("the empty state");
+    let later = html
+        .find(r#"<h2 class="day">Later</h2>"#)
+        .expect("a Later heading");
+    assert!(empty < later && later < html.find(">Regatta<").unwrap(), "{html}");
+
     let (_, _, html) = send(&state, get("/l/%23empty", Some(&cookie))).await;
     assert!(html.contains("Nothing here<"));
     let (status, _, _) = send(&state, get("/l/no-such-view", Some(&cookie))).await;
