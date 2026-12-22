@@ -23,6 +23,10 @@ only ever see the one list shared with them.
   `/s/<token>/live`, a WebSocket that re-renders the list on every poke and sends its title and
   rows when they change (closing with 4404 once the link is revoked or the list deleted). Ticks and
   adds then post in the background. Without scripts the forms still work.
+- The owner's pages work the same way (amended 2026-12-22): `web/app.js` posts ticks, adds and undo
+  in the background and swaps the parts marked `data-live` for those of the page that comes back, so
+  there's no second way of rendering anything. A form with unsaved edits is never swapped. Their look
+  follows the Android app's (ADR 0023), with the font, stylesheet and script built into the binary.
 
 ## Consequences
 - The server holds a readable copy of the data. End-to-end encryption (0003's open door) would now

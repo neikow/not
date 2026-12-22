@@ -9,7 +9,8 @@
 //!
 //! A task's own page is in `web/task.rs`.
 //!
-//! Plain HTML forms; scripts only report the browser's UTC offset, so dates typed in
+//! Plain HTML forms that work without scripts. `web/app.js` makes the owner's quicker, and scripts
+//! report the browser's UTC offset, so dates typed in
 //! ("tomorrow") mean the visitor's tomorrow, and keep shared lists live over a WebSocket
 //! (`/s/<token>/live`), so a guest sees ticks and adds from the apps and other guests as they
 //! happen.
@@ -31,8 +32,10 @@ use tokio::sync::broadcast;
 use crate::AppState;
 
 mod task;
+mod ui;
 
 use task::{deleted_banner, task_href};
+use ui::{Place, empty, icon, owner_page, page};
 
 const SESSION_COOKIE: &str = "not_session";
 const OFFSET_COOKIE: &str = "not_tzo";
@@ -57,7 +60,7 @@ pub fn routes() -> Router<AppState> {
         .route("/s/{token}/live", get(shared_live))
         .route("/s/{token}/add", post(shared_add))
         .route("/s/{token}/t/{task}/toggle", post(shared_toggle))
-        .route("/style.css", get(stylesheet))
+        .merge(ui::routes())
 }
 
 // ---- owner pages ---------------------------------------------------------------------------------
@@ -71,25 +74,26 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
 
 async fn login_page(Query(q): Query<LoginQuery>) -> Html<String> {
     let error = match q.failed.as_deref() {
-        Some("busy") => r#"<p class="error">Too many wrong codes lately. Try again in a few minutes.</p>"#,
+        Some("busy") => {
+            r#"<p class="error" role="alert">Too many wrong codes lately. Try again in a few minutes.</p>"#
+        }
         Some(_) => {
-            r#"<p class="error">That code didn't work: it may have expired or been used. Make a new one.</p>"#
+            r#"<p class="error" role="alert">That code didn't work: it may have expired or been used. Make a new one.</p>"#
         }
         None => "",
     };
     page(
         "Sign in",
-        None,
         &format!(
-            r#"<main class="narrow">
-<h1>not</h1>
-<p class="muted">Sign this browser in with a pairing code: in the app, Settings → Sync → Add device, or <code>not-server pair</code> on the server.</p>
+            r#"<main class="narrow"><div class="sheet"><img src="/icon.svg" alt="" width="56" height="56">
+<h1>Sign in to not</h1>
+<p class="muted">Enter a pairing code. To get one, open the app and go to Settings → Sync → Add device, or run <code>not-server pair</code> on the server.</p>
 {error}
 <form method="post" action="/login" class="stack">
-  <input name="code" placeholder="7KQ2M-X9CHD" autocomplete="one-time-code" autofocus required>
-  <input name="name" placeholder="Browser name (optional)">
+  <label>Pairing code<input name="code" placeholder="7KQ2M-X9CHD" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" autofocus required></label>
+  <label>Name for this browser (optional)<input name="name" placeholder="Web browser"></label>
   <button>Sign in</button>
-</form>
+</form></div>
 </main>"#
         ),
     )
@@ -178,62 +182,68 @@ async fn list_page(
         Ok(outline) => (outline.open, outline.completed),
         Err(e) => return core_error(e),
     };
-    let tags = store.tags().unwrap_or_default();
-
-    // The lists as pills: built-in and saved views, then tags with open tasks.
-    let mut lists = String::from(r#"<nav class="lists" aria-label="Lists">"#);
-    let pill = |out: &mut String, id: &str, title: &str| {
-        let current = if id == list { r#" aria-current="page""# } else { "" };
-        let _ = write!(
-            out,
-            r#"<a href="/l/{}"{current}>{}</a>"#,
-            urlencode(id),
-            esc(title)
-        );
-    };
-    for v in &views {
-        pill(&mut lists, &v.id, &v.title);
-    }
-    for tag in tags.iter().filter(|t| t.open_count > 0) {
-        let id = format!("#{}", tag.name);
-        if !views.iter().any(|v| v.id == id) {
-            pill(&mut lists, &id, &id);
-        }
-    }
-    lists.push_str("</nav>");
-
     let here = format!("/l/{}", urlencode(&list));
     let undo = after
         .deleted
         .map_or_else(String::new, |id| deleted_banner(&store, &id, &here));
-    let mut body = format!(r#"{lists}<main>{undo}<h1>{}</h1>"#, esc(&title));
+    let mut body = format!(r#"<main data-live="main">{undo}<h1>{}</h1>"#, esc(&title));
+    let example = if list == UPCOMING {
+        "call mum fri 6pm"
+    } else {
+        "call mum 6pm #home"
+    };
     let placeholder = match list.as_str() {
         TODAY => "New task for today",
-        UPCOMING => "New task — say when, like “fri”",
+        UPCOMING => "New task with a day",
         _ => "New task",
     };
     let _ = write!(
         body,
-        r#"<form method="post" action="/l/{}/add" class="add"><input name="text" placeholder="{placeholder} — try “call mum fri 6pm #home !1”" required><button aria-label="Add">+</button></form>"#,
+        r#"<form method="post" action="/l/{}/add" class="add" data-quick><input name="text" placeholder="{placeholder}, like “{example}”" aria-label="{placeholder}" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{}</button></form>"#,
         urlencode(&list),
+        icon("plus"),
     );
-    let toggle = |t: &Task| format!("/t/{}/toggle", esc(&t.id));
+    let said = views.iter().find(|v| v.id == list).map_or(&*list, said_by);
+    let rows_of = |rows: &[OutlineRow]| {
+        task_rows(
+            today,
+            rows,
+            |t| format!("/t/{}/toggle", esc(&t.id)),
+            &here,
+            Access::Owner,
+            said,
+        )
+    };
     if list == UPCOMING {
         // By day, as in the apps; subtasks stay with their task.
         for (label, group) in by_day(&rows, today) {
             let _ = write!(body, r#"<h2 class="day">{}</h2>"#, esc(&label));
-            body.push_str(&task_rows(today, group, toggle, &here, Access::Owner));
+            body.push_str(&rows_of(group));
         }
     } else {
-        body.push_str(&task_rows(today, &rows, toggle, &here, Access::Owner));
+        body.push_str(&rows_of(&rows));
     }
     if rows.is_empty() {
         // What the list will hold once their day comes.
         let later = store.view_later(&list, today).unwrap_or_default();
         if later.is_empty() {
-            body.push_str(r#"<p class="empty">Nothing here.</p>"#);
+            let (title, hint) = match list.as_str() {
+                TODAY => ("Nothing left for today", "Add something above, or enjoy the day."),
+                UPCOMING => ("Nothing planned", "Tasks with a date show up here."),
+                not_core::INBOX => ("Inbox is empty", "New tasks without a date or tag land here."),
+                not_core::SOMEDAY_VIEW => ("Nothing parked", "Tasks you put off without a date wait here."),
+                _ => ("Nothing here", "Add a task above."),
+            };
+            let kind = if list.starts_with('#') {
+                "tag"
+            } else if views.iter().any(|v| v.id == list && v.built_in) {
+                &list
+            } else {
+                "filter"
+            };
+            body.push_str(&empty(kind, title, hint));
         } else {
-            body.push_str(r#"<p class="empty">Nothing here for now.</p><h2 class="day">Later</h2>"#);
+            body.push_str(r#"<p class="muted">Nothing here for now.</p><h2 class="day">Later</h2>"#);
             let later: Vec<OutlineRow> = later
                 .into_iter()
                 .map(|task| OutlineRow {
@@ -244,7 +254,7 @@ async fn list_page(
                     subtasks_done: 0,
                 })
                 .collect();
-            body.push_str(&task_rows(today, &later, toggle, &here, Access::Owner));
+            body.push_str(&rows_of(&later));
         }
     }
     if !completed.is_empty() {
@@ -253,11 +263,16 @@ async fn list_page(
             r#"<details><summary>Completed {}</summary>"#,
             completed.iter().filter(|r| r.depth == 0).count()
         );
-        body.push_str(&task_rows(today, &completed, toggle, &here, Access::Owner));
+        body.push_str(&rows_of(&completed));
         body.push_str("</details>");
     }
-    body.push_str(r#"<form method="post" action="/logout" class="signout"><button class="quiet">Sign out this browser</button></form></main>"#);
-    page(&title, Some(&sections("tasks")), &body).into_response()
+    let _ = write!(body, "{}</main>", ui::SIGN_OUT);
+    let place = Place {
+        section: "tasks",
+        list: Some(&list),
+        ..Place::default()
+    };
+    owner_page(&store, today, &place, &title, &body).into_response()
 }
 
 /// The open rows of Upcoming under day headings ("Tomorrow", "Fri", "3 Dec"), soonest first;
@@ -286,26 +301,6 @@ fn by_day(rows: &[OutlineRow], today: Date) -> Vec<(String, &[OutlineRow])> {
         .collect()
 }
 
-/// The app's sections, the current one marked.
-fn sections(current: &str) -> String {
-    let mut out = String::new();
-    for (id, href, title) in [
-        ("tasks", "/l/today", "Tasks"),
-        ("habits", "/habits", "Habits"),
-        ("notes", "/notes", "Notes"),
-        ("workouts", "/workouts", "Workouts"),
-    ] {
-        let mark = if id == current {
-            r#" aria-current="page""#
-        } else {
-            ""
-        };
-        let _ = write!(out, r#"<a href="{href}"{mark}>{title}</a>"#);
-    }
-    out.push_str(r#"<form action="/search" class="search" role="search"><input name="q" type="search" placeholder="Search tasks" aria-label="Search tasks"></form>"#);
-    out
-}
-
 #[derive(Deserialize)]
 struct SearchQuery {
     #[serde(default)]
@@ -330,17 +325,25 @@ async fn search_page(
     let undo = query
         .deleted
         .map_or_else(String::new, |id| deleted_banner(&store, &id, &back));
-    let mut body = format!(
-        r#"<main>{undo}<h1>Search</h1><form action="/search" class="add"><input name="q" type="search" value="{}" placeholder="Words from a title, notes or #tag" autofocus><button aria-label="Search">→</button></form>"#,
-        esc(q)
-    );
+    let mut body = format!(r#"<main data-live="main">{undo}<h1>Search</h1>"#);
+    if q.is_empty() {
+        body.push_str(&empty(
+            "search",
+            "Find a task",
+            "Type words from its title or notes, or a #tag.",
+        ));
+    }
     if !q.is_empty() {
         let found = match store.search_tasks(q, 100) {
             Ok(found) => found,
             Err(e) => return core_error(e),
         };
         if found.is_empty() {
-            let _ = write!(body, r#"<p class="empty">No task matches “{}”.</p>"#, esc(q));
+            body.push_str(&empty(
+                "search",
+                &format!("No task matches “{q}”"),
+                "Try fewer words, or a #tag.",
+            ));
         } else {
             let rows: Vec<OutlineRow> = found
                 .into_iter()
@@ -358,11 +361,23 @@ async fn search_page(
                 |t| format!("/t/{}/toggle", esc(&t.id)),
                 &back,
                 Access::Owner,
+                "",
             ));
         }
     }
     body.push_str("</main>");
-    page("Search", Some(&sections("tasks")), &body).into_response()
+    owner_page(
+        &store,
+        today,
+        &Place {
+            section: "tasks",
+            search: Some(q),
+            ..Place::default()
+        },
+        "Search",
+        &body,
+    )
+    .into_response()
 }
 
 async fn habits_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -378,13 +393,17 @@ async fn habits_page(State(state): State<AppState>, headers: HeaderMap) -> Respo
         Err(e) => return core_error(e),
     };
     let left = habits.iter().filter(|h| h.due && !h.done).count();
-    let mut body = String::from("<main><h1>Habits</h1>");
+    let mut body = String::from(r#"<main data-live="main"><h1>Habits</h1>"#);
     if habits.is_empty() {
-        body.push_str(r#"<p class="empty">No habits yet. Add them in the app.</p>"#);
+        body.push_str(&empty(
+            "habits",
+            "No habits yet",
+            "Make one in the app, then check in from here.",
+        ));
     } else {
         let _ = write!(
             body,
-            r#"<p class="muted">{}</p><ul class="tasks habits">"#,
+            r#"<p class="muted">{}</p><ul class="cards habits">"#,
             match left {
                 0 => "All done for today".to_owned(),
                 1 => "1 left today".to_owned(),
@@ -392,17 +411,27 @@ async fn habits_page(State(state): State<AppState>, headers: HeaderMap) -> Respo
             }
         );
         for h in &habits {
-            body.push_str(&habit_row(h));
+            body.push_str(&habit_row(h, today));
         }
         body.push_str("</ul>");
     }
     body.push_str("</main>");
-    page("Habits", Some(&sections("habits")), &body).into_response()
+    owner_page(
+        &store,
+        today,
+        &Place {
+            section: "habits",
+            ..Place::default()
+        },
+        "Habits",
+        &body,
+    )
+    .into_response()
 }
 
 /// A habit: a check-in button (timed habits only show where they are), how far along the period
 /// is, the streak, and the last seven days as dots.
-fn habit_row(h: &not_core::HabitSummary) -> String {
+fn habit_row(h: &not_core::HabitSummary, today: Date) -> String {
     use not_core::Period;
     let habit = &h.habit;
     let mut meta = Vec::new();
@@ -413,11 +442,16 @@ fn habit_row(h: &not_core::HabitSummary) -> String {
             h.progress,
             habit.goal
         ));
-        format!(
-            r#"<span class="check{}" aria-hidden="true"></span>"#,
-            if h.done { " on" } else { "" }
-        )
+        // Switched in the apps, where their alerts live.
+        format!(r#"<span class="timer">{}</span>"#, icon("timer"))
     } else {
+        // Where a tap takes it, for the script to show at once (see `Store::toggle_habit`).
+        let after = match habit.period {
+            Period::Day if h.count >= habit.goal => 0,
+            Period::Week | Period::Month if h.count > 0 => h.progress - h.count,
+            _ => h.progress + 1,
+        }
+        .min(habit.goal);
         let period = match habit.period {
             Period::Day => "today",
             Period::Week => "this week",
@@ -430,9 +464,17 @@ fn habit_row(h: &not_core::HabitSummary) -> String {
             meta.push("Not due".to_owned());
         }
         format!(
-            r#"<form method="post" action="/h/{}/toggle"><button class="check{}" aria-label="{} {}"></button></form>"#,
+            r#"<form method="post" action="/h/{}/toggle" data-quick><button class="check{}" data-next="{}" style="--p:{}%" aria-label="{} {}"></button></form>"#,
             esc(&habit.id),
-            if h.done { " on" } else { "" },
+            if h.done {
+                " on"
+            } else if h.progress > 0 {
+                " part"
+            } else {
+                ""
+            },
+            after * 100 / habit.goal.max(1),
+            h.progress.min(habit.goal) * 100 / habit.goal.max(1),
             if h.count > 0 && habit.goal <= 1 {
                 "Undo"
             } else {
@@ -444,21 +486,40 @@ fn habit_row(h: &not_core::HabitSummary) -> String {
     if h.streak > 1 {
         meta.push(format!("{} in a row", h.streak));
     }
+    // Always a line, so the row stays as it is when a streak starts.
+    if meta.is_empty() {
+        meta.push(cadence(habit.days));
+    }
     let week: String = h
         .week
         .iter()
-        .map(|&n| if n > 0 { r#"<i class="on"></i>"# } else { "<i></i>" })
+        .enumerate()
+        .map(|(i, &n)| {
+            let day = today.add_days(i as i64 + 1 - h.week.len() as i64);
+            format!(
+                r#"<span>{}<i{}></i></span>"#,
+                ["M", "T", "W", "T", "F", "S", "S"][day.weekday() as usize],
+                if n > 0 { r#" class="on""# } else { "" }
+            )
+        })
         .collect();
     format!(
-        r#"<li class="{}">{check}<div><span class="title">{}</span>{}</div><span class="week" aria-hidden="true">{week}</span></li>"#,
+        r#"<li class="{}">{check}<div><span class="title">{}</span>{}</div><div class="week" aria-hidden="true">{week}</div></li>"#,
         if h.done { "met" } else { "" },
         esc(&habit.title),
-        if meta.is_empty() {
-            String::new()
-        } else {
-            format!(r#"<span class="meta">{}</span>"#, esc(&meta.join(" · ")))
-        },
+        format_args!(r#"<span class="meta">{}</span>"#, esc(&meta.join(" · "))),
     )
+}
+
+/// "Daily", or the days it's for: "Mon, Wed, Fri".
+fn cadence(days: u8) -> String {
+    match days {
+        not_core::EVERY_DAY => "Daily".to_owned(),
+        days => not_core::Repeat::weekly_on(days)
+            .label()
+            .trim_start_matches("Every ")
+            .to_owned(),
+    }
 }
 
 async fn toggle_habit(
@@ -499,16 +560,20 @@ async fn workouts_page(State(state): State<AppState>, headers: HeaderMap) -> Res
     };
     let mut body = String::from("<main><h1>Workouts</h1>");
     if workouts.is_empty() {
-        body.push_str(r#"<p class="empty">No workouts yet. Log them in the app.</p>"#);
+        body.push_str(&empty(
+            "workouts",
+            "No workouts yet",
+            "Log them in the app and they show up here.",
+        ));
     }
-    body.push_str(r#"<ul class="notes">"#);
+    body.push_str(r#"<ul class="cards">"#);
     for w in workouts.iter().take(100) {
         let date =
             Date::parse(&w.date).map_or_else(|_| w.date.clone(), |d| not_core::due_label(d, None, today));
         let title = if w.title.is_empty() { "Workout" } else { &w.title };
         let _ = write!(
             body,
-            r#"<li><div class="card"><strong>{} <span class="when">{}</span></strong><span>{}</span></div></li>"#,
+            r#"<li><strong>{}<span class="when">{}</span></strong><p>{}</p></li>"#,
             esc(title),
             esc(&date),
             esc(&format!(
@@ -523,7 +588,17 @@ async fn workouts_page(State(state): State<AppState>, headers: HeaderMap) -> Res
         );
     }
     body.push_str("</ul></main>");
-    page("Workouts", Some(&sections("workouts")), &body).into_response()
+    owner_page(
+        &store,
+        today,
+        &Place {
+            section: "workouts",
+            ..Place::default()
+        },
+        "Workouts",
+        &body,
+    )
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -596,6 +671,13 @@ async fn notes_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
         (Err(e), _) | (_, Err(e)) => return core_error(e),
     };
     let mut body = String::from("<main><h1>Notes</h1>");
+    if notes.is_empty() {
+        body.push_str(&empty(
+            "notes",
+            "No notes yet",
+            "Write them in the app and read them here.",
+        ));
+    }
     let mut groups: Vec<(Option<String>, String)> = vec![(None, String::new())];
     groups.extend(folders.iter().map(|f| (Some(f.id.clone()), f.title.clone())));
     for (folder, title) in groups {
@@ -606,13 +688,13 @@ async fn notes_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
         if !title.is_empty() {
             let _ = write!(body, "<h2>{}</h2>", esc(&title));
         }
-        body.push_str(r#"<ul class="notes">"#);
+        body.push_str(r#"<ul class="cards notes">"#);
         for n in inside {
             let _ = write!(
                 body,
-                r#"<li><a href="/n/{}"><strong>{}{}</strong><span>{}</span></a></li>"#,
+                r#"<li><strong>{}<a class="title" href="/n/{}">{}</a></strong><p>{}</p></li>"#,
+                if n.pinned { icon("pin") } else { String::new() },
                 esc(&n.id),
-                if n.pinned { "📌 " } else { "" },
                 esc(if n.title.is_empty() { "Untitled" } else { &n.title }),
                 // Two lines as written; checklist marks (☐ ☑) come from the core.
                 n.preview
@@ -626,7 +708,17 @@ async fn notes_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
         body.push_str("</ul>");
     }
     body.push_str("</main>");
-    page("Notes", Some(&sections("notes")), &body).into_response()
+    owner_page(
+        &store,
+        today(&headers),
+        &Place {
+            section: "notes",
+            ..Place::default()
+        },
+        "Notes",
+        &body,
+    )
+    .into_response()
 }
 
 async fn note_page(
@@ -651,10 +743,21 @@ async fn note_page(
         .trim()
         .to_owned();
     let body = format!(
-        r#"<main><article class="note">{}</article></main>"#,
+        r#"<main><p class="up"><a href="/notes">{}Notes</a></p><article class="note">{}</article></main>"#,
+        icon("back"),
         markdown_html(&text)
     );
-    page(&title, Some(&sections("notes")), &body).into_response()
+    owner_page(
+        &store,
+        today(&headers),
+        &Place {
+            section: "notes",
+            ..Place::default()
+        },
+        &title,
+        &body,
+    )
+    .into_response()
 }
 
 /// A note's image, for the signed-in owner only.
@@ -682,12 +785,13 @@ async fn shared_page(
         Err(SharedError::Core(e)) => return core_error(e),
     };
     let here = format!("/s/{}", esc(&token));
-    let mut body = format!(r#"<main><h1>{}</h1>"#, esc(&view.title));
+    let mut body = format!(r#"<main class="guest"><h1>{}</h1>"#, esc(&view.title));
     if share.can_edit {
         let _ = write!(
             body,
-            r#"<form method="post" action="{here}/add" class="add"><input name="text" placeholder="Add to {}" required><button aria-label="Add">+</button></form>"#,
-            esc(&view.title)
+            r#"<form method="post" action="{here}/add" class="add"><input name="text" placeholder="Add to {0}" aria-label="Add to {0}" autocomplete="off" required><button aria-label="Add">{1}</button></form>"#,
+            esc(&view.title),
+            icon("plus")
         );
     } else {
         body.push_str(r#"<p class="muted">Shared with you to read.</p>"#);
@@ -697,7 +801,7 @@ async fn shared_page(
         r#"<div id="tasks">{}</div></main><script>{LIVE_SCRIPT}</script>"#,
         view.tasks
     );
-    page(&view.title, None, &body).into_response()
+    page(&view.title, &body).into_response()
 }
 
 /// A shared list's title and task rows: the part of its page that changes, and what `/live`
@@ -721,13 +825,12 @@ fn shared_view(
     today: Date,
 ) -> Result<SharedView, SharedError> {
     let store = state.replica(true).ok_or(SharedError::Unavailable)?;
-    let title = store
+    let view = store
         .views(today)
         .map_err(SharedError::Core)?
         .into_iter()
         .find(|v| v.id == share.list_id)
-        .ok_or(SharedError::Gone)?
-        .title;
+        .ok_or(SharedError::Gone)?;
     let outline = store
         .view_outline(&share.list_id, today)
         .map_err(SharedError::Core)?;
@@ -738,9 +841,9 @@ fn shared_view(
     } else {
         Access::Read
     };
-    let mut tasks = task_rows(today, &outline.open, toggle, &here, access);
+    let mut tasks = task_rows(today, &outline.open, toggle, &here, access, said_by(&view));
     if outline.open.is_empty() {
-        tasks.push_str(r#"<p class="empty">All done.</p>"#);
+        tasks.push_str(&empty("tasks", "All done", "Nothing left on this list."));
     }
     if !outline.completed.is_empty() {
         let _ = write!(
@@ -748,10 +851,20 @@ fn shared_view(
             r#"<details><summary>Done {}</summary>"#,
             outline.completed.iter().filter(|r| r.depth == 0).count()
         );
-        tasks.push_str(&task_rows(today, &outline.completed, toggle, &here, access));
+        tasks.push_str(&task_rows(
+            today,
+            &outline.completed,
+            toggle,
+            &here,
+            access,
+            said_by(&view),
+        ));
         tasks.push_str("</details>");
     }
-    Ok(SharedView { title, tasks })
+    Ok(SharedView {
+        title: view.title,
+        tasks,
+    })
 }
 
 /// Live updates for a shared list's page: on connect and after every change to the log, the
@@ -890,6 +1003,16 @@ fn toggle(store: &not_core::Store, id: &str, today: Date) -> not_core::Result<()
     store.set_completed(id, task.completed_at.is_none(), today)
 }
 
+/// What a view already says about its tasks, so rows needn't: its id, or the `#tag` it filters by.
+fn said_by(view: &not_core::View) -> &str {
+    let query = view.query.trim();
+    if query.starts_with('#') && !query.contains(char::is_whitespace) {
+        query
+    } else {
+        &view.id
+    }
+}
+
 /// What whoever sees the rows may do with them.
 #[derive(Clone, Copy, PartialEq)]
 enum Access {
@@ -901,13 +1024,14 @@ enum Access {
 }
 
 /// Rows with a tick button each (a form, so no script), titles, dates, deadline, tags and
-/// subtask progress.
+/// subtask progress, leaving out what `list` already says.
 fn task_rows(
     today: Date,
     rows: &[OutlineRow],
     action: impl Fn(&Task) -> String,
     back: &str,
     access: Access,
+    list: &str,
 ) -> String {
     let mut out = String::from(r#"<ul class="tasks">"#);
     for row in rows {
@@ -915,28 +1039,62 @@ fn task_rows(
         let done = row.done || t.completed_at.is_some();
         let mut meta = Vec::new();
         if let Some(start) = t.start.as_deref().and_then(|d| Date::parse(d).ok()) {
-            meta.push(not_core::due_label(start, t.time, today));
+            let label = not_core::due_label(start, t.time, today);
+            // Today's own list needn't say so on every row, nor Upcoming under each day.
+            let said = list == TODAY && start == today || list == UPCOMING && row.depth == 0;
+            if !said {
+                meta.push((
+                    if done {
+                        ""
+                    } else if start < today {
+                        "late"
+                    } else if start == today {
+                        "now"
+                    } else {
+                        ""
+                    },
+                    label,
+                ));
+            } else if let Some(at) = t.time {
+                meta.push(("now", format!("{}:{:02}", at / 60, at % 60)));
+            }
         }
-        if t.someday {
-            meta.push("Someday".to_owned());
+        if t.someday && list != not_core::SOMEDAY_VIEW {
+            meta.push(("", "Someday".to_owned()));
         }
         if let Some(deadline) = t.deadline.as_deref().and_then(|d| Date::parse(d).ok()) {
-            meta.push(format!("Due {}", not_core::due_label(deadline, None, today)));
+            meta.push((
+                if !done && deadline <= today { "late" } else { "" },
+                format!("Due {}", not_core::due_label(deadline, None, today)),
+            ));
         }
         if let Some(repeat) = t
             .repeat
             .as_deref()
             .and_then(|r| not_core::Repeat::parse_rrule(r).ok())
         {
-            meta.push(format!("↻ {}", repeat.label()));
+            meta.push(("", format!("↻ {}", repeat.label())));
         }
         if row.subtasks > 0 {
-            meta.push(format!("{}/{}", row.subtasks_done, row.subtasks));
+            meta.push(("", format!("{}/{}", row.subtasks_done, row.subtasks)));
         }
-        meta.extend(t.tags.iter().map(|tag| format!("#{tag}")));
+        meta.extend(
+            t.tags
+                .iter()
+                .map(|tag| format!("#{tag}"))
+                .filter(|tag| tag != list)
+                .map(|tag| ("", tag)),
+        );
+        let meta: Vec<String> = meta
+            .iter()
+            .map(|(class, text)| match *class {
+                "" => esc(text),
+                class => format!(r#"<span class="{class}">{}</span>"#, esc(text)),
+            })
+            .collect();
         let check = if access != Access::Read {
             format!(
-                r#"<form method="post" action="{}"><input type="hidden" name="back" value="{}"><button class="check{}" aria-label="{} {}"></button></form>"#,
+                r#"<form method="post" action="{}" data-quick><input type="hidden" name="back" value="{}"><button class="check{}" aria-label="{} {}"></button></form>"#,
                 action(t),
                 esc(back),
                 if done { " on" } else { "" },
@@ -972,13 +1130,13 @@ fn task_rows(
             if meta.is_empty() {
                 String::new()
             } else {
-                format!(r#"<span class="meta">{}</span>"#, esc(&meta.join(" · ")))
+                format!(r#"<span class="meta">{}</span>"#, meta.join(" · "))
             },
             t.notes
                 .lines()
                 .find(|l| !l.trim().is_empty())
                 .map_or(String::new(), |n| format!(
-                    r#"<span class="meta">{}</span>"#,
+                    r#"<span class="more">{}</span>"#,
                     esc(n)
                 ))
         );
@@ -1038,7 +1196,8 @@ fn markdown_html(text: &str) -> String {
             } else {
                 ("", item)
             };
-            let _ = write!(out, "<li>{mark}{}</li>", esc(rest));
+            let todo = if mark.is_empty() { "" } else { r#" class="todo""# };
+            let _ = write!(out, "<li{todo}>{mark}{}</li>", esc(rest));
         } else if let Some(h) = trimmed.strip_prefix("### ") {
             let _ = write!(out, "<h3>{}</h3>", esc(h));
         } else if let Some(h) = trimmed.strip_prefix("## ") {
@@ -1056,90 +1215,6 @@ fn markdown_html(text: &str) -> String {
     }
     out
 }
-
-fn page(title: &str, nav: Option<&str>, body: &str) -> Html<String> {
-    Html(format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>{} · not</title>
-<link rel="stylesheet" href="/style.css?{}">
-<script>document.cookie="{OFFSET_COOKIE}="+new Date().getTimezoneOffset()+"; path=/; SameSite=Lax; max-age=31536000"</script>
-</head>
-<body>
-{}
-{body}
-</body>
-</html>"#,
-        esc(title),
-        *STYLE_VERSION,
-        nav.map_or(String::new(), |n| format!("<nav>{n}</nav>"))
-    ))
-}
-
-async fn stylesheet() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "max-age=3600"),
-        ],
-        STYLE,
-    )
-}
-
-/// In the stylesheet's address, so a new version isn't hidden by a cached one.
-static STYLE_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    STYLE.hash(&mut hasher);
-    format!("{:x}", hasher.finish())
-});
-
-const STYLE: &str = r#":root{--bg:#f6f7f9;--surface:#fff;--ink:#1d2030;--muted:#5d6275;--faint:#9aa0b2;--line:#e4e6ec;--accent:#8be9a8;--accent-ink:#1d7a45;--danger:#d9534f;color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root{--bg:#1a1c28;--surface:#23263a;--ink:#eef0f6;--muted:#a3a8bb;--faint:#6d7288;--line:#33374d;--accent:#8be9a8;--accent-ink:#8be9a8}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-nav{display:flex;gap:4px;overflow-x:auto;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
-nav a{white-space:nowrap;padding:6px 12px;border-radius:999px;color:var(--muted);text-decoration:none}nav a[aria-current]{background:var(--accent);color:#14301f}
-main{max-width:640px;margin:0 auto;padding:16px}main.narrow{max-width:420px;padding-top:15vh}
-h1{font-size:2rem;margin:.5rem 0 1rem;letter-spacing:-.02em}h2{font-size:1rem;color:var(--muted);margin:1.5rem 0 .5rem}
-.muted,.empty{color:var(--muted)}.error{color:var(--danger)}
-input{font:inherit;width:100%;padding:12px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
-input:focus{outline:2px solid var(--accent);border-color:transparent}
-button{font:inherit;cursor:pointer;border:0;border-radius:999px;padding:10px 18px;background:var(--accent);color:#14301f;font-weight:600}
-button.quiet{background:none;color:var(--muted);font-weight:400;padding:8px 0}
-.stack{display:grid;gap:10px}.add{display:flex;gap:8px;margin-bottom:12px}.add input{flex:1;min-width:0;width:auto}.add button{width:46px;padding:0;font-size:1.4rem}
-ul.tasks{list-style:none;margin:0;padding:0}
-ul.tasks li{display:flex;gap:12px;align-items:flex-start;padding:10px 4px 10px calc(4px + var(--depth)*28px);border-bottom:1px solid var(--line)}
-ul.tasks li div{display:flex;flex-direction:column;min-width:0}.title{overflow-wrap:anywhere}
-.meta{font-size:.85rem;color:var(--faint)}li.done .title{color:var(--faint);text-decoration:line-through}
-.check{display:block;width:24px;height:24px;flex:none;padding:0;border-radius:50%;border:2px solid var(--faint);background:none;margin-top:1px}
-.p3 .check{border-color:#e5534b}.p2 .check{border-color:#e8a33d}.p1 .check{border-color:#5b8def}
-.check.on{background:var(--accent);border-color:var(--accent)}.check.on::after{content:"";display:block;width:6px;height:11px;margin:3px auto 0;border:solid #14301f;border-width:0 2px 2px 0;transform:rotate(45deg)}
-button.check:hover{border-color:var(--accent-ink)}
-details{margin-top:16px}summary{cursor:pointer;color:var(--muted);padding:8px 0}
-ul.notes{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.notes a{display:flex;flex-direction:column;padding:12px 16px;border-radius:16px;background:var(--surface);color:inherit;text-decoration:none}
-ul.notes span{color:var(--muted);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.note{background:var(--surface);border-radius:20px;padding:8px 20px}.note p{margin:.3rem 0}.note img{display:block;max-width:100%;max-height:70vh;border-radius:12px;margin:.6rem 0}
-nav{align-items:center}nav .search{margin-left:auto;flex:0 1 220px;min-width:140px}nav .search input{padding:6px 14px}
-nav.lists{background:none;border:0;padding:12px 16px 0;max-width:672px;margin:0 auto;flex-wrap:wrap}nav.lists a{font-size:.9rem;padding:4px 12px;border:1px solid var(--line)}nav.lists a[aria-current]{border-color:var(--accent)}
-h2.day{margin:1.25rem 0 .25rem}
-ul.habits li{align-items:center}ul.habits li div{flex:1}.week{display:flex;gap:4px}.week i{width:8px;height:8px;border-radius:50%;background:var(--line)}.week i.on{background:var(--accent-ink)}
-ul.notes .card{display:flex;flex-direction:column;padding:12px 16px;border-radius:16px;background:var(--surface)}.when{font-weight:400;color:var(--faint);font-size:.9rem;margin-left:6px}
-@media (max-width:520px){nav .search{flex-basis:100%;margin-left:0}nav{flex-wrap:wrap}}
-a.title{color:inherit;text-decoration:none}a.title:hover{text-decoration:underline}main a{color:var(--accent-ink)}main ul a{color:inherit}
-textarea,select{font:inherit;width:100%;padding:12px 16px;border-radius:18px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}textarea{resize:vertical;display:block}
-select{appearance:none;border-radius:999px;padding-right:40px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-size:6px 6px;background-position:right 24px center,right 18px center;background-repeat:no-repeat}textarea:focus,select:focus{outline:2px solid var(--accent);border-color:transparent}
-.edit{display:grid;gap:14px}.edit label{display:grid;gap:4px;color:var(--muted);font-size:.9rem;min-width:0}.edit input,.edit select,.edit textarea{font-size:1rem;min-width:0}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.edit .tick{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:1rem}.tick input{width:20px;height:20px;accent-color:var(--accent);margin:0}
-.up{margin:0 0 12px}.up a{text-decoration:none}.under button.quiet{padding:0 0 0 8px;color:var(--accent-ink)}
-.error pre{white-space:pre-wrap;background:var(--surface);color:var(--ink);padding:10px 14px;border-radius:12px;font:inherit}div.error{margin-bottom:14px}
-.undo{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:4px 16px;margin-bottom:12px}.undo span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.undo button.quiet{color:var(--accent-ink);font-weight:600}
-form.add{margin-top:12px}.delete{margin-top:24px}button.quiet.danger{color:var(--danger)}
-.signout{margin-top:32px}code{background:var(--surface);padding:1px 6px;border-radius:6px}
-"#;
 
 fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<crate::DeviceId> {
     let token = cookie(headers, SESSION_COOKIE)?;
@@ -1227,7 +1302,7 @@ fn urlencode(s: &str) -> String {
 }
 
 fn not_found() -> Response {
-    (StatusCode::NOT_FOUND, page("Not found", None, r#"<main class="narrow"><h1>Not here</h1><p class="muted">This link doesn't lead anywhere (any more).</p></main>"#)).into_response()
+    (StatusCode::NOT_FOUND, page("Not found", r#"<main class="narrow"><div class="sheet"><h1>Nothing here</h1><p class="muted">This was moved or deleted, or the link is no longer shared.</p></div></main>"#)).into_response()
 }
 
 fn unavailable() -> Response {
@@ -1244,9 +1319,8 @@ fn core_error(e: not_core::Error) -> Response {
         StatusCode::BAD_REQUEST,
         page(
             "Something went wrong",
-            None,
             &format!(
-                r#"<main class="narrow"><h1>Something went wrong</h1><p class="muted">{}</p></main>"#,
+                r#"<main class="narrow"><div class="sheet"><h1>That didn't work</h1><p class="muted">{}</p></div></main>"#,
                 esc(&e.to_string())
             ),
         ),
