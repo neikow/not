@@ -8,7 +8,7 @@
 //!   read-only or edit.
 //!
 //! A task's own page is in `web/task.rs`, habits are in
-//! `web/habit.rs` and notes in `web/note.rs`.
+//! `web/habit.rs` and notes in `web/note.rs`; smart lists are made in `web/smart.rs`.
 //!
 //! Plain HTML forms that work without scripts. `web/app.js` makes the owner's quicker, and scripts
 //! report the browser's UTC offset, so dates typed in
@@ -34,6 +34,7 @@ use crate::AppState;
 
 mod habit;
 mod note;
+mod smart;
 mod task;
 mod ui;
 
@@ -56,6 +57,7 @@ pub fn routes() -> Router<AppState> {
         .merge(habit::routes())
         .route("/workouts", get(workouts_page))
         .merge(note::routes())
+        .merge(smart::routes())
         .route("/img/{id}", get(image))
         .route("/s/{token}", get(shared_page))
         .route("/s/{token}/live", get(shared_live))
@@ -187,7 +189,21 @@ async fn list_page(
     let undo = after
         .deleted
         .map_or_else(String::new, |id| deleted_banner(&store, &id, &here));
-    let mut body = format!(r#"<main data-live="main">{undo}<h1>{}</h1>"#, esc(&title));
+    // A smart list can be edited, a tag made into one; the built-in lists stay as they are.
+    let action = if views.iter().any(|v| v.id == list && !v.built_in) {
+        format!(r#"<a class="chip" href="{here}/edit" aria-keyshortcuts="e">Edit</a>"#)
+    } else if list.starts_with('#') {
+        format!(
+            r#"<a class="chip" href="/lists/new?q={}">Make a smart list</a>"#,
+            urlencode(&list)
+        )
+    } else {
+        String::new()
+    };
+    let mut body = format!(
+        r#"<main data-live="main">{undo}<div class="top"><h1>{}</h1>{action}</div>"#,
+        esc(&title)
+    );
     let example = if list == UPCOMING {
         "call mum fri 6pm"
     } else {

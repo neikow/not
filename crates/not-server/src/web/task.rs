@@ -534,8 +534,16 @@ pub fn task_href(id: &str, back: &str) -> String {
     format!("/t/{}?back={}", urlencode(id), urlencode(safe_back(back, "/")))
 }
 
-/// "“Call mum” deleted · Undo", while it's in the trash.
+/// "“Call mum” deleted · Undo", while it can be undone.
 pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
+    // A smart list isn't in the trash. Undo goes back to it, on a new page.
+    if let Some(title) = store.deleted_view_title(id) {
+        return format!(
+            r#"<form method="post" action="/l/{}/restore" class="toast" role="status"><span>“{}” deleted</span><button class="quiet">Undo</button></form>"#,
+            esc(&urlencode(id)),
+            esc(&title)
+        );
+    }
     let Some(item) = store
         .trash()
         .unwrap_or_default()

@@ -1547,3 +1547,161 @@ async fn timed_habits_are_made_and_switched_now_or_a_while_ago() {
     let (status, _, _) = send(&state, post(&format!("/h/{count}/switch"), "on=on&ago=0", c)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn smart_lists_are_made_edited_and_deleted_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    phone
+        .quick_add(not_core::INBOX, "Mow #home !1", today(), &[])
+        .unwrap();
+    phone
+        .quick_add(not_core::INBOX, "Report #work", today(), &[])
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+    let saved = |phone: &Store| -> Vec<(String, String, String)> {
+        let views = phone.views(utc_today()).unwrap();
+        let mine = views.into_iter().filter(|v| !v.built_in);
+        mine.map(|v| (v.id, v.title, v.query)).collect()
+    };
+
+    // From a tag's page, which starts the choices off.
+    let (_, _, html) = send(&state, get("/l/%23home", c)).await;
+    assert!(html.contains(r#"href="/lists/new?q=%23home""#) && html.contains(r#"href="/lists/new""#));
+    let (_, _, html) = send(&state, get("/lists/new?q=%23home", c)).await;
+    assert!(html.contains(r#"name="tag" value="home" checked"#) && html.contains("1 task now."));
+    let was = value(&html, "was");
+
+    // Nothing picked, or a filter that doesn't work: says why, keeps what was typed, makes nothing.
+    for (sent, why) in [
+        (vec![("title", "Mine"), ("when", "")], "Pick at least one thing"),
+        (vec![("title", "Mine"), ("query", " ")], "Type a filter first"),
+        (
+            vec![("title", "Mine"), ("query", "#home or")],
+            "nothing on one side of &quot;or&quot;",
+        ),
+        (
+            vec![("title", "Mine"), ("query", "\"<b>")],
+            "a quote isn&#39;t closed",
+        ),
+    ] {
+        let (status, _, html) = send(&state, post("/lists/new", &form(&sent), c)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            html.contains(why) && html.contains("Mine</textarea>"),
+            "{why}\n{html}"
+        );
+        assert!(!html.contains("\"<b>"), "escaped");
+    }
+
+    // Picked; two tags mean either, and it's named after its choices.
+    let picked = [
+        ("title", ""),
+        ("tag", "home"),
+        ("tag", "work"),
+        ("when", ""),
+        ("high", "on"),
+        ("was", was.as_str()),
+    ];
+    let (_, _, said) = send(&state, post("/lists/preview", &form(&picked), c)).await;
+    let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(
+        (said["says"].as_str(), said["title"].as_str()),
+        (Some("1 task now."), Some("Home or work, high priority"))
+    );
+    let (_, location, _) = send(&state, post("/lists/new", &form(&picked), c)).await;
+    client.sync(&phone).await.unwrap();
+    let (id, title, query) = saved(&phone).remove(0);
+    assert_eq!(location, Some(format!("/l/{id}")));
+    assert_eq!(
+        (title.as_str(), query.as_str()),
+        ("Home or work, high priority", "#home !1 or #work !1")
+    );
+    let edit = format!("/l/{id}/edit");
+    let (_, _, html) = send(&state, get(&format!("/l/{id}"), c)).await;
+    assert!(html.contains("Mow") && !html.contains(">Report<") && html.contains(&edit));
+
+    // The same filter as text, and back, without saving anything.
+    let (_, _, html) = send(&state, get(&edit, c)).await;
+    let was = value(&html, "was");
+    let mut sent = picked.to_vec();
+    sent[0] = ("title", "Soon");
+    sent[5] = ("was", &was);
+    sent.push(("show", "text"));
+    let (status, _, html) = send(&state, post(&edit, &form(&sent), c)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value(&html, "query"), "#home !1 or #work !1");
+    assert!(html.contains("Soon</textarea>") && html.contains(r#"data-dirty="1""#));
+    for (query, back) in [("#home week", true), ("#home -report", false)] {
+        let sent = form(&[("query", query), ("was", &was), ("show", "picks")]);
+        let (_, _, html) = send(&state, post(&edit, &sent, c)).await;
+        assert_eq!(html.contains(r#"value="week" checked"#), back);
+        assert_eq!(html.contains("can&#39;t say this filter"), !back);
+    }
+
+    // The filter typed here, the name changed on the phone at once: both stay.
+    phone.update_view(&id, "Chores", &query).unwrap();
+    client.sync(&phone).await.unwrap();
+    let sent = form(&[
+        ("title", "Home or work, high priority"),
+        ("query", "#home -report"),
+        ("was", &was),
+    ]);
+    let (status, _, _) = send(&state, post(&edit, &sent, c)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    client.sync(&phone).await.unwrap();
+    let (_, title, query) = saved(&phone).remove(0);
+    assert_eq!((title.as_str(), query.as_str()), ("Chores", "#home -report"));
+    let (_, _, html) = send(&state, get(&edit, c)).await;
+    assert_eq!(value(&html, "query"), "#home -report", "opens as text");
+
+    // Only renamed: a filter written another way stays as it was written.
+    phone.update_view(&id, "Chores", "#work  OR #home").unwrap();
+    client.sync(&phone).await.unwrap();
+    let (_, _, html) = send(&state, get(&edit, c)).await;
+    let was = value(&html, "was");
+    let sent = form(&[("title", "Jobs"), ("tag", "home"), ("tag", "work"), ("was", &was)]);
+    send(&state, post(&edit, &sent, c)).await;
+    client.sync(&phone).await.unwrap();
+    let (_, title, query) = saved(&phone).remove(0);
+    assert_eq!((title.as_str(), query.as_str()), ("Jobs", "#work  OR #home"));
+
+    // Deleted, its tasks stay; back with Undo, twice.
+    let (_, location, _) = send(&state, post(&format!("/l/{id}/delete"), "", c)).await;
+    client.sync(&phone).await.unwrap();
+    assert!(saved(&phone).is_empty() && phone.all_tasks().unwrap().len() == 2);
+    let (_, _, html) = send(&state, get(&location.unwrap(), c)).await;
+    assert!(html.contains("“Jobs” deleted"));
+    for _ in 0..2 {
+        let (_, location, _) = send(&state, post(&format!("/l/{id}/restore"), "", c)).await;
+        assert_eq!(location, Some(format!("/l/{id}")));
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(saved(&phone).len(), 1);
+
+    // The built-in lists can't be edited or deleted.
+    for request in [
+        get("/l/today/edit", c),
+        post("/l/today/edit", "query=all", c),
+        post("/l/today/delete", "", c),
+        post("/l/today/restore", "", c),
+    ] {
+        assert_eq!(send(&state, request).await.0, StatusCode::NOT_FOUND);
+    }
+    // Signed out, nothing opens or changes.
+    for request in [
+        get("/lists/new", None),
+        post("/lists/new", "query=all", None),
+        post("/lists/preview", "query=all", None),
+        get(&edit, None),
+        post(&edit, "title=x&query=all", None),
+        post(&format!("/l/{id}/delete"), "", None),
+        post(&format!("/l/{id}/restore"), "", None),
+    ] {
+        let (_, location, _) = send(&state, request).await;
+        assert_eq!(location.as_deref(), Some("/login"));
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(saved(&phone).remove(0).1, "Jobs");
+}

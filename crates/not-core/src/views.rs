@@ -218,8 +218,12 @@ impl Store {
         Query::parse(query)?;
         let view = self.saved_view(id)?;
         self.transact(|| {
-            view.insert(TITLE, title)?;
-            view.insert(QUERY, query.trim())?;
+            // Only what changed, so concurrent edits of the name and the filter both survive.
+            for (key, value) in [(TITLE, title.as_str()), (QUERY, query.trim())] {
+                if meta_str(&view, key).as_deref() != Some(value) {
+                    view.insert(key, value)?;
+                }
+            }
             Ok(())
         })
     }
@@ -228,6 +232,28 @@ impl Store {
     pub fn delete_view(&self, id: &str) -> Result<()> {
         let view = self.saved_view(id)?;
         self.transact(|| Ok(view.insert(DELETED_AT, now_millis())?))
+    }
+
+    /// The name of a deleted saved view, while [`Store::restore_view`] can bring it back.
+    pub fn deleted_view_title(&self, id: &str) -> Option<String> {
+        self.deleted_view(id).and_then(|m| meta_str(&m, TITLE))
+    }
+
+    /// Brings a deleted saved view back, to where it was among the others.
+    pub fn restore_view(&self, id: &str) -> Result<()> {
+        let view = self
+            .deleted_view(id)
+            .ok_or_else(|| Error::NotFound(id.to_owned()))?;
+        self.transact(|| Ok(view.delete(DELETED_AT)?))
+    }
+
+    fn deleted_view(&self, id: &str) -> Option<LoroMap> {
+        match self.views.get(id) {
+            Some(ValueOrContainer::Container(loro::Container::Map(m))) => {
+                m.get(DELETED_AT).is_some().then_some(m)
+            }
+            _ => None,
+        }
     }
 
     /// Moves a saved view to `index` among saved views.
