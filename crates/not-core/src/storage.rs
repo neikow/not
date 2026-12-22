@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::Result;
 
 /// Bump when the read-model tables change; a mismatch triggers a full rebuild from the docs.
-pub const READ_MODEL_VERSION: i64 = 13;
+pub const READ_MODEL_VERSION: i64 = 14;
 
 /// Local update rows per doc before they are folded into a snapshot on open.
 const COMPACT_AFTER: i64 = 200;
@@ -73,8 +73,7 @@ pub fn ensure_read_model(db: &Connection) -> Result<bool> {
             priority     INTEGER NOT NULL,
             repeat       TEXT,
             -- Own tags, sorted, one per line.
-            tags         TEXT NOT NULL,
-            touched_at   INTEGER
+            tags         TEXT NOT NULL
         );
         CREATE INDEX task_by_parent ON task (parent_id, position);
         CREATE TABLE habit (

@@ -112,7 +112,6 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     var renamingTag by remember { mutableStateOf<String?>(null) }
     var sharing by remember { mutableStateOf<TaskView?>(null) }
     var processing by rememberSaveable { mutableStateOf(false) }
-    var reviewing by rememberSaveable { mutableStateOf(false) }
     var showsLogbook by rememberSaveable { mutableStateOf(false) }
     // Held without dragging: the task (its id) or timed habit whose menu is open, and what that menu went on to.
     var held by remember { mutableStateOf<String?>(null) }
@@ -129,7 +128,6 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     // The title is a long reach: tapping or holding Tasks in the tab bar opens the lists too.
     OnTabGesture { showsLists = true }
 
-    LaunchedEffect(Unit) { viewModel.reviewRequests.collect { reviewing = true } }
     // Destructive actions confirm after the fact, with Undo, instead of asking first.
     LaunchedEffect(Unit) {
         viewModel.undoables.collect { undoable ->
@@ -364,7 +362,6 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             onSaveTag = { editingView = ViewDraft(title = it.replaceFirstChar(Char::uppercase), query = "#$it") },
             onRenameTag = { renamingTag = it },
             onDeleteTag = viewModel::deleteTag,
-            onReview = { reviewing = true },
             onLogbook = { showsLogbook = true },
             onDismiss = { showsLists = false },
         )
@@ -389,7 +386,6 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     }
     sharing?.let { view -> ShareDialog(view, state, viewModel, onDismiss = { sharing = null }) }
     if (processing) InboxFlow(viewModel, onDismiss = { processing = false })
-    if (reviewing) ReviewFlow(viewModel, onProcessInbox = { processing = true }, onDismiss = { reviewing = false })
     if (showsLogbook) LogbookSheet(viewModel, onDismiss = { showsLogbook = false })
     state.error?.let {
         CardDialog(
@@ -793,7 +789,6 @@ private fun ListsSheet(
     onSaveTag: (String) -> Unit,
     onRenameTag: (String) -> Unit,
     onDeleteTag: (String) -> Unit,
-    onReview: () -> Unit,
     onLogbook: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -824,10 +819,6 @@ private fun ListsSheet(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             Row(Modifier.padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Lists", style = Not.type.title, modifier = Modifier.weight(1f))
-                IconButton(R.drawable.ic_review, "Weekly review", {
-                    close()
-                    onReview()
-                }, tint = Not.colors.inkMuted)
                 IconButton(R.drawable.ic_history, "Logbook", {
                     close()
                     onLogbook()

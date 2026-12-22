@@ -14,7 +14,7 @@ use crate::date::Date;
 use crate::parse::{self, ParsedTask};
 use crate::projection::{
     self, COMPLETED_AT, DEADLINE, DELETED_AT, DUE, DUE_TIME, Dirty, KIND, KIND_TASK, NOTES, PRIORITY, REPEAT,
-    Roots, SOMEDAY, TAGS, TITLE, TOUCHED_AT, meta_bool, meta_i64, meta_str, meta_text,
+    Roots, SOMEDAY, TAGS, TITLE, meta_bool, meta_i64, meta_str, meta_text,
 };
 use crate::schedule::{Repeat, Schedule};
 use crate::{Error, Result, habits, notes, storage, workouts};
@@ -525,12 +525,6 @@ impl Store {
         })
     }
 
-    /// Marks a task as looked at now, so the weekly review stops asking about it for a while.
-    pub fn keep_task(&self, id: &str) -> Result<()> {
-        let id = self.node(id, &[KIND_TASK])?;
-        self.write(|tree| touch(&tree.get_meta(id)?))
-    }
-
     /// 0 = none … 3 = high.
     pub fn set_priority(&self, id: &str, priority: u8) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
@@ -553,7 +547,6 @@ impl Store {
         let id = self.node(id, &[KIND_TASK])?;
         self.write(|tree| {
             let meta = tree.get_meta(id)?;
-            touch(&meta)?;
             Ok(meta.insert(TITLE, title)?)
         })
     }
@@ -564,7 +557,6 @@ impl Store {
         self.write(|tree| {
             // Mergeable: two devices adding the first notes concurrently share one text.
             let meta = tree.get_meta(id)?;
-            touch(&meta)?;
             let text = meta.ensure_mergeable_text(NOTES)?;
             text.update(notes, Default::default())
                 .map_err(|e| Error::Invalid(format!("notes: {e}")))
@@ -733,21 +725,6 @@ impl Store {
             }
         }
         Ok(found)
-    }
-
-    /// Open top-level tasks without a start date, not in Someday, that nobody has edited for
-    /// `days` as of `now` (tasks from before edits were dated count as stale), oldest first: what
-    /// the weekly review asks about.
-    pub fn stale_tasks(&self, now: i64, days: u32) -> Result<Vec<Task>> {
-        let inner = self.lock();
-        let mut stmt = inner.db.prepare_cached(&format!(
-            "SELECT {TASK_COLUMNS} FROM task t
-             WHERE t.parent_id IS NULL AND t.completed_at IS NULL AND t.start IS NULL AND t.someday = 0
-               AND coalesce(t.touched_at, 0) <= ?1
-             ORDER BY coalesce(t.touched_at, 0), t.position, t.id"
-        ))?;
-        let rows = stmt.query_map([now - i64::from(days) * 86_400_000], task_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Top-level tasks completed, latest first, at most `limit`: the logbook. Apps group them by
@@ -967,7 +944,6 @@ pub(crate) fn read_schedule(meta: &LoroMap) -> Schedule {
 /// A time only means something with a start date, a repeat with a start date or deadline;
 /// Someday only without a start date.
 pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
-    touch(meta)?;
     let set_date = |key, date: Option<Date>| match date {
         Some(d) => meta.insert(key, d.to_string()),
         None => meta.delete(key),
@@ -992,13 +968,7 @@ pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> 
 }
 
 /// Replaces the tag set; tags are already normalised.
-/// Marks the task as edited now.
-fn touch(meta: &LoroMap) -> Result<()> {
-    Ok(meta.insert(TOUCHED_AT, now_millis())?)
-}
-
 pub(crate) fn write_tags(meta: &LoroMap, tags: &[String]) -> Result<()> {
-    touch(meta)?;
     let current = projection::tags_of(meta);
     if current.is_empty() && tags.is_empty() {
         return Ok(());
@@ -1015,7 +985,6 @@ pub(crate) fn write_tags(meta: &LoroMap, tags: &[String]) -> Result<()> {
 }
 
 fn write_priority(meta: &LoroMap, priority: u8) -> Result<()> {
-    touch(meta)?;
     match priority {
         0 => meta.delete(PRIORITY)?,
         1..=3 => meta.insert(PRIORITY, i64::from(priority))?,

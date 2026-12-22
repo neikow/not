@@ -570,15 +570,10 @@ final class AppModel {
         run { try store.reschedule(ids: ids, start: today) }
     }
 
-    /// "Still relevant" in the weekly review.
-    func keep(_ id: String) { run { try store.keepTask(id: id) } }
-
-    /// Open top-level tasks a view shows now (for the review).
+    /// Open top-level tasks a view shows now (for processing the Inbox).
     func viewTasks(_ id: String) -> [TaskItem] {
         (run { try store.viewOutline(view: id, today: today) }?.open ?? []).filter { $0.depth == 0 }.map(\.task)
     }
-
-    func staleTasks() -> [TaskItem] { run { try store.staleTasks(days: 30) } ?? [] }
 
     func logbook() -> [TaskItem] { run { try store.logbook(limit: 300) } ?? [] }
 

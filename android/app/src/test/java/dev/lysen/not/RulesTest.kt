@@ -73,15 +73,6 @@ class RulesTest {
     }
 
     @Test
-    fun weeklyReviewIsSundayEvening() {
-        // Monday 16 November 2026.
-        assertEquals(LocalDateTime.of(2026, 11, 22, 18, 0), Reminders.nextSunday(LocalDateTime.of(2026, 11, 16, 10, 0)))
-        // Sunday before 18:00: today; after: next week.
-        assertEquals(LocalDateTime.of(2026, 11, 22, 18, 0), Reminders.nextSunday(LocalDateTime.of(2026, 11, 22, 17, 59)))
-        assertEquals(LocalDateTime.of(2026, 11, 29, 18, 0), Reminders.nextSunday(LocalDateTime.of(2026, 11, 22, 18, 0)))
-    }
-
-    @Test
     fun taskLabels() {
         assertEquals("9:00", clockLabel(540u))
         assertEquals("18:05", clockLabel(1085u))

@@ -113,15 +113,6 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncNow() = store.syncNow()
 
-    private val _reviewRequests = Channel<Unit>(Channel.CONFLATED)
-
-    /** The weekly review's notification was tapped: open the review. */
-    val reviewRequests: Flow<Unit> = _reviewRequests.receiveAsFlow()
-
-    fun requestReview() {
-        _reviewRequests.trySend(Unit)
-    }
-
     // ---- views and tags ----
 
     fun select(viewId: String) {
@@ -277,16 +268,9 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         _undoables.trySend(Undoable(if (tasks.size == 1) "Moved to today" else "${tasks.size} tasks moved to today"))
     }
 
-    /** Open top-level tasks a view shows now, for the review and Inbox flows. */
+    /** Open top-level tasks a view shows now, for the Inbox flow. */
     fun viewTasks(viewId: String): List<TaskItem> =
         run { store.viewOutline(viewId, today()) }?.open.orEmpty().filter { it.depth == 0u }.map { it.task }
-
-    /** Open undated tasks untouched for a month, for the weekly review. */
-    fun staleTasks(): List<TaskItem> = run { store.staleTasks(30u) }.orEmpty()
-
-    fun keep(task: TaskItem) {
-        run { store.keepTask(task.id) }
-    }
 
     fun delete(task: TaskItem) {
         _state.update { if (it.openTask?.id == task.id) it.copy(openTask = null) else it }

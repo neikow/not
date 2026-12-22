@@ -375,8 +375,6 @@ private fun RemindersPage() {
         Divider(Modifier.padding(start = 16.dp))
         ToggleRow("Morning summary", "What's on today, and anything left from earlier days", s.digest) { reminders.update(s.copy(digest = it)) }
         if (s.digest) TimeRow("Every day at", s.digestAt) { reminders.update(s.copy(digestAt = it)) }
-        Divider(Modifier.padding(start = 16.dp))
-        ToggleRow("Weekly review", "Sunday at 18:00: Inbox, what slipped, Someday", s.review) { reminders.update(s.copy(review = it)) }
     }
     CalendarSection()
     Section("Habits", padded = false) {

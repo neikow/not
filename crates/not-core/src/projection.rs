@@ -30,8 +30,6 @@ pub const DEADLINE: &str = "deadline";
 pub const SOMEDAY: &str = "someday";
 /// Mergeable map: tag → `true`.
 pub const TAGS: &str = "tags";
-/// Unix millis of the last edit made to the task itself (for the weekly review's stale tasks).
-pub const TOUCHED_AT: &str = "touched_at";
 /// 1 = low … 3 = high; absent = none.
 pub const PRIORITY: &str = "priority";
 /// RRULE subset; only with [`DUE`] or [`DEADLINE`].
@@ -209,14 +207,14 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
     };
     db.execute(
         "INSERT INTO task (id, parent_id, title, notes, completed_at, position,
-                           start, time, deadline, someday, priority, repeat, tags, touched_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                           start, time, deadline, someday, priority, repeat, tags)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET
             parent_id = excluded.parent_id, title = excluded.title, notes = excluded.notes,
             completed_at = excluded.completed_at, position = excluded.position,
             start = excluded.start, time = excluded.time, deadline = excluded.deadline,
             someday = excluded.someday, priority = excluded.priority, repeat = excluded.repeat,
-            tags = excluded.tags, touched_at = excluded.touched_at",
+            tags = excluded.tags",
         params![
             id.to_string(),
             parent_id.map(|p| p.to_string()),
@@ -231,7 +229,6 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
             meta_i64(&meta, PRIORITY).unwrap_or(0),
             meta_str(&meta, REPEAT),
             tags_of(&meta).join("\n"),
-            meta_i64(&meta, TOUCHED_AT),
         ],
     )?;
     Ok(())
