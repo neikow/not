@@ -733,7 +733,7 @@ async fn the_web_has_habits_workouts_search_and_upcoming_by_day() {
     let (status, _, _) = send(&state, post("/h/1@2/toggle", "", Some(&cookie))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Workouts, read only.
+    // Workouts.
     let (_, _, html) = send(&state, get("/workouts", Some(&cookie))).await;
     assert!(
         html.contains("Legs &amp; back") && html.contains("Squat"),
@@ -1704,4 +1704,207 @@ async fn smart_lists_are_made_edited_and_deleted_in_the_browser() {
     }
     client.sync(&phone).await.unwrap();
     assert_eq!(saved(&phone).remove(0).1, "Jobs");
+}
+
+#[tokio::test]
+async fn workouts_are_started_logged_and_edited_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let today = utc_today();
+    let old = phone
+        .create_workout(&today.add_days(-7).to_string(), "Push")
+        .unwrap();
+    phone
+        .add_exercise(&old, "Bench <b>", "✓ E 18kg x 10\n✓ 24kg x 10 x 2")
+        .unwrap();
+    phone.add_exercise(&old, "Dips", "✓ 12 x 3").unwrap();
+    phone.pin_workout("Push", "strength").unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+
+    // From the pin: today's copy, without sets; the pin opens it again after that.
+    let (_, _, html) = send(&state, get("/workouts", c)).await;
+    assert!(html.contains(r#"name="pin" value="Push""#) && html.contains(&format!(r#"href="/w/{old}""#)));
+    let (_, page, _) = send(&state, post("/workouts/new", "pin=Push", c)).await;
+    let (_, again, _) = send(&state, post("/workouts/new", "pin=Push", c)).await;
+    assert_eq!(page, again);
+    let page = page.unwrap();
+    let id = page.trim_start_matches("/w/").to_owned();
+    client.sync(&phone).await.unwrap();
+    let workout = |phone: &Store| phone.workout(&id).unwrap();
+    let w = workout(&phone);
+    assert_eq!((w.title.as_str(), w.date), ("Push", today.to_string()));
+    let bench = format!("/e/{}", w.exercises[0].id);
+
+    // Last time's sets as a plan, then ticked and added to.
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(
+        html.contains("Bench &lt;b&gt;") && html.contains("24 kg × 10 × 2") && html.contains("0 of 2 done")
+    );
+    send(&state, post(&format!("{bench}/last"), "", c)).await;
+    for (index, raw) in [("0", "E 18kg x 10"), ("1", "24kg x 10"), ("2", "24kg x 10")] {
+        let sent = form(&[("index", index), ("raw", raw), ("done", "on")]);
+        // Twice, as from a double tap.
+        for _ in 0..2 {
+            let (_, location, _) = send(&state, post(&format!("{bench}/tick"), &sent, c)).await;
+            assert_eq!(location.as_deref(), Some(page.as_str()));
+        }
+    }
+    client.sync(&phone).await.unwrap();
+    assert!(workout(&phone).exercises[0].done, "its last set ticks it off");
+    send(
+        &state,
+        post(&format!("{bench}/add"), &form(&[("text", "26kg x 8 x 2")]), c),
+    )
+    .await;
+    let done = "✓ E 18kg x 10\n✓ 24kg x 10\n✓ 24kg x 10\n✓ 26kg x 8\n✓ 26kg x 8";
+    client.sync(&phone).await.unwrap();
+    assert_eq!(workout(&phone).exercises[0].sets, done);
+
+    // Everything ticked off: done, with something to go on with.
+    let dips = format!("/e/{}", workout(&phone).exercises[1].id);
+    phone.add_exercise(&old, "Plank", "").unwrap();
+    client.sync(&phone).await.unwrap();
+    send(&state, post(&format!("{dips}/done"), "done=on", c)).await;
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(html.contains("Workout done: 2 exercises, 4 sets"), "{html}");
+    assert!(html.contains("One more?") && html.contains(r#"name="text" value="Plank""#));
+    send(
+        &state,
+        post(&format!("{page}/add"), &form(&[("text", " Plank\r\n<i> ")]), c),
+    )
+    .await;
+    send(&state, post(&format!("{page}/add"), "text=+", c)).await;
+    client.sync(&phone).await.unwrap();
+    let names = |phone: &Store| -> Vec<String> {
+        let exercises = phone.workout(&id).unwrap().exercises;
+        exercises.into_iter().map(|e| e.name).collect()
+    };
+    assert_eq!(names(&phone), ["Bench <b>", "Dips", "Plank <i>"]);
+
+    // Moved: up, and no further than the top.
+    for _ in 0..3 {
+        send(&state, post(&format!("{dips}/move"), "to=up", c)).await;
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(names(&phone), ["Dips", "Bench <b>", "Plank <i>"]);
+    send(&state, post(&format!("{dips}/move"), "to=down", c)).await;
+
+    // As text, while the phone logs another set: both stay. The same line: asks first.
+    let (_, _, html) = send(&state, get(&bench, c)).await;
+    assert!(html.contains("Other times") && html.contains(&format!(r#"href="/w/{old}""#)));
+    let was = value(&html, "was");
+    let bench_id = bench.trim_start_matches("/e/");
+    phone.log_sets(bench_id, "28kg x 5").unwrap();
+    client.sync(&phone).await.unwrap();
+    let mine = done
+        .replace("✓ E 18kg x 10", "✓ E 20kg x 10")
+        .replace('\n', "\r\n");
+    let sent = form(&[("title", "Bench"), ("sets", &mine), ("was", &was)]);
+    let (status, _, _) = send(&state, post(&bench, &sent, c)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    client.sync(&phone).await.unwrap();
+    let exercise = workout(&phone).exercises.remove(0);
+    assert_eq!(
+        (exercise.name.as_str(), exercise.sets),
+        ("Bench", format!("{}\n✓ 28kg x 5", mine.replace("\r\n", "\n")))
+    );
+    let sent = form(&[("title", "Bench"), ("sets", "22kg x 1"), ("was", &was)]);
+    let (status, _, html) = send(&state, post(&bench, &sent, c)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(html.contains("28kg x 5</pre>") && html.contains(">\n22kg x 1</textarea>"));
+    let (status, _, html) = send(&state, post(&bench, "title=+&sets=1", c)).await;
+    assert!(status == StatusCode::BAD_REQUEST && html.contains("needs a name"));
+
+    // Renamed here, moved to another day on the phone.
+    let (_, _, html) = send(&state, get(&format!("{page}/edit"), c)).await;
+    let was = value(&html, "was");
+    let yesterday = today.add_days(-1).to_string();
+    phone.update_workout(&id, &yesterday, "Push").unwrap();
+    client.sync(&phone).await.unwrap();
+    let today_text = today.to_string();
+    let sent = form(&[("title", "Push day"), ("date", &today_text), ("was", &was)]);
+    send(&state, post(&format!("{page}/edit"), &sent, c)).await;
+    client.sync(&phone).await.unwrap();
+    let w = workout(&phone);
+    assert_eq!((w.title.as_str(), w.date), ("Push day", yesterday));
+    let sent = form(&[("title", "x"), ("date", "<soon>"), ("was", &was)]);
+    let (status, _, html) = send(&state, post(&format!("{page}/edit"), &sent, c)).await;
+    assert!(status == StatusCode::BAD_REQUEST && html.contains("“&lt;soon&gt;” isn"));
+
+    // An exercise, then the workout, deleted and back with Undo, twice.
+    let (_, location, _) = send(&state, post(&format!("{bench}/delete"), "", c)).await;
+    let (_, _, html) = send(&state, get(&location.unwrap(), c)).await;
+    assert!(html.contains("“Bench” deleted") && html.contains(&format!("{bench}/restore")));
+    let (status, _, _) = send(&state, get(&bench, c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for _ in 0..2 {
+        let (_, location, _) = send(&state, post(&format!("{bench}/restore"), "", c)).await;
+        assert_eq!(location.as_deref(), Some(page.as_str()));
+    }
+    let (_, location, _) = send(&state, post(&format!("{page}/delete"), "", c)).await;
+    client.sync(&phone).await.unwrap();
+    assert!(phone.workout(&id).is_err());
+    let (_, _, html) = send(&state, get(&location.unwrap(), c)).await;
+    assert!(html.contains("“Push day · "));
+    for request in [
+        get(&page, c),
+        get(&bench, c),
+        post(&format!("{bench}/add"), "text=5", c),
+    ] {
+        assert_eq!(send(&state, request).await.0, StatusCode::NOT_FOUND);
+    }
+    for _ in 0..2 {
+        let (status, _, _) = send(&state, post(&format!("{page}/restore"), "", c)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(workout(&phone).exercises.len(), 3);
+
+    // Sets one a line are said together: last time's, on the older workout's own exercise page.
+    let older = phone.workout(&old).unwrap().exercises[0].id.clone();
+    phone
+        .update_exercise(&older, "Bench", "24kg x 10\n24kg x 10\n26kg x 8")
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let (_, _, html) = send(&state, get(&bench, c)).await;
+    assert!(html.contains("<p>24 kg × 10 × 2, 26 kg × 8</p>"));
+
+    // Repeated today, or empty; one that isn't there can't be.
+    let (_, location, _) = send(&state, post("/workouts/new", &form(&[("again", &id)]), c)).await;
+    client.sync(&phone).await.unwrap();
+    let copy = phone
+        .workout(location.unwrap().trim_start_matches("/w/"))
+        .unwrap();
+    assert_eq!((copy.date, copy.exercises.len()), (today.to_string(), 3));
+    send(&state, post("/workouts/new", "", c)).await;
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.workouts().unwrap().len(), 4);
+    let (status, _, _) = send(&state, post("/workouts/new", "again=9%409", c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Signed out, nothing opens or changes.
+    for request in [
+        post("/workouts/new", "", None),
+        get(&page, None),
+        get(&format!("{page}/edit"), None),
+        post(&format!("{page}/edit"), "title=x&date=2026-01-01", None),
+        post(&format!("{page}/add"), "text=x", None),
+        post(&format!("{page}/delete"), "", None),
+        post(&format!("{page}/restore"), "", None),
+        get(&bench, None),
+        post(&bench, "title=x", None),
+        post(&format!("{bench}/add"), "text=5", None),
+        post(&format!("{bench}/tick"), "index=0&raw=x", None),
+        post(&format!("{bench}/done"), "", None),
+        post(&format!("{bench}/last"), "", None),
+        post(&format!("{bench}/move"), "to=up", None),
+        post(&format!("{bench}/delete"), "", None),
+        post(&format!("{bench}/restore"), "", None),
+    ] {
+        let (_, location, _) = send(&state, request).await;
+        assert_eq!(location.as_deref(), Some("/login"));
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.workouts().unwrap().len(), 4);
 }

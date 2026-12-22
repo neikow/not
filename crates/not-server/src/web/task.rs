@@ -555,6 +555,8 @@ pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
     let (path, unnamed) = match item.kind {
         not_core::TrashKind::Note => ("n", "Untitled"),
         not_core::TrashKind::Habit => ("h", ""),
+        not_core::TrashKind::Workout => ("w", ""),
+        not_core::TrashKind::Exercise => ("e", ""),
         _ => ("t", ""),
     };
     format!(

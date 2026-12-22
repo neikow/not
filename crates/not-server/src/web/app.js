@@ -16,7 +16,7 @@
 
   // What things on the page are, to follow them from before a change to after it.
   const movable = part => new Map($$("li,h2,details,.add,.empty", part).map(el =>
-    [el.matches("li") ? $("a", el)?.getAttribute("href") || $("form", el)?.getAttribute("action") : el.tagName + (el.matches("h2") ? el.textContent : ""), el]).filter(([k]) => k));
+    [el.matches("li") ? $("a", el)?.getAttribute("href") || $("form", el)?.getAttribute("action") + ($("[name=index]", el)?.value ?? "") : el.tagName + (el.matches("h2") ? el.textContent : el.getAttribute("action") || ""), el]).filter(([k]) => k));
 
   // Lets what moved slide to its new place rather than jump there.
   const slide = (part, before) => {
@@ -53,13 +53,13 @@
       const before = new Map([...movable(part)].map(([k, el]) => [k, el.getBoundingClientRect().top]));
       const focus = part.contains(document.activeElement) && document.activeElement;
       const form = focus && focus.form?.getAttribute("action");
-      const typed = $(".add input[name=text]", part)?.value, open = !!$("details", part)?.open;
+      const boxes = () => $$(".add input[name=text]", part);
+      const typed = new Map(boxes().map(i => [i.form.getAttribute("action"), i.value])), open = !!$("details", part)?.open;
       // Rows that didn't change stay the same elements, so what's under the pointer keeps its state.
       const rows = new Map($$("li", part).map(li => [li.outerHTML, li]));
       $$("li", next).forEach(li => { const same = rows.get(li.outerHTML); if (same) { rows.delete(li.outerHTML); li.replaceWith(same); } });
       part.replaceChildren(...next.childNodes);
-      const add = $(".add input[name=text]", part);
-      if (add && typed) add.value = typed;
+      boxes().forEach(i => { i.value = typed.get(i.form.getAttribute("action")) || i.value; });
       if (open) $("details", part)?.setAttribute("open", "");
       slide(part, before);
       if (form) {
@@ -95,7 +95,7 @@
       check.classList.toggle("on", to >= 100);
       check.classList.toggle("part", to > 0 && to < 100);
       check.style.setProperty("--p", to + "%");
-    } else if (check) { check.classList.toggle("on"); if (!was) check.closest("li")?.classList.add("leaving"); }
+    } else if (check) { check.classList.toggle("on"); if (!was) check.closest("li:not(.sets li)")?.classList.add("leaving"); }
     pending++;
     queue = queue.then(async () => {
       try {
@@ -178,9 +178,9 @@
     if (e.key === "Enter" && edit && (e.metaKey || e.ctrlKey || e.target.name === "title")) { e.preventDefault(); edit.requestSubmit(); }
     else if (e.key === "Escape" && typing) e.target.blur();
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const to = e.key === "/" ? $(".search input") : e.key === "n" ? $(".add input[name=text]") : null;
+    const to = e.key === "/" ? $(".search input") : e.key === "n" ? $(".add input[aria-keyshortcuts=n]") : null;
     if (to) { e.preventDefault(); to.focus(); return; }
-    const link = /^[a-z]$/.test(e.key) && $(`a[aria-keyshortcuts="${e.key}"]`);
+    const link = /^[a-z]$/.test(e.key) && $(`:is(a,button)[aria-keyshortcuts="${e.key}"]`);
     if (link) { e.preventDefault(); link.click(); }
   });
 

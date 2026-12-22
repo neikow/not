@@ -142,7 +142,7 @@ details[open]>summary::before{transform:rotate(45deg)}
 .top{display:flex;align-items:center;gap:8px;margin-bottom:12px}
 .top>:first-child{margin-block:0;margin-right:auto}
 .top :is(.button,.chip) .icon{width:18px;height:18px;margin-right:6px}
-a.button{display:inline-flex;align-items:center;color:var(--on-accent);text-decoration:none}
+:is(a,button).button{display:inline-flex;align-items:center;color:var(--on-accent);text-decoration:none}
 
 /* A task's page. */
 .up{margin:-8px 0 2px -8px}
@@ -184,6 +184,19 @@ div.error{padding:14px 20px;border-radius:20px;background:color-mix(in srgb,var(
 .fields>details{flex:1 0 100%;margin:0}.fields>details>summary{margin:0;padding-block:6px}
 .other{justify-self:start}
 .side nav a.new{font-weight:400}
+
+/* A workout: a card per exercise, its sets under its name. */
+.exercise{background:var(--card);box-shadow:inset 1.5px 1.5px 2.5px var(--card-light),inset -1.5px -1.5px 2.5px var(--card-dark);padding:8px 14px 12px;margin-bottom:10px}
+.name-row{display:flex;align-items:center;gap:4px;margin-left:-8px}
+.name-row h2{margin:0;font-size:1.0625rem;min-width:0;overflow-wrap:anywhere}.name-row a{display:block;padding:8px 0;color:var(--ink);text-decoration:none}
+.name-row a:hover{text-decoration:underline}
+.exercise.done h2 a{color:var(--muted)}
+.exercise .sets{margin:0 -8px 0 -8px}.sets li.done .title{text-decoration:none}
+.sets .said{padding-left:48px}
+.last{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}
+.exercise .add{margin:4px 0 0;background:var(--well);box-shadow:inset 1.5px 1.5px 2.5px var(--well-light),inset -1.5px -1.5px 2.5px var(--well-dark)}
+.pins{margin-bottom:12px}
+.fields p.meta{display:block;margin:0;flex:0 0 100%;line-height:1.9}
 
 /* Notes, habits, workouts. */
 ul.cards{list-style:none;margin:0;padding:0;display:grid;gap:8px}
