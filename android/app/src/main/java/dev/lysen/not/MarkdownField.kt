@@ -77,10 +77,11 @@ import dev.lysen.not.ui.NotColors
  * A plain-text markdown editor that styles the markdown in place, using the core's spans so notes
  * look the same as on the Mac. The first line reads as the title; checklist boxes and bullets are
  * drawn over their (hidden) markup, and tapping a box ticks it. Return continues lists. Image lines
- * are drawn over their hidden markup too, and edited only as whole lines.
+ * are drawn over their hidden markup too, and edited only as whole lines. [onTitleBottom] gets how
+ * far down the title reaches, in px.
  */
 @Composable
-fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier) {
+fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier, onTitleBottom: (Float) -> Unit = {}) {
     val colors = Not.colors
     val text = state.text.toString()
     val marks = remember(text) { listMarks(markdownSpans(text)) }
@@ -163,7 +164,13 @@ fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier) {
             }
         },
         cursorBrush = SolidColor(colors.accentInk),
-        onTextLayout = { result -> layout = result() },
+        onTextLayout = { result ->
+            layout = result()?.also {
+                val shown = it.layoutInput.text.text
+                val title = shown.length - shown.trimStart().length
+                onTitleBottom(it.getLineBottom(it.getLineForOffset(lineEnd(shown, title))))
+            }
+        },
         modifier = modifier
             .onSizeChanged { width = it.width }
             .then(heldReturn)
@@ -199,6 +206,8 @@ fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier) {
 }
 
 private val BODY_LINE_HEIGHT = 26.sp
+/** Between the title and the text: what keeps the caret's line where it is once something's typed on it. */
+private val TITLE_GAP = 5.sp
 private val IMAGE_PLACEHOLDER_HEIGHT = 160.dp
 private val IMAGE_MAX_HEIGHT = 480.dp
 /** Space above and below a picture, inside its line. */
@@ -342,9 +351,19 @@ private class MarkdownStyling(
             }
             styled.addStyle(SpanStyle(color = Color.Transparent, fontSize = 1.sp), start, end)
         }
-        titleRange(raw, spans)?.let { (start, end) ->
-            styled.addStyle(ParagraphStyle(lineHeight = TitleStyle.lineHeight), start, end)
+        titleRange(raw, spans)?.takeIf { (start, _) -> tall.none { it.first == start } }?.let { (start, end) ->
+            // Its newline is a paragraph by itself too, or it would leave an empty line under the
+            // title that belongs to the title: a tap there, and typing went into it. That paragraph
+            // takes two lines, so it's the title's gap. With nothing after it yet, the caret's line
+            // is the title's paragraph instead, at the height the text will have.
+            val last = end == raw.length - 1
+            val image = tall.any { it.first == end + 1 }
+            styled.addStyle(ParagraphStyle(lineHeight = TitleStyle.lineHeight), start, if (last) raw.length else end)
             styled.addStyle(TitleStyle.toSpanStyle(), start, end)
+            if (end < raw.length && !last) {
+                styled.addStyle(ParagraphStyle(lineHeight = if (image) BODY_LINE_HEIGHT / 2 else TITLE_GAP / 2, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)), end, end + 1)
+                styled.addStyle(SpanStyle(fontSize = 1.sp), end, end + 1)
+            }
         }
         val hidden = SpanStyle(color = Color.Transparent)
         // Two spaces are too narrow to read as nesting; widen each level to about a box's step.
@@ -487,12 +506,33 @@ fun TextFieldState.indent(deeper: Boolean) = edit {
     apply(indentLines(asCharSequence().toString(), selection.min, selection.max, deeper))
 }
 
-/** Wraps the selection (or an empty pair at the caret) in [marker]. */
-fun TextFieldState.wrap(marker: String) = edit {
-    val (start, end) = selection.min to selection.max
-    replace(end, end, marker)
-    replace(start, start, marker)
-    selection = TextRange(start + marker.length, end + marker.length)
+/** Text styles the toolbar puts on and takes off. */
+internal enum class TextMark(val marker: String, val style: MarkdownStyle) {
+    Bold("**", MarkdownStyle.Bold),
+    Italic("*", MarkdownStyle.Italic),
+    Strike("~~", MarkdownStyle.Strike),
+    Code("`", MarkdownStyle.Code),
+    ;
+
+    /** Where the text around the selection has this style already, without its markers. */
+    fun around(text: String, spans: List<MarkdownSpan>, selection: TextRange): Pair<Int, Int>? = spans
+        .filter { it.style == style }
+        .map { it.start.toInt() to it.end.toInt() }
+        .firstOrNull { (start, end) ->
+            selection.min >= start - marker.length && selection.max <= end + marker.length &&
+                text.startsWith(marker, start - marker.length) && text.startsWith(marker, end)
+        }
+}
+
+/** Puts [mark] on the selection or the caret's word, or takes it off. */
+internal fun TextFieldState.toggle(mark: TextMark) = edit {
+    val text = asCharSequence().toString()
+    apply(toggleWrap(text, selection.min, selection.max, mark.marker, mark.around(text, markdownSpans(text), selection)))
+}
+
+/** Makes the selected lines a list, or plain lines again. */
+internal fun TextFieldState.toggle(list: ListKind) = edit {
+    apply(toggleList(asCharSequence().toString(), selection.min, selection.max, list))
 }
 
 /** Rewrites the block marker of the caret's line with [next] (given the current marker, "" if none). */
@@ -516,14 +556,3 @@ fun TextFieldState.cycleHeading() = withLinePrefix {
         else -> "# "
     }
 }
-
-/** None → unchecked → checked → none. */
-fun TextFieldState.cycleChecklist() = withLinePrefix {
-    when {
-        it.endsWith("[ ] ") -> "- [x] "
-        it.endsWith("[x] ") || it.endsWith("[X] ") -> ""
-        else -> "- [ ] "
-    }
-}
-
-fun TextFieldState.toggleBullet() = withLinePrefix { if (it == "- ") "" else "- " }

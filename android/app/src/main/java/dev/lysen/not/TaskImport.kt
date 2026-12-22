@@ -8,7 +8,7 @@ import dev.lysen.not.core.ImportSource
 import dev.lysen.not.core.NotException
 import java.util.TimeZone
 
-/** Todoist and TickTick exports, from a file the user picked (Settings → Import, export and backup; first run). */
+/** Todoist and TickTick exports, from a file the user picked (Settings → Import & export; first run). */
 object TaskImport {
     /** What the file picker offers: CSVs, and anything for providers that don't type them. */
     val types = arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")

@@ -123,6 +123,67 @@ internal fun indentLines(text: String, selStart: Int, selEnd: Int, deeper: Boole
     return Change(first, last, out.toString(), map(selStart), map(selEnd))
 }
 
+/** The heading, quote or list marker that opens a line, after its indent. */
+private val LINE_MARKER = Regex("""^(#{1,6} |> |[-*+] \[[ xX]] |[-*+] |\d+\. )?""")
+
+internal enum class ListKind(val marker: String) {
+    Bullets("- "),
+    Checklist("- [ ] "),
+    ;
+
+    fun matches(prefix: ListPrefix?): Boolean = prefix != null && !prefix.isNumber && prefix.isBox == (this == Checklist)
+}
+
+/** Makes the lines the selection touches items of a [kind] of list, or plain lines when they all are already. */
+internal fun toggleList(text: String, selStart: Int, selEnd: Int, kind: ListKind): Change {
+    val first = lineStart(text, selStart)
+    val last = lineEnd(text, selEnd)
+    val starts = generateSequence(first) { ls -> (lineEnd(text, ls) + 1).takeIf { it <= last } }.toList()
+    // Blank lines between items stay blank, unless that's all there is.
+    val lines = starts.filter { text.substring(it, lineEnd(text, it)).isNotBlank() }.ifEmpty { starts }
+    val off = lines.all { kind.matches(listPrefix(text, it)) }
+    val out = StringBuilder(text.substring(first, last))
+    var (from, to) = selStart to selEnd
+    // Last line first, so the offsets before it hold.
+    for (ls in lines.reversed()) {
+        if (!off && kind.matches(listPrefix(text, ls))) continue
+        val at = ls + text.substring(ls, lineEnd(text, ls)).takeWhile { it == ' ' || it == '\t' }.length
+        val old = LINE_MARKER.find(text.substring(at, lineEnd(text, at)))!!.value.length
+        val new = if (off) "" else kind.marker
+        out.replace(at - first, at - first + old, new)
+        fun moved(x: Int) = if (x < at) x else maxOf(x, at + old) + new.length - old
+        from = moved(from)
+        to = moved(to)
+    }
+    return Change(first, last, out.toString(), from, to)
+}
+
+/**
+ * Puts [marker] (`**`, a backtick…) around the selection, or takes it off when [styled] says the
+ * text there has it already (start and end, without its markers). With nothing selected it's about
+ * the word the caret is in; between words, an empty pair to type in, gone again when pressed twice.
+ */
+internal fun toggleWrap(text: String, selStart: Int, selEnd: Int, marker: String, styled: Pair<Int, Int>?): Change {
+    val n = marker.length
+    fun around(start: Int, end: Int) = Change(start - n, end + n, text.substring(start, end), (selStart - n).coerceIn(start - n, end - n), (selEnd - n).coerceIn(start - n, end - n))
+    if (styled != null) return around(styled.first, styled.second)
+    if (selStart == selEnd) {
+        fun wordAt(i: Int) = text.getOrNull(i)?.isLetterOrDigit() == true
+        // An empty pair, unless it's half of a longer marker.
+        if (text.startsWith(marker, selStart) && text.startsWith(marker, selStart - n) &&
+            text.getOrNull(selStart + n) != marker[0] && text.getOrNull(selStart - n - 1) != marker[0]
+        ) return around(selStart, selStart)
+        if (wordAt(selStart) && wordAt(selStart - 1)) {
+            var start = selStart
+            while (wordAt(start - 1)) start--
+            var end = selStart
+            while (wordAt(end)) end++
+            return Change(start, end, marker + text.substring(start, end) + marker, selStart + n)
+        }
+    }
+    return Change(selStart, selEnd, marker + text.substring(selStart, selEnd) + marker, selStart + n, selEnd + n)
+}
+
 /** Ticks or unticks the box whose `[` is at [boxAt]; the item stays where it is. */
 internal fun toggleBox(text: String, boxAt: Int, selStart: Int, selEnd: Int): Change? {
     val lineStart = text.lastIndexOf('\n', boxAt - 1) + 1

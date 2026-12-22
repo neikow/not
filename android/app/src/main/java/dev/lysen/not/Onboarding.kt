@@ -244,7 +244,7 @@ private fun DataStep(
             Button("Restore a backup file", { restore.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = R.drawable.ic_history)
             message?.let { Text(it, style = Not.type.caption, color = Not.colors.danger) }
             if (pairing) {
-                PairForm(state, viewModel, intro = false)
+                PairForm(state, viewModel)
             } else {
                 Button("I have a sync server", { pairing = true }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = R.drawable.ic_sync)
             }

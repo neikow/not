@@ -40,12 +40,18 @@ open class NotApp : Application() {
     /** Latest live-sync state; null while unpaired. */
     val syncState: StateFlow<SyncState?> = _syncState.asStateFlow()
 
+    private val _lastSynced = MutableStateFlow<Long?>(null)
+
+    /** When live sync last finished a round (Unix millis); null until it has, since the app started. */
+    val lastSynced: StateFlow<Long?> = _lastSynced.asStateFlow()
+
     // Called from Rust threads.
     private val observer = object : StoreObserver {
         override fun onChange() = _changes.update { it + 1 }
 
         override fun onSyncState(state: SyncState) {
             _syncState.value = state
+            if (state == SyncState.Synced) _lastSynced.value = System.currentTimeMillis()
         }
     }
 
@@ -100,5 +106,6 @@ open class NotApp : Application() {
 
     fun clearSyncState() {
         _syncState.value = null
+        _lastSynced.value = null
     }
 }

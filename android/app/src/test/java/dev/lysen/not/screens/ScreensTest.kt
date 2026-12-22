@@ -1,6 +1,11 @@
 package dev.lysen.not.screens
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,6 +52,7 @@ import org.robolectric.annotation.Config
  * The app's screens on the JVM, through the whole shell (tab bar, settings, first run), with the
  * real Rust core underneath. Each test gets a fresh app and an empty database.
  */
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApp::class)
 class ScreensTest {
@@ -798,5 +804,70 @@ class ScreensTest {
         assertTrue("saved while still on its way out", store.noteBody(ids.first()).contains("Changed"))
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
+    }
+
+    @Test
+    fun pairingSaysWhatWentWrongInPlace() {
+        dev.lysen.not.FirstRun.done(app)
+        showApp()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Not set up").assertIsDisplayed()
+        compose.onNodeWithText("Sync").performClick()
+        compose.onNodeWithText("Type a code instead").performClick()
+        compose.waitForIdle()
+        val fields = compose.onAllNodes(hasSetTextAction())
+        // Nobody listens there.
+        fields[0].performTextInput("http://127.0.0.1:9")
+        fields[1].performTextInput("AAAAA-BBBBB")
+        compose.onNodeWithText("Pair").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("127.0.0.1:9", substring = true).fetchSemanticsNodes().size > 1 }
+        assertTrue("no dialog over it", compose.onAllNodesWithText("Something went wrong").fetchSemanticsNodes().isEmpty())
+        // Ready for another try, with what was typed.
+        compose.onNodeWithText("AAAAA-BBBBB").assertExists()
+        compose.onNodeWithText("Scan QR code").assertIsEnabled()
+        assertTrue(app.store.syncInfo() == null)
+    }
+
+    @Test
+    fun emptyingTheTrashCanBeUndone() {
+        val store = app.store
+        listOf("One", "Two").forEach { store.deleteItem(store.addTask(INBOX_ID, it, today())) }
+        dev.lysen.not.FirstRun.done(app)
+        showApp()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("2").assertIsDisplayed()
+        compose.onNodeWithText("Trash").performClick()
+        compose.onNodeWithText("Today").assertIsDisplayed()
+        compose.onNodeWithText("Empty").performClick()
+        compose.waitUntil(5_000) { store.trash().isEmpty() }
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5_000) { store.trash().size == 2 }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun theNoteToolbarFormatsAndTheTitleShowsInTheBarOnceScrolledAway() {
+        val store = app.store
+        val id = store.createNote(null, "Trip\n" + (1..80).joinToString("\n") { "line $it" })
+        dev.lysen.not.FirstRun.done(app)
+        showApp(Tab.Notes)
+        compose.onNodeWithText("Trip").performClick()
+        compose.waitForIdle()
+        assertTrue("only in the text", compose.onAllNodesWithText("Trip").fetchSemanticsNodes().isEmpty())
+        compose.onAllNodesWithText("Edited", substring = true).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+        compose.onNode(hasSetTextAction()).performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Trip").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Trip").fetchSemanticsNodes().isEmpty() }
+
+        // Lines, then words, of what's selected.
+        val from = "Trip\n".length
+        compose.onNode(hasSetTextAction()).performTextInputSelection(androidx.compose.ui.text.TextRange(from, from + 6))
+        compose.onNodeWithContentDescription("Bold").performClick().assertIsSelected()
+        compose.waitUntil(5_000) { store.noteBody(id).startsWith("Trip\n**line 1**\n") }
+        compose.onNodeWithContentDescription("Bold").performClick().assertIsNotSelected()
+        compose.onNodeWithContentDescription("Text style").performClick()
+        compose.onNodeWithContentDescription("Checklist").performClick().assertIsSelected()
+        compose.waitUntil(5_000) { store.noteBody(id).startsWith("Trip\n- [ ] line 1\nline 2") }
     }
 }

@@ -98,4 +98,40 @@ class NoteEditingTest {
     @Test fun tickingNeedsABox() {
         assertEquals("unchanged", tick("- plain [ ]", line = 0))
     }
+
+    private fun list(marked: String, kind: ListKind): String {
+        val (text, start, end) = split(marked)
+        return toggleList(text, start, end, kind).on(text)
+    }
+
+    @Test fun listButtonsWorkOnEverySelectedLine() {
+        assertEquals("- [ ] |milk", list("|milk", ListKind.Checklist))
+        assertEquals("milk|", list("- [x] milk|", ListKind.Checklist))
+        assertEquals("- mi|lk", list("- [ ] mi|lk", ListKind.Bullets))
+        assertEquals("- [ ] |", list("|", ListKind.Checklist))
+        assertEquals("  - [ ] eg|gs", list("  1. eg|gs", ListKind.Checklist))
+        assertEquals("- [ ] eg|gs", list("## eg|gs", ListKind.Checklist))
+        // Some already are: the rest join them, and ticks stay.
+        assertEquals("- [ ] |a\n\n- [x] b\n- [ ] c|\nd", list("|a\n\n- [x] b\n- c|\nd", ListKind.Checklist))
+        assertEquals("|a\nb|", list("- |a\n- b|", ListKind.Bullets))
+    }
+
+    private fun wrap(marked: String, marker: String, styled: String? = null): String {
+        val (text, start, end) = split(marked)
+        return toggleWrap(text, start, end, marker, styled?.let { text.indexOf(it) to text.indexOf(it) + it.length }).on(text)
+    }
+
+    @Test fun textStylesGoOnAndOff() {
+        assertEquals("a **|big|** one", wrap("a |big| one", "**"))
+        assertEquals("a |big| one", wrap("a **|big|** one", "**", styled = "big"))
+        assertEquals("a |big| one", wrap("a |**big**| one", "**", styled = "big"))
+        // The word the caret is in, and off again from anywhere in it.
+        assertEquals("a **b|ig** one", wrap("a b|ig one", "**"))
+        assertEquals("a b|ig one", wrap("a **b|ig** one", "**", styled = "big"))
+        // Between words, a pair to type in; twice takes it back.
+        assertEquals("a **|**", wrap("a |", "**"))
+        assertEquals("a |", wrap("a **|**", "**"))
+        assertEquals("a **`|`**", wrap("a **|**", "`"))
+        assertEquals("not half of a bold pair", "***|***", wrap("**|**", "*"))
+    }
 }
