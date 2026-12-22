@@ -19,7 +19,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,12 +31,11 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The add field, floating above the keyboard. It keeps focus after adding, for the next one, and
- * closes when the keyboard goes away with nothing typed, or on Back.
+ * closes when the keyboard goes away with nothing typed, or on Back; the [draft] is the caller's to keep.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Composer(placeholder: String, onAdd: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    var draft by rememberSaveable { mutableStateOf("") }
+fun Composer(draft: String, onDraft: (String) -> Unit, placeholder: String, onAdd: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val colors = Not.colors
     val focus = remember { FocusRequester() }
     val imeVisible = WindowInsets.isImeVisible
@@ -50,11 +48,11 @@ fun Composer(placeholder: String, onAdd: (String) -> Unit, onClose: () -> Unit, 
     fun submit() {
         if (draft.isBlank()) return
         onAdd(draft)
-        draft = ""
+        onDraft("")
     }
     Field(
         draft,
-        { draft = it },
+        onDraft,
         placeholder,
         modifier = modifier
             .padding(horizontal = 12.dp)

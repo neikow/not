@@ -52,6 +52,7 @@ class QuickAddActivity : ComponentActivity() {
                     onAdd = { draft ->
                         try {
                             store.quickAdd(view?.id ?: INBOX_ID, draft.text, today(), nowMinute(), draft.dismissed)
+                            draft.clear()
                             SyncWorker.pushSoon(this)
                         } catch (e: NotException) {
                             Toast.makeText(this, e.userMessage, Toast.LENGTH_LONG).show()
@@ -72,14 +73,18 @@ class QuickAddActivity : ComponentActivity() {
 
 @Composable
 private fun QuickAddDialog(listTitle: String, onAdd: (TaskDraft) -> Unit, onDismiss: () -> Unit) {
-    val draft = rememberTaskDraft()
+    val draft = rememberNewTaskDraft()
     val focus = remember { FocusRequester() }
     val submit = { if (!draft.isBlank) onAdd(draft) }
     CardDialog(
         title = "Add to $listTitle",
         onDismiss = onDismiss,
         buttons = {
-            Button("Cancel", onDismiss, kind = ButtonKind.Quiet)
+            // Said out loud: this one drops what was typed. Back, or a tap beside it, keeps it.
+            Button("Cancel", {
+                draft.clear()
+                onDismiss()
+            }, kind = ButtonKind.Quiet)
             Button("Add", submit, enabled = !draft.isBlank)
         },
     ) {

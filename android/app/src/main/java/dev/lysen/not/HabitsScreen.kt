@@ -106,6 +106,8 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
     val toasts = remember { ToastState() }
     val app = LocalContext.current.applicationContext as NotApp
     var composing by rememberSaveable { mutableStateOf(false) }
+    // Kept when the composer closes, for the next +.
+    var draft by rememberSaveable { mutableStateOf("") }
     var timedKind by rememberSaveable { mutableStateOf(false) }
     // "It happened earlier": the timed habit and the state to backdate.
     var earlier by remember { mutableStateOf<Switched?>(null) }
@@ -183,6 +185,8 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
             if (composing) {
                 KindPicker(timedKind, onChange = { timedKind = it }, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp))
                 Composer(
+                    draft,
+                    { draft = it },
                     if (timedKind) "New timed habit, like “Wear retainer”" else "New habit",
                     onAdd = {
                         if (timedKind) {

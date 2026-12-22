@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -39,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,11 +103,12 @@ fun priorityName(priority: UByte): String = when (priority.toInt()) {
 
 /**
  * Quick-add input as the user types it: the text, the core's reading of it, and the recognised
- * words the user tapped away to keep as plain text.
+ * words the user tapped away to keep as plain text. With a [memory] it opens on what was left there.
  */
 @Stable
-class TaskDraft(private val store: NotStore, private val onPasteLines: ((String) -> Unit)?) {
-    val input = TextFieldState()
+class TaskDraft(private val store: NotStore, private val onPasteLines: ((String) -> Unit)?, private val memory: ScreenMemory? = null) {
+    private val left = memory?.draft?.split('\n').orEmpty()
+    val input = TextFieldState(left.firstOrNull().orEmpty())
 
     /** Takes pasted text with several lines out of the field, for [onPasteLines]. */
     internal val pasteCatcher = InputTransformation {
@@ -117,7 +120,7 @@ class TaskDraft(private val store: NotStore, private val onPasteLines: ((String)
             lines(pasted)
         }
     }
-    var dismissed by mutableStateOf(emptyList<String>())
+    var dismissed by mutableStateOf(left.drop(1))
         private set
 
     val parsed: ParsedTask? by derivedStateOf {
@@ -143,6 +146,12 @@ class TaskDraft(private val store: NotStore, private val onPasteLines: ((String)
     fun clear() {
         input.clearText()
         dismissed = emptyList()
+        remember()
+    }
+
+    /** Keeps it as it is now for the next time, or nothing when it's blank. */
+    fun remember() {
+        memory?.draft = if (isBlank) null else (listOf(text) + dismissed).joinToString("\n")
     }
 }
 
@@ -150,6 +159,16 @@ class TaskDraft(private val store: NotStore, private val onPasteLines: ((String)
 fun rememberTaskDraft(onPasteLines: ((String) -> Unit)? = null): TaskDraft {
     val app = LocalContext.current.applicationContext as NotApp
     return remember { TaskDraft(app.store, onPasteLines) }
+}
+
+/** The draft of a new task: closing what it's typed in, or the app, keeps it until it's added. */
+@Composable
+fun rememberNewTaskDraft(onPasteLines: ((String) -> Unit)? = null): TaskDraft {
+    val app = LocalContext.current.applicationContext as NotApp
+    val draft = remember { TaskDraft(app.store, onPasteLines, app.screenMemory) }
+    LaunchedEffect(draft) { snapshotFlow { draft.text to draft.dismissed }.collect { draft.remember() } }
+    DisposableEffect(draft) { onDispose { draft.remember() } }
+    return draft
 }
 
 /** Tints what the parser recognised, so the user sees which words become dates and tags. */
@@ -258,7 +277,7 @@ fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    val draft = rememberTaskDraft(onPasteLines = onPaste)
+    val draft = rememberNewTaskDraft(onPasteLines = onPaste)
     val colors = Not.colors
     val focus = remember { FocusRequester() }
     val imeVisible = WindowInsets.isImeVisible

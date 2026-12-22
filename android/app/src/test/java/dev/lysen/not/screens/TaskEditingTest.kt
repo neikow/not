@@ -1,5 +1,7 @@
 package dev.lysen.not.screens
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -61,10 +63,14 @@ class TaskEditingTest {
     private val app get() = ApplicationProvider.getApplicationContext<NotApp>()
     private val store get() = app.store
 
+    /** What the system's Back goes to. */
+    private var back: OnBackPressedDispatcher? = null
+
     private fun showApp(tab: Tab = Tab.Tasks): TasksViewModel {
         FirstRun.done(app)
         val tasks = TasksViewModel(app).also { it.select(INBOX_ID) }
         compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             NotTheme { NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(tab), onTabShown = {}) }
         }
         compose.waitForIdle()
@@ -237,6 +243,25 @@ class TaskEditingTest {
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("No date in “whenever”").assertIsDisplayed()
         assertEquals(day, store.taskById(id).start)
+    }
+
+    // ---- quick add ----
+
+    @Test
+    fun quickAddKeepsWhatWasTypedUntilItIsAdded() {
+        showApp()
+        compose.onNodeWithContentDescription("New task").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Call mum tomorrow")
+        compose.waitForIdle()
+        compose.runOnUiThread { back!!.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() }
+        assertTrue("closing adds nothing", inbox().isEmpty())
+        compose.onNodeWithContentDescription("New task").performClick()
+        waitFor("Call mum tomorrow")
+        compose.onNodeWithContentDescription("Add").performClick()
+        compose.waitUntil(5_000) { store.searchTasks("Call mum", 5u).size == 1 }
+        compose.waitForIdle()
+        assertNull("added: nothing left to keep", app.screenMemory.draft)
     }
 
     // ---- the sheet ----
