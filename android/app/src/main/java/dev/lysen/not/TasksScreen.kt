@@ -308,16 +308,12 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .imePadding()
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
-            ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-            // One place for both, so switching lists swaps one for the other without a jump. Lists that
-            // offer one keep its room, so the toast above stays put when the button goes.
-            val keepsRoom = (state.isInbox || state.isToday) && !composing
-            Box(
-                Modifier.align(Alignment.CenterHorizontally).heightIn(min = if (keepsRoom) FLOATING_ROOM else 0.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Offer(offersProcess && !composing) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
-                Offer(offersEarlier && !composing) {
+            // One place for all of them, just above the tab bar: a list's button steps aside while a
+            // toast is up, and nothing jumps when switching lists.
+            val offers = !composing && toasts.current == null
+            Box(Modifier.align(Alignment.CenterHorizontally), contentAlignment = Alignment.BottomCenter) {
+                Offer(offersProcess && offers) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
+                Offer(offersEarlier && offers) {
                     // Keeps its count while it fades out.
                     var count by remember { mutableStateOf(state.earlier.size) }
                     if (offersEarlier) count = state.earlier.size
@@ -327,6 +323,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                         clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
                     ) { viewModel.moveToToday(state.earlier) }
                 }
+                ToastHost(toasts, Modifier.padding(bottom = 8.dp))
             }
             if (composing) {
                 TaskComposer(

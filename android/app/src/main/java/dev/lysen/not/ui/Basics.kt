@@ -208,6 +208,25 @@ fun Button(
     }
 }
 
+/** A choice among equals: its icon over its name, as wide as its place in a grid. */
+@Composable
+fun Tile(text: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier, danger: Boolean = false) {
+    val colors = Not.colors
+    androidx.compose.foundation.layout.Column(
+        modifier
+            .defaultMinSize(minHeight = 68.dp)
+            .pressable(onClick)
+            .clay(if (danger) colors.clay.danger else colors.clay.raised, RoundedCornerShape(20.dp), ButtonDepth)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    ) {
+        val tint = if (danger) colors.danger else colors.ink
+        Icon(icon, null, tint = tint, size = 20.dp)
+        Text(text, style = Not.type.label, color = tint, maxLines = 1)
+    }
+}
+
 /** Round checkbox: a ring that fills with mint and pops a check. 44dp touch target. */
 @Composable
 fun RoundCheck(
@@ -380,10 +399,10 @@ fun Field(
  * a hint, sitting in the upper part of the screen where the eye already is.
  */
 @Composable
-fun EmptyState(icon: Int, title: String, hint: String, modifier: Modifier = Modifier) {
+fun EmptyState(icon: Int, title: String, hint: String, modifier: Modifier = Modifier, top: Dp = 72.dp) {
     val colors = Not.colors
     androidx.compose.foundation.layout.Column(
-        modifier.fillMaxWidth().padding(horizontal = 40.dp).padding(top = 72.dp),
+        modifier.fillMaxWidth().padding(horizontal = 40.dp).padding(top = top),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

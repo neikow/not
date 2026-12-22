@@ -88,7 +88,9 @@ class TaskEditingTest {
         assertEquals(listOf("Second"), inbox())
         // A skip changes nothing: going back over it must leave the deletion alone.
         compose.onNodeWithText("Skip").performClick()
-        waitFor("All sorted")
+        waitFor("The one you skipped is still here.")
+        compose.waitForIdle()
+        assertTrue("one was left in the Inbox", !shows("All sorted"))
         compose.onNodeWithText("Back").performClick()
         waitFor("2 of 2")
         compose.waitForIdle()
@@ -98,6 +100,11 @@ class TaskEditingTest {
         assertEquals("First", store.taskById(first).title)
         assertEquals(listOf("First", "Second"), inbox())
         assertTrue("back at the start", !shows("Undo"))
+        compose.onNodeWithText("Done").performClick()
+        waitFor("2 of 2")
+        compose.waitForIdle()
+        compose.onNodeWithText("Someday").performClick()
+        waitFor("All sorted")
     }
 
     // ---- Undo ----
@@ -114,6 +121,24 @@ class TaskEditingTest {
         store.addTask(INBOX_ID, "Call the bank", today())
         compose.waitUntil(5_000) { !shows("Undo") }
         assertNotNull(store.taskById(milk).completedAt)
+    }
+
+    @Test
+    fun aToastTakesThePlaceOfTheInboxsButton() {
+        val milk = store.addTask(INBOX_ID, "Buy milk", today())
+        store.addTask(INBOX_ID, "Buy bread", today())
+        val tasks = showApp()
+        waitFor("Process")
+        val button = compose.onNodeWithText("Process").fetchSemanticsNode().boundsInRoot
+        tasks.toggle(store.taskById(milk))
+        waitFor("Undo")
+        compose.waitUntil(5_000) { !shows("Process") }
+        compose.waitForIdle()
+        val undo = compose.onNodeWithText("Undo").fetchSemanticsNode().boundsInRoot
+        assertTrue("$undo is where $button was", undo.center.y in button.top..button.bottom)
+        // Taken back: the toast goes, the button returns.
+        compose.onNodeWithText("Undo").performClick()
+        waitFor("Process")
     }
 
     @Test
