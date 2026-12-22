@@ -87,6 +87,8 @@ it for display (open tasks with their subtrees, then completed ones, latest firs
 widget and the menu bar panel share one implementation.
 
 Undo/redo is a per-session `UndoManager` in the core covering this device's own changes only.
+`Store::edits` counts those changes, so an "Undo" offered for one goes away once another is made
+([ADR 0024](adr/0024-undo-only-its-own-change.md)).
 
 Write path:
 

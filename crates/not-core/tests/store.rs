@@ -132,7 +132,7 @@ fn offline_edits_converge() {
     assert_eq!(titles(&all(&phone)), ["milk"]);
 
     // Both offline: mac renames and tags, phone completes and adds a task.
-    mac.rename(&milk, "oat milk").unwrap();
+    mac.rename(&all(&mac)[0].id, "oat milk").unwrap();
     mac.set_tags(&milk, &["shop".into()]).unwrap();
     phone.set_completed(&milk, true, today()).unwrap();
     phone.set_tags(&milk, &["food".into()]).unwrap();
@@ -288,6 +288,28 @@ fn undo_restores_a_deleted_subtree() {
 
     assert!(s.redo().unwrap());
     assert!(all(&s).is_empty());
+}
+
+#[test]
+fn edits_count_this_sessions_changes_only() {
+    let mut log = Log::default();
+    let (phone, mac) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+    phone.add_task(INBOX, "milk", today()).unwrap();
+    assert_eq!(phone.edits(), 1);
+    phone.undo().unwrap();
+    phone.redo().unwrap();
+    assert_eq!(phone.edits(), 3, "undo and redo are changes too");
+    assert!(!phone.redo().unwrap());
+    assert_eq!(phone.edits(), 3, "nothing happened");
+
+    log.sync(&phone);
+    log.sync(&mac);
+    assert_eq!(mac.edits(), 0, "it came in with sync");
+    mac.rename(&all(&mac)[0].id, "oat milk").unwrap();
+    log.sync(&mac);
+    log.sync(&phone);
+    assert_eq!(all(&phone)[0].title, "oat milk");
+    assert_eq!(phone.edits(), 3);
 }
 
 #[test]

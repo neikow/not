@@ -45,7 +45,7 @@ import java.time.format.FormatStyle
 
 /**
  * The Inbox one task at a time: give it a day, a tag, park it, finish it or let it go. Each choice
- * moves on to the next; Undo (in the toast behind) takes a choice back.
+ * moves on to the next; Undo, at the top, takes the last choice back and returns to its task.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -55,9 +55,31 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
     val queue = remember { viewModel.viewTasks(INBOX_ID) }
     var at by remember { mutableIntStateOf(0) }
     var tagging by remember { mutableStateOf(false) }
+    // The choices made, to go back through: whether each changed something (a skip doesn't).
+    var made by remember { mutableStateOf(emptyList<Boolean>()) }
+    var edits by remember { mutableStateOf(viewModel.edits()) }
+    fun choose(change: () -> Unit) {
+        val before = viewModel.edits()
+        change()
+        edits = viewModel.edits()
+        made = made + (edits != before)
+        at++
+    }
+    fun back() {
+        // Something else changed since (a widget, a notification): that isn't this sheet's to undo.
+        if (made.last() && viewModel.edits() == edits) viewModel.undo()
+        edits = viewModel.edits()
+        made = made.dropLast(1)
+        at--
+    }
     Sheet(onDismiss) { close ->
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
-            Text("Process Inbox", style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Process Inbox", style = Not.type.title, modifier = Modifier.weight(1f))
+                made.lastOrNull()?.let { changed ->
+                    Button(if (changed) "Undo" else "Back", ::back, kind = ButtonKind.Quiet, icon = R.drawable.ic_undo)
+                }
+            }
             Text(
                 if (at < queue.size) "${at + 1} of ${queue.size}" else "Done",
                 style = Not.type.caption,
@@ -88,23 +110,19 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    fun next() {
-                        at = index + 1
-                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button("Today", { viewModel.moveToToday(listOf(task)); next() }, kind = ButtonKind.Secondary, icon = R.drawable.ic_today)
-                        Button("Tomorrow", { viewModel.snooze(listOf(task), Snooze.TOMORROW); next() }, kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar)
-                        Button("Weekend", { viewModel.snooze(listOf(task), Snooze.WEEKEND); next() }, kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar)
-                        Button("Someday", { viewModel.setSomeday(task); next() }, kind = ButtonKind.Secondary, icon = R.drawable.ic_someday)
+                        Button("Today", { choose { viewModel.moveToToday(listOf(task)) } }, kind = ButtonKind.Secondary, icon = R.drawable.ic_today)
+                        Button("Tomorrow", { choose { viewModel.snooze(listOf(task), Snooze.TOMORROW) } }, kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar)
+                        Button("Weekend", { choose { viewModel.snooze(listOf(task), Snooze.WEEKEND) } }, kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar)
+                        Button("Someday", { choose { viewModel.setSomeday(task) } }, kind = ButtonKind.Secondary, icon = R.drawable.ic_someday)
                         Button("Tag…", { tagging = true }, kind = ButtonKind.Secondary, icon = R.drawable.ic_tag)
-                        Button("Done", { viewModel.toggle(task); next() }, kind = ButtonKind.Secondary, icon = R.drawable.ic_check)
-                        Button("Delete", { viewModel.delete(task); next() }, kind = ButtonKind.Danger, icon = R.drawable.ic_delete)
-                        Button("Skip", { next() }, kind = ButtonKind.Quiet)
+                        Button("Done", { choose { viewModel.toggle(task) } }, kind = ButtonKind.Secondary, icon = R.drawable.ic_check)
+                        Button("Delete", { choose { viewModel.delete(task) } }, kind = ButtonKind.Danger, icon = R.drawable.ic_delete)
+                        Button("Skip", { choose {} }, kind = ButtonKind.Quiet)
                     }
                     if (tagging) {
                         TagsDialog(task.tags, state, onSave = {
-                            viewModel.setTags(task.id, it)
-                            next()
+                            choose { viewModel.setTags(task.id, it) }
                         }, onDismiss = { tagging = false })
                     }
                 }
@@ -138,7 +156,7 @@ fun LogbookSheet(viewModel: TasksViewModel, onDismiss: () -> Unit) {
                 }
                 tasks.forEach { task ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RoundCheck(true, { viewModel.restore(task) }, size = 20.dp)
+                        RoundCheck(true, { viewModel.restore(task) }, size = 20.dp, contentDescription = task.title)
                         Column(Modifier.weight(1f).padding(start = 4.dp)) {
                             Text(task.title, style = Not.type.body, color = Not.colors.inkMuted, textDecoration = TextDecoration.LineThrough, maxLines = 1)
                             if (task.tags.isNotEmpty()) Text(task.tags.joinToString(" ") { "#$it" }, style = Not.type.caption, color = Not.colors.inkFaint)

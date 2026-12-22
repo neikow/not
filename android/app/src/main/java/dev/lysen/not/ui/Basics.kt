@@ -1,5 +1,6 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -141,6 +142,9 @@ fun Modifier.pressable(
         )
     }
 }
+
+/** Tells screen readers whether this choice (one of several) is the one picked. After [pressable]. */
+fun Modifier.picked(on: Boolean): Modifier = semantics { selected = on }
 
 /** A 44dp round touch target around a 22dp icon. */
 @Composable

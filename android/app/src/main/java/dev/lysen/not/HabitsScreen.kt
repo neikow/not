@@ -1,5 +1,13 @@
 package dev.lysen.not
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.lysen.not.ui.swipeActions
+import dev.lysen.not.ui.picked
 import dev.lysen.not.ui.ringBrush
 import dev.lysen.not.ui.ButtonDepth
 import dev.lysen.not.ui.animateClay
@@ -96,20 +104,21 @@ import java.util.Locale
 fun HabitsScreen(viewModel: HabitsViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toasts = remember { ToastState() }
+    val app = LocalContext.current.applicationContext as NotApp
     var composing by rememberSaveable { mutableStateOf(false) }
     var timedKind by rememberSaveable { mutableStateOf(false) }
     // "It happened earlier": the timed habit and the state to backdate.
     var earlier by remember { mutableStateOf<Switched?>(null) }
 
     LaunchedEffect(Unit) {
-        viewModel.undoables.collect { undoable ->
-            if (toasts.show(undoable.message, action = "Undo")) viewModel.undo()
+        viewModel.undoables.collectLatest { undoable ->
+            toasts.offerUndo(app, undoable.message, viewModel::undo)
         }
     }
     // After a switch, a moment to say it really happened a while ago.
     LaunchedEffect(Unit) {
-        viewModel.switched.collect { switched ->
-            val rule = state.habits.firstOrNull { it.habit.id == switched.habitId }?.habit?.timed ?: return@collect
+        viewModel.switched.collectLatest { switched ->
+            val rule = state.habits.firstOrNull { it.habit.id == switched.habitId }?.habit?.timed ?: return@collectLatest
             if (toasts.show(stateName(rule, switched.on), action = "Earlier?")) earlier = switched
         }
     }
@@ -229,7 +238,7 @@ private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) ->
                     .pressable({
                         if (!selected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         onSelect(date)
-                    }, pressedScale = 0.92f, onClickLabel = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")))
+                    }, pressedScale = 0.92f, onClickLabel = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))).picked(selected)
                     .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -259,13 +268,13 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
     val colors = Not.colors
     // Right adds a check-in (until the day counts as done), left takes one back.
     SwipeRow(
-        start = SwipeAction(R.drawable.ic_check, colors.accent, colors.onAccent) {
+        start = SwipeAction("Check in", R.drawable.ic_check, colors.accent, colors.onAccent) {
             if (summary.doneToday) return@SwipeAction
             val completes = if (habit.isDaily) summary.count + 1u >= habit.goal else summary.progress + 1u >= habit.goal && !summary.done
             haptics.performHapticFeedback(if (completes) HapticFeedbackType.Confirm else HapticFeedbackType.ToggleOn)
             viewModel.log(habit.id, 1)
         },
-        end = SwipeAction(R.drawable.ic_remove, colors.track, colors.ink) {
+        end = SwipeAction("Take back a check-in", R.drawable.ic_remove, colors.track, colors.ink) {
             if (summary.count == 0u) return@SwipeAction
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
             viewModel.log(habit.id, -1)
@@ -276,6 +285,7 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
         Modifier
             .fillMaxWidth()
             .pressable({ viewModel.open(habit.id) }, pressedScale = 0.985f)
+            .swipeActions()
             .padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -304,9 +314,9 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
 internal fun HabitRing(summary: HabitSummary, onClick: () -> Unit, size: Dp = 32.dp) {
     val habit = summary.habit
     if (habit.isDaily) {
-        CheckRing(summary.count, habit.goal, summary.due, onClick, size)
+        CheckRing(summary.count, habit.goal, summary.due, onClick, size, contentDescription = habit.title)
     } else {
-        CheckRing(summary.progress, habit.goal, due = true, onClick, size, checkedToday = summary.count > 0u)
+        CheckRing(summary.progress, habit.goal, due = true, onClick, size, checkedToday = summary.count > 0u, contentDescription = habit.title)
     }
 }
 
@@ -314,17 +324,15 @@ internal fun HabitRing(summary: HabitSummary, onClick: () -> Unit, size: Dp = 32
 @Composable
 internal fun Streak(n: UInt, period: HabitPeriod) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Icon(R.drawable.ic_flame, null, tint = StreakColor, size = 13.dp)
+        Icon(R.drawable.ic_flame, null, tint = Not.colors.streak, size = 13.dp)
         val unit = when (period) {
             HabitPeriod.DAY -> ""
             HabitPeriod.WEEK -> "w"
             HabitPeriod.MONTH -> "mo"
         }
-        Text("$n$unit", style = Not.type.caption, color = StreakColor)
+        Text("$n$unit", style = Not.type.caption, color = Not.colors.streak)
     }
 }
-
-private val StreakColor = Color(0xFFF08A24)
 
 /**
  * Progress toward a goal: a ring that fills with each check-in and becomes a mint disc with a check
@@ -332,7 +340,7 @@ private val StreakColor = Color(0xFFF08A24)
  * day has already counted toward. 44dp touch target around [size].
  */
 @Composable
-fun CheckRing(count: UInt, goal: UInt, due: Boolean, onClick: () -> Unit, size: Dp = 32.dp, checkedToday: Boolean = false) {
+fun CheckRing(count: UInt, goal: UInt, due: Boolean, onClick: () -> Unit, size: Dp = 32.dp, checkedToday: Boolean = false, contentDescription: String? = null) {
     val colors = Not.colors
     val progress by animateFloatAsState((count.toFloat() / goal.coerceAtLeast(1u).toFloat()).coerceAtMost(1f), label = "ring")
     val done = count >= goal
@@ -349,7 +357,10 @@ fun CheckRing(count: UInt, goal: UInt, due: Boolean, onClick: () -> Unit, size: 
         Modifier
             .size(maxOf(size + 12.dp, 44.dp))
             .clip(CircleShape)
-            .toggleable(done || checkedToday, remember { MutableInteractionSource() }, indication = null, role = Role.Checkbox) { onClick() },
+            .toggleable(done || checkedToday, remember { MutableInteractionSource() }, indication = null, role = Role.Checkbox) { onClick() }
+            .semantics {
+                if (contentDescription != null) this.contentDescription = if (goal > 1u) "$contentDescription, $count of $goal" else contentDescription
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(size).then(if (done) Modifier.clay(colors.clay.accent, CircleShape) else Modifier.background(fill, CircleShape)), contentAlignment = Alignment.Center) {
@@ -369,7 +380,7 @@ fun CheckRing(count: UInt, goal: UInt, due: Boolean, onClick: () -> Unit, size: 
                 }
                 if (count > 0u) Text(count.toString(), style = Not.type.label.merge(fontSize = (size.value * 0.4f).sp), color = colors.accentInk)
             }
-            if (tick > 0.01f) Icon(R.drawable.ic_check, if (done) "Done" else null, tint = colors.onAccent, size = size * 0.6f, modifier = Modifier.scale(tick))
+            if (tick > 0.01f) Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = size * 0.6f, modifier = Modifier.scale(tick))
         }
     }
 }
@@ -548,7 +559,11 @@ internal fun WeekdayPicker(days: UByte, onChange: (UByte) -> Unit) {
                     .pressable({
                         val next = (days.toInt() xor bit).toUByte()
                         if (next.toInt() != 0) onChange(next)
-                    }, role = Role.Checkbox, pressedScale = 0.88f, onClickLabel = day.getDisplayName(TextStyle.FULL, Locale.getDefault()))
+                    }, role = Role.Checkbox, pressedScale = 0.88f)
+                    .semantics {
+                        contentDescription = day.getDisplayName(TextStyle.FULL, Locale.getDefault())
+                        toggleableState = ToggleableState(on)
+                    }
                     .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {
@@ -575,7 +590,7 @@ private fun PeriodPicker(period: HabitPeriod, onChange: (HabitPeriod) -> Unit) {
                 Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .pressable({ if (!on) onChange(p) }, role = Role.RadioButton, pressedScale = 0.94f)
+                    .pressable({ if (!on) onChange(p) }, role = Role.RadioButton, pressedScale = 0.94f).picked(on)
                     .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {
@@ -632,7 +647,7 @@ private fun KindPicker(timed: Boolean, onChange: (Boolean) -> Unit, modifier: Mo
         listOf(false to "Check-ins", true to "Timed").forEach { (kind, label) ->
             val on = kind == timed
             Row(
-                Modifier.pressable({ onChange(kind) }, role = Role.RadioButton, pressedScale = 0.94f)
+                Modifier.pressable({ onChange(kind) }, role = Role.RadioButton, pressedScale = 0.94f).picked(on)
                     .then(if (on) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier.clip(CircleShape))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,

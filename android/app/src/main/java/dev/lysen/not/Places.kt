@@ -136,11 +136,7 @@ class Places(private val app: NotApp) {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(
-                    PendingIntent.getActivity(
-                        app, 0,
-                        Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ),
+                    app.reminders.openTask(taskId),
                 )
                 .addAction(
                     0, "Done",

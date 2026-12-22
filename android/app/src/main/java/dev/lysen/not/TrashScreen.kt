@@ -1,5 +1,7 @@
 package dev.lysen.not
 
+import androidx.compose.ui.semantics.semantics
+import dev.lysen.not.ui.swipeActions
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -39,7 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 private fun ToastState.offerUndo(app: NotApp, scope: CoroutineScope, message: String) {
-    scope.launch { if (show(message, action = "Undo")) runCatching { app.store.undo() } }
+    scope.launch { offerUndo(app, message) { runCatching { app.store.undo() } } }
 }
 
 /** Deletes all of the trash for good, with Undo in the toast; nothing while it's empty. */
@@ -88,14 +90,14 @@ private fun TrashRow(item: TrashItem, toasts: ToastState, modifier: Modifier) {
     val colors = Not.colors
     SwipeRow(
         start = null,
-        end = SwipeAction(R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
+        end = SwipeAction("Delete for good", R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
             runCatching { app.store.deleteForever(item.id) }
             toasts.offerUndo(app, scope, "Gone for good")
         },
         modifier = modifier,
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 24.dp, end = 8.dp),
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.swipeActions().heightIn(min = 52.dp).padding(start = 24.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(trashIcon(item.kind), trashKindName(item.kind), tint = colors.inkFaint, size = 20.dp)

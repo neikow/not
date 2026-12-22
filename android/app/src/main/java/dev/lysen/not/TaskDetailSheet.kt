@@ -2,7 +2,6 @@ package dev.lysen.not
 
 import dev.lysen.not.ui.clay
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,14 +26,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.lysen.not.core.TaskItem
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
-import dev.lysen.not.ui.CardDialog
 import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.Menu
@@ -45,6 +41,7 @@ import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
 import dev.lysen.not.ui.pressable
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 
 /** Everything about one task: title, notes, dates, tags, subtasks, delete. Edits save as you go. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -78,7 +75,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                 .padding(start = 12.dp, end = 24.dp, bottom = 20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RoundCheck(task.completedAt != null, { viewModel.toggle(task) }, ring = colors.priority(task.priority))
+                RoundCheck(task.completedAt != null, { viewModel.toggle(task) }, ring = colors.priority(task.priority), contentDescription = checkLabel(task))
                 Field(
                     title,
                     { title = it },
@@ -122,7 +119,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                 state.openSubtasks.forEach { subtask ->
                     val done = subtask.completedAt != null
                     Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp)
+                        RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp, contentDescription = checkLabel(subtask))
                         Text(
                             subtask.title,
                             style = Not.type.body,
@@ -204,8 +201,19 @@ private fun DeadlinePill(task: TaskItem, viewModel: TasksViewModel) {
         onClick = { editing = true },
     )
     if (editing) {
-        val chips = listOf("Today" to "today", "Tomorrow" to "tomorrow", "Friday" to "fri", "End of month" to "end of month")
-        WordsDialog("Deadline", "fri, 12 dec, end of month…", chips, canClear = deadline != null, onPick = { viewModel.setDeadline(task, it) }, onDismiss = { editing = false })
+        DateDialog(
+            title = "Deadline",
+            placeholder = "fri, 12 dec, end of month…",
+            chips = listOf("Today" to "today", "Tomorrow" to "tomorrow", "Friday" to "fri", "End of month" to "end of month"),
+            day = deadline?.let(LocalDate::parse),
+            time = null,
+            timed = false,
+            says = { day, _, _ -> day?.let { "Due " + (scheduleLabel(it.toString(), null, null) ?: it) } ?: "No deadline" },
+            canClear = deadline != null,
+            onWords = { words, _ -> viewModel.setDeadline(task, words) },
+            onPick = { day, _ -> viewModel.setDeadlineDay(task, day.toString()) },
+            onDismiss = { editing = false },
+        )
     }
 }
 
@@ -234,6 +242,7 @@ private fun ParentPill(task: TaskItem, state: UiState, viewModel: TasksViewModel
             "Under “${parent.title}”",
             onClick = { picking = true },
             onRemove = { viewModel.moveOut(task) },
+            removeLabel = "Move out of “${parent.title}”",
         )
     }
     if (picking) {
@@ -244,70 +253,28 @@ private fun ParentPill(task: TaskItem, state: UiState, viewModel: TasksViewModel
     }
 }
 
-/** A plain field for a date in words, with a few quick picks. */
-@Composable
-private fun WordsDialog(title: String, placeholder: String, chips: List<Pair<String, String>>, canClear: Boolean, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    fun pick(words: String) {
-        onPick(words)
-        onDismiss()
-    }
-    CardDialog(
-        title = title,
-        onDismiss = onDismiss,
-        buttons = {
-            if (canClear) Button("Clear", { pick("") }, kind = ButtonKind.Quiet)
-            Button("Cancel", onDismiss, kind = ButtonKind.Quiet)
-            Button("Save", { pick(text) }, enabled = text.isNotBlank())
-        },
-    ) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((label, words) in chips) Chip(R.drawable.ic_calendar, label, onClick = { pick(words) })
-        }
-        Field(text, { text = it }, placeholder, filled = true, onDone = { if (text.isNotBlank()) pick(text) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-    }
-}
-
+/** The start: a day and maybe a time. Picking them keeps the deadline and the repeat. */
 @Composable
 private fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss: () -> Unit) {
-    val draft = rememberTaskDraft()
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    fun save() {
-        if (!draft.isBlank) viewModel.setSchedule(task.id, draft.text, draft.dismissed)
-        onDismiss()
-    }
-    fun pick(words: String) {
-        viewModel.setSchedule(task.id, words)
-        onDismiss()
-    }
-    CardDialog(
+    DateDialog(
         title = "When",
-        onDismiss = onDismiss,
-        buttons = {
-            if (task.start != null || task.someday || task.deadline != null) Button("Clear", { pick("") }, kind = ButtonKind.Quiet)
-            Button("Cancel", onDismiss, kind = ButtonKind.Quiet)
-            Button("Save", ::save, enabled = !draft.isBlank)
-        },
-    ) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((label, words) in listOf("Today" to "today", "This evening" to "tonight", "Tomorrow" to "tomorrow", "This weekend" to "this weekend", "Next week" to "next week", "Someday" to "someday")) {
-                Chip(R.drawable.ic_calendar, label, onClick = { pick(words) })
+        placeholder = "fri 9am, every last fri, in 2 hours…",
+        chips = listOf("Today" to "today", "This evening" to "tonight", "Tomorrow" to "tomorrow", "This weekend" to "this weekend", "Next week" to "next week", "Someday" to "someday"),
+        day = task.start?.let(LocalDate::parse),
+        time = task.time,
+        timed = true,
+        says = { day, time, typed ->
+            when {
+                typed?.someday == true || (typed == null && day == null && task.someday) -> "Someday"
+                day == null -> typed?.deadline?.let { "Due " + (scheduleLabel(it, null, null) ?: it) } ?: "No date"
+                else -> scheduleLabel(day.toString(), time, if (typed != null) typed.repeat else task.repeat).orEmpty()
             }
-        }
-        TaskDraftField(
-            draft,
-            "fri 9am, every last fri, in 2 hours…",
-            onSubmit = ::save,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp)
-                .clay(Not.colors.clay.well, RoundedCornerShape(16.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .focusRequester(focus),
-        )
-        TokenChips(draft, Modifier.padding(top = 8.dp))
-    }
+        },
+        canClear = task.start != null || task.someday || task.deadline != null,
+        onWords = { words, dismissed -> viewModel.setSchedule(task.id, words, dismissed) },
+        onPick = { day, time -> viewModel.setStart(task, day.toString(), time) },
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

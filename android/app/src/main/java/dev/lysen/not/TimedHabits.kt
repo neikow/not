@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.picked
 import dev.lysen.not.ui.NotColors
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -71,9 +72,6 @@ import java.time.format.DateTimeFormatter
 private const val MINUTE = 60_000L
 private const val HOUR = 60 * MINUTE
 
-/** Amber for an allowance running low; the app's other warm tone. */
-private val Amber = Color(0xFFE29A2D)
-
 /** The clock, stepping on whole seconds, so timed habits count up on screen. */
 @Composable
 fun rememberNow(stepMs: Long = 1_000L): Long {
@@ -132,7 +130,7 @@ fun TimedRing(live: TimedLive?, size: Dp, center: String? = null, phase: TimedPh
 fun ringColor(colors: NotColors, phase: TimedPhase?, over: Boolean, low: Boolean = false): Color = when {
     phase == TimedPhase.On -> colors.accent
     over -> colors.danger
-    phase == TimedPhase.Paused || low -> Amber
+    phase == TimedPhase.Paused || low -> colors.amber
     phase == TimedPhase.Stopped -> colors.inkFaint
     else -> colors.accent
 }
@@ -441,7 +439,7 @@ fun TimedSheet(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewM
                         liveOn = !liveOn
                         if (liveOn) ensureNotify()
                         alerts.setLive(habit.id, liveOn)
-                    })
+                    }, contentDescription = "Show on the lock screen")
                 }
                 // Only worth a choice when the stretch counts toward the goal; otherwise just it moves.
                 if (liveOn && rule.unusualCounts) {
@@ -524,7 +522,7 @@ private fun Timeline(segments: List<TimeSegment>, dayStart: Long, now: Long?, ru
                 val x1 = w * ((s.end - dayStart).toFloat() / day)
                 val usual = s.on == rule.usualOn
                 drawRect(
-                    if (s.on) colors.accent else if (usual) colors.inkFaint.copy(alpha = 0.35f) else Amber.copy(alpha = 0.75f),
+                    if (s.on) colors.accent else if (usual) colors.inkFaint.copy(alpha = 0.35f) else colors.amber.copy(alpha = 0.75f),
                     topLeft = Offset(x0, 0f),
                     size = Size((x1 - x0).coerceAtLeast(1.5f), size.height),
                 )
@@ -562,7 +560,7 @@ private fun StretchRow(seg: TimeSegment, rule: TimedRule, open: Boolean, now: Lo
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(if (seg.on) colors.accent else if (seg.on == rule.usualOn) colors.inkFaint else Amber))
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (seg.on) colors.accent else if (seg.on == rule.usualOn) colors.inkFaint else colors.amber))
         Text("${clockText(seg.start)} – ${if (open) "now" else clockText(seg.end)}", style = Not.type.body, modifier = Modifier.weight(1f))
         Text(stateName(rule, seg.on), style = Not.type.caption, color = colors.inkMuted)
         Text(durationText(end - seg.start), style = Not.type.label, color = colors.ink, modifier = Modifier.width(64.dp), textAlign = TextAlign.End)
@@ -578,7 +576,7 @@ private fun ChoicePills(options: List<String>, selected: Int, onSelect: (Int) ->
             val on = i == selected
             val clay = animateClay(if (on) colors.clay.accent else colors.clay.raised)
             Box(
-                Modifier.weight(1f).height(40.dp).pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f)
+                Modifier.weight(1f).height(40.dp).pressable({ if (!on) onSelect(i) }, role = Role.RadioButton, pressedScale = 0.94f).picked(on)
                     .clay(clay, CircleShape, ButtonDepth),
                 contentAlignment = Alignment.Center,
             ) {

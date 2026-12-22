@@ -245,6 +245,16 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         run { store.setSchedule(task.id, task.start, task.time, deadline, task.someday, task.repeat) }
     }
 
+    /** The day and time picked for a task; its deadline and repeat stay. */
+    fun setStart(task: TaskItem, day: String, time: UInt?) {
+        run { store.setSchedule(task.id, day, time, task.deadline, false, task.repeat) }
+    }
+
+    /** The deadline picked on the calendar; the rest stays. */
+    fun setDeadlineDay(task: TaskItem, day: String?) {
+        run { store.setSchedule(task.id, task.start, task.time, day, task.someday, task.repeat) }
+    }
+
     fun setSomeday(task: TaskItem) {
         run { store.setSchedule(task.id, null, null, task.deadline, true, task.repeat) } ?: return
         _undoables.trySend(Undoable("Moved to Someday"))
@@ -335,6 +345,17 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     fun undo() {
         run { store.undo() }
+    }
+
+    fun canUndo(): Boolean = store.canUndo()
+
+    /** Changes made on this phone so far, to tell whether one made any (see [InboxFlow]). */
+    fun edits(): ULong = store.edits()
+
+    /** From a reminder: the task's sheet, over Today. Gone meanwhile (done elsewhere, deleted): just Today. */
+    fun openFromReminder(id: String) {
+        select(TODAY_ID)
+        if (taskById(id) != null) openTask(id)
     }
 
     /** First run → Start fresh: a few tasks that show the basics. */

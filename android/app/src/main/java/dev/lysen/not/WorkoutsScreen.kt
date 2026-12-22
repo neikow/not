@@ -1,5 +1,7 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.swipeActions
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.selected
 import dev.lysen.not.ui.animateClay
@@ -135,13 +137,14 @@ import java.time.temporal.ChronoUnit
 fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toasts = remember { ToastState() }
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as NotApp
     var starting by remember { mutableStateOf(false) }
     // What the pin sheet is open for.
     var pinning by remember { mutableStateOf<PinTarget?>(null) }
 
     LaunchedEffect(Unit) {
-        viewModel.undoables.collect { undoable ->
-            if (toasts.show(undoable.message, action = "Undo")) viewModel.undo()
+        viewModel.undoables.collectLatest { undoable ->
+            toasts.offerUndo(app, undoable.message, viewModel::undo)
         }
     }
 
@@ -234,11 +237,11 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
     var menu by remember { mutableStateOf(false) }
     // Right starts a new workout from this one, left deletes it (with Undo).
     SwipeRow(
-        start = if (w.exerciseNames.isEmpty()) null else SwipeAction(R.drawable.ic_repeat, colors.accent, colors.onAccent) {
+        start = if (w.exerciseNames.isEmpty()) null else SwipeAction("Repeat", R.drawable.ic_repeat, colors.accent, colors.onAccent) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             viewModel.repeat(w.id)
         },
-        end = SwipeAction(R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
+        end = SwipeAction("Delete", R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             viewModel.delete(w)
         },
@@ -250,6 +253,7 @@ private fun WorkoutCard(w: WorkoutSummary, today: LocalDate, viewModel: Workouts
                 .fillMaxWidth()
                 .morphs(w.id)
                 .pressable({ viewModel.open(w.id) }, pressedScale = 0.98f, onLongClick = { menu = true })
+                .swipeActions()
                 .clay(colors.clay.card, RoundedCornerShape(24.dp))
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1404,7 +1408,7 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier, compact: B
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RoundCheck(auto, { timer.setStartsAfterSet(!auto) })
+                    RoundCheck(auto, { timer.setStartsAfterSet(!auto) }, contentDescription = "Start after each set")
                     Text("Start after each set", style = Not.type.body, modifier = Modifier.padding(start = 4.dp))
                 }
                 val top by timer.atTop.collectAsStateWithLifecycle()
@@ -1417,7 +1421,7 @@ private fun RestBar(viewModel: WorkoutsViewModel, modifier: Modifier, compact: B
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RoundCheck(top, { timer.setAtTop(!top) })
+                    RoundCheck(top, { timer.setAtTop(!top) }, contentDescription = "Show in the top bar")
                     Text("Show in the top bar", style = Not.type.body, modifier = Modifier.padding(start = 4.dp))
                 }
             }

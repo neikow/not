@@ -57,4 +57,25 @@ class ShareScreenTest {
         }
         assertEquals("Recipe two", app.store.viewOutline(INBOX_ID, today()).open.single().task.title)
     }
+
+    @Test
+    fun picturesStayWithANoteAndTheSheetSaysWhy() {
+        val file = java.io.File(app.cacheDir, "shared.png")
+        file.outputStream().use { android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val intent = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/png")
+            .putExtra(Intent.EXTRA_TEXT, "Whiteboard").putExtra(Intent.EXTRA_STREAM, android.net.Uri.fromFile(file))
+        ActivityScenario.launch<ShareActivity>(intent).use {
+            compose.onNodeWithText("With 1 picture").assertExists()
+            compose.onNodeWithText("Task").performClick()
+            compose.onNodeWithText("Only notes can hold pictures.", substring = true).assertExists()
+            compose.onNodeWithText("Save").performClick()
+            compose.waitUntil(5_000) {
+                // Reading the picture comes back to the main thread.
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                app.store.notes(null).isNotEmpty()
+            }
+        }
+        assertEquals("nothing went to the Inbox", 0, app.store.viewOutline(INBOX_ID, today()).open.size)
+        assertEquals("Whiteboard", app.store.notes(null).single().title)
+    }
 }
