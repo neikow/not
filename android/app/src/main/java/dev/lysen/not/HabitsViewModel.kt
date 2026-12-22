@@ -132,7 +132,7 @@ class HabitsViewModel(application: Application) : AndroidViewModel(application) 
     fun timeline(id: String, date: LocalDate): List<TimeSegment> =
         run { store.habitTimeline(id, date.toString(), nowMs(), utcOffsetMinutes()) }.orEmpty()
 
-    /** A check-in on the day shown until the goal is met, then back to zero. */
+    /** A check-in on the day shown until the goal is met, then taking the last one back. */
     fun toggle(id: String) {
         run { store.toggleHabit(id, day()) }
     }

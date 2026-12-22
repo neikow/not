@@ -53,6 +53,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -521,26 +530,33 @@ fun FloatingTabBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, 
         Box(Modifier.offset { IntOffset(capsuleX.roundToInt(), 0) }.size(TabWidth, TabHeight).clay(colors.clay.accent, CircleShape, ButtonDepth))
         Row {
             tabs.forEachIndexed { index, tab ->
-                val isSelected = index == (hovered ?: selected)
-                val tint by animateColorAsState(if (isSelected) colors.onAccent else colors.inkMuted, label = "tab tint")
-                Column(
-                    Modifier
-                        .size(TabWidth, TabHeight)
-                        .clip(CircleShape)
-                        .pressable({ onSelect(index) }, pressedScale = 0.92f, onClickLabel = tab.label, onLongClick = { onHold(index) }, onLongClickLabel = tab.holdLabel),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                ) {
-                    Box {
-                        Icon(tab.icon, null, tint = tint, size = 22.dp)
-                        if (tab.badge > 0 && !isSelected) {
-                            Badge(tab.badge, Modifier.align(Alignment.TopEnd).offset(x = 11.dp, y = (-6).dp))
-                        }
-                    }
-                    Text(tab.label, style = Not.type.tiny, color = tint, maxLines = 1)
-                }
+                TabSlot(tab, index == (hovered ?: selected), onSelect = { onSelect(index) }, onHold = { onHold(index) })
             }
         }
+    }
+}
+
+/** One tab: its icon, with what waits there, over its name. */
+@Composable
+private fun TabSlot(tab: TabItem, isSelected: Boolean, onSelect: () -> Unit, onHold: () -> Unit, under: Modifier = Modifier) {
+    val colors = Not.colors
+    val tint by animateColorAsState(if (isSelected) colors.onAccent else colors.inkMuted, label = "tab tint")
+    Column(
+        Modifier
+            .size(TabWidth, TabHeight)
+            .clip(CircleShape)
+            .pressable(onSelect, pressedScale = 0.92f, onClickLabel = tab.label, onLongClick = onHold, onLongClickLabel = tab.holdLabel)
+            .then(under),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Box {
+            Icon(tab.icon, null, tint = tint, size = 22.dp)
+            if (tab.badge > 0 && !isSelected) {
+                Badge(tab.badge, Modifier.align(Alignment.TopEnd).offset(x = 11.dp, y = (-6).dp))
+            }
+        }
+        Text(tab.label, style = Not.type.tiny, color = tint, maxLines = 1)
     }
 }
 
@@ -666,6 +682,59 @@ fun BottomBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, onHol
         // Always there, so the bar never re-centres; screens without an action leave it inert.
         val hold = add.hold
         FloatingAddButton(add.label.ifEmpty { "Add" }, { add.action?.invoke() }, holdLabel = add.holdLabel, onHold = hold?.let { { it() } })
+    }
+}
+
+/**
+ * The tabs and the + as a column at the side, for a phone on its side, where a bar at the bottom would
+ * cover a good part of the list. Scrolls when even that is too tall. The keyboard goes over it: moving
+ * out of its way would shift the tabs with every new task.
+ */
+@Composable
+fun SideRail(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, onHold: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val colors = Not.colors
+    val add = LocalAddAction.current
+    Box(modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.clay(colors.clay.floating, RoundedCornerShape(32.dp), ButtonDepth, floating = colors.clay.shadow).padding(TabBarPadding)) {
+                tabs.forEachIndexed { index, tab ->
+                    TabSlot(
+                        tab,
+                        index == selected,
+                        onSelect = { onSelect(index) },
+                        onHold = { onHold(index) },
+                        if (index == selected) Modifier.clay(colors.clay.accent, CircleShape, ButtonDepth) else Modifier,
+                    )
+                }
+            }
+            val hold = add.hold
+            FloatingAddButton(add.label.ifEmpty { "Add" }, { add.action?.invoke() }, holdLabel = add.holdLabel, onHold = hold?.let { { it() } })
+        }
+    }
+}
+
+/** True for a phone on its side, or a window as flat: the tabs go to a [SideRail]. */
+@Composable
+fun isFlatWindow(): Boolean {
+    val size = LocalWindowInfo.current.containerSize
+    return size.width > size.height && with(LocalDensity.current) { size.height.toDp() } < 480.dp
+}
+
+/** Whether the tabs are at the side: what floats above the bar elsewhere then belongs in the top bar. */
+val LocalSideRail = compositionLocalOf { false }
+
+/** Lines and rows stop getting longer here: past it, the eye loses the row on the way to its end. */
+private val ReadableWidth = 720.dp
+
+/** [content] no wider than reads well, in the middle of what there is. */
+@Composable
+fun ReadableColumn(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() }
     }
 }
 

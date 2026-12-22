@@ -78,6 +78,7 @@ import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.IconButton
 import dev.lysen.not.ui.LargeTitleScreen
 import dev.lysen.not.ui.LocalBottomBarHeight
+import dev.lysen.not.ui.LocalSideRail
 import dev.lysen.not.ui.Menu
 import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
@@ -153,6 +154,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
     val offersProcess = state.isInbox && state.outline.open.isNotEmpty()
     // What slipped comes to today in one tap.
     val offersEarlier = state.earlier.isNotEmpty()
+    // With the tabs at the side there is no height to float in: both go up beside the title.
+    val offersOnTop = LocalSideRail.current
 
     Box(Modifier.fillMaxSize()) {
         LargeTitleScreen(
@@ -161,6 +164,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             onTitleClick = { showsLists = true },
             titleAccessory = { Icon(R.drawable.ic_expand_more, "Switch list", tint = Not.colors.inkFaint, size = 28.dp) },
             actions = {
+                if (offersOnTop && offersProcess) Button("Process", { processing = true }, kind = ButtonKind.Quiet, icon = R.drawable.ic_play)
+                if (offersOnTop && offersEarlier) Button("Move ${state.earlier.size} to today", { viewModel.moveToToday(state.earlier) }, kind = ButtonKind.Quiet, icon = R.drawable.ic_history)
                 SyncStatus(state.sync, onClick = onOpenSettings)
                 // Upcoming is always by date.
                 SortMenu(
@@ -174,7 +179,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             },
             // Room for the list dots under the title, kept even when they're hidden.
             header = { Spacer(Modifier.height(4.dp)) },
-            bottomPadding = LocalBottomBarHeight.current + if (offersProcess || offersEarlier) FLOATING_ROOM else 0.dp,
+            bottomPadding = LocalBottomBarHeight.current + if ((offersProcess || offersEarlier) && !offersOnTop) FLOATING_ROOM else 0.dp,
             pull = PullAction("Lists", R.drawable.ic_list) { showsLists = true },
             // Swiping the title bar or an empty spot steps through Inbox, Today, Upcoming… and the smart
             // lists, in the order the sheet shows them, round and round.
@@ -310,7 +315,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
         ) {
             // One place for all of them, just above the tab bar: a list's button steps aside while a
             // toast is up, and nothing jumps when switching lists.
-            val offers = !composing && toasts.current == null
+            val offers = !composing && toasts.current == null && !offersOnTop
             Box(Modifier.align(Alignment.CenterHorizontally), contentAlignment = Alignment.BottomCenter) {
                 Offer(offersProcess && offers) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
                 Offer(offersEarlier && offers) {

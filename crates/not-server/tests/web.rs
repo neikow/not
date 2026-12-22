@@ -1549,6 +1549,30 @@ async fn timed_habits_are_made_and_switched_now_or_a_while_ago() {
 }
 
 #[tokio::test]
+async fn a_tap_past_a_habits_goal_takes_one_check_in_back() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let water = phone.create_habit("Water", 4, not_core::EVERY_DAY).unwrap();
+    client.sync(&phone).await.unwrap();
+    for _ in 0..4 {
+        send(&state, post(&format!("/h/{water}/toggle"), "", Some(&cookie))).await;
+    }
+
+    // The ring shows at once where the tap leads: three of four, not an empty day.
+    let (_, _, html) = send(&state, get("/habits", Some(&cookie))).await;
+    assert!(
+        html.contains("4 of 4 today") && html.contains(r#"data-next="75""#) && html.contains("Undo Water"),
+        "{html}"
+    );
+    send(&state, post(&format!("/h/{water}/toggle"), "", Some(&cookie))).await;
+    let (_, _, html) = send(&state, get("/habits", Some(&cookie))).await;
+    assert!(
+        html.contains("3 of 4 today") && html.contains(r#"data-next="100""#),
+        "{html}"
+    );
+}
+
+#[tokio::test]
 async fn smart_lists_are_made_edited_and_deleted_in_the_browser() {
     let (state, base) = start().await;
     let (client, phone, cookie) = phone_and_browser(&state, &base).await;

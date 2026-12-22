@@ -1,5 +1,7 @@
 package dev.lysen.not.screens
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -61,10 +64,14 @@ class TaskEditingTest {
     private val app get() = ApplicationProvider.getApplicationContext<NotApp>()
     private val store get() = app.store
 
+    /** What the system's Back goes to. */
+    private var back: OnBackPressedDispatcher? = null
+
     private fun showApp(tab: Tab = Tab.Tasks): TasksViewModel {
         FirstRun.done(app)
         val tasks = TasksViewModel(app).also { it.select(INBOX_ID) }
         compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             NotTheme { NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(tab), onTabShown = {}) }
         }
         compose.waitForIdle()
@@ -237,6 +244,45 @@ class TaskEditingTest {
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("No date in “whenever”").assertIsDisplayed()
         assertEquals(day, store.taskById(id).start)
+    }
+
+    // ---- quick add ----
+
+    @Test
+    fun quickAddKeepsWhatWasTypedUntilItIsAdded() {
+        showApp()
+        compose.onNodeWithContentDescription("New task").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Call mum tomorrow")
+        compose.waitForIdle()
+        compose.runOnUiThread { back!!.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() }
+        assertTrue("closing adds nothing", inbox().isEmpty())
+        compose.onNodeWithContentDescription("New task").performClick()
+        waitFor("Call mum tomorrow")
+        compose.onNodeWithContentDescription("Add").performClick()
+        compose.waitUntil(5_000) { store.searchTasks("Call mum", 5u).size == 1 }
+        compose.waitForIdle()
+        assertNull("added: nothing left to keep", app.screenMemory.draft)
+    }
+
+    // ---- a phone on its side ----
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun onItsSideTheTabsAndProcessLeaveTheListClear() {
+        for (i in 1..8) store.addTask(INBOX_ID, "Task $i", today())
+        showApp()
+        waitFor("Process")
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val row = compose.onNodeWithText("Task 8").fetchSemanticsNode().boundsInRoot
+        for (tab in listOf("Tasks", "Habits", "Notes", "Workouts")) {
+            val bounds = compose.onNodeWithText(tab).fetchSemanticsNode().boundsInRoot
+            assertTrue("$tab is beside the list", bounds.right <= row.left)
+            assertTrue("$tab is in view", bounds.bottom <= root.bottom && bounds.height > 0)
+        }
+        assertTrue("above the list", compose.onNodeWithText("Process").fetchSemanticsNode().boundsInRoot.bottom <= row.top + 1)
+        compose.onNodeWithText("Process").performClick()
+        waitFor("1 of 8")
     }
 
     // ---- the sheet ----

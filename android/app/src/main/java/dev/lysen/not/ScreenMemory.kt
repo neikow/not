@@ -24,6 +24,9 @@ class ScreenMemory(context: Context) {
     /** The session where one more exercise was picked after it was done: it isn't offered again. */
     var oneMoreIn: String? by string(ONE_MORE_IN)
 
+    /** What was being typed in quick add: its text, then each word kept as text, a line each. */
+    var draft: String? by string(DRAFT)
+
     private fun string(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, String?> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getString(key, null)
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String?) =
@@ -37,6 +40,7 @@ class ScreenMemory(context: Context) {
         const val NOTE = "note"
         const val WORKOUT = "workout"
         const val LAST_WORKOUT = "last_workout"
+        const val DRAFT = "draft"
         const val ONE_MORE_IN = "one_more_in"
     }
 }

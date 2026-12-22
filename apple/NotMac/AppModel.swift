@@ -686,7 +686,7 @@ final class AppModel {
         }
     }
 
-    /// A check-in until the goal is met, then back to zero; on `day`, today by default.
+    /// A check-in until the goal is met, then taking the last one back; on `day`, today by default.
     func toggleHabit(_ id: String, day: String? = nil) {
         run { _ = try store.toggleHabit(id: id, date: day ?? today) }
     }

@@ -111,8 +111,8 @@ fn habit_row(store: &Store, h: &HabitSummary, today: Date, clock: Clock) -> Stri
     } else {
         // Where a tap takes it, for the script to show at once (see `Store::toggle_habit`).
         let after = match habit.period {
-            Period::Day if h.count >= habit.goal => 0,
-            Period::Week | Period::Month if h.count > 0 => h.progress - h.count,
+            Period::Day if h.count >= habit.goal => h.count - 1,
+            Period::Week | Period::Month if h.count > 0 => h.progress - 1,
             _ => h.progress + 1,
         }
         .min(habit.goal);
@@ -139,7 +139,7 @@ fn habit_row(store: &Store, h: &HabitSummary, today: Date, clock: Clock) -> Stri
             },
             after * 100 / habit.goal.max(1),
             h.progress.min(habit.goal) * 100 / habit.goal.max(1),
-            if h.count > 0 && habit.goal <= 1 {
+            if h.count > 0 && after < h.progress {
                 "Undo"
             } else {
                 "Check in"

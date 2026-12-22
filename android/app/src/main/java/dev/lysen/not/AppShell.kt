@@ -2,7 +2,6 @@ package dev.lysen.not
 
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -12,6 +11,14 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
@@ -32,6 +39,10 @@ import dev.lysen.not.ui.AddActionHolder
 import dev.lysen.not.ui.BottomBar
 import dev.lysen.not.ui.LocalAddAction
 import dev.lysen.not.ui.LocalBottomBarHeight
+import dev.lysen.not.ui.LocalSideRail
+import dev.lysen.not.ui.ReadableColumn
+import dev.lysen.not.ui.SideRail
+import dev.lysen.not.ui.isFlatWindow
 import dev.lysen.not.ui.LocalOpenSettings
 import dev.lysen.not.ui.LocalPageShown
 import dev.lysen.not.ui.LocalTabGestures
@@ -112,11 +123,12 @@ fun NotAppUi(
             )
         }
     }
-    Box(Modifier.fillMaxSize().page(Not.colors)) {
+    // Clear of the camera and of a system bar at the side, when the phone lies on its side.
+    Box(Modifier.fillMaxSize().page(Not.colors).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         Pages(showsSettings, transition = { slidePages(forward = targetState) }) { settings ->
             if (settings) {
                 BackHandler(LocalPageShown.current) { showsSettings = false }
-                SettingsScreen(tasks, workouts, onBack = { showsSettings = false })
+                ReadableColumn { SettingsScreen(tasks, workouts, onBack = { showsSettings = false }) }
             } else {
                 Tabs(tasks, habits, notes, workouts, tab, onTab = { tab = it }, onSettings = { showsSettings = true })
             }
@@ -144,16 +156,37 @@ private fun Tabs(
     BackHandler(tab != Tab.Tasks && LocalPageShown.current) { onTab(Tab.Tasks) }
 
     // The note editor gets the whole screen, and typing gets the room the bar would take.
-    val showsBar = !(tab == Tab.Notes && editingNote) && !(tab == Tab.Workouts && inWorkout) && !WindowInsets.isImeVisible
-    val barHeight = if (showsBar) floatingTabBarHeight() else 0.dp
+    val showsTabs = !(tab == Tab.Notes && editingNote) && !(tab == Tab.Workouts && inWorkout)
+    // On its side, a phone has width to spare and no height: the tabs go beside the page.
+    val flat = isFlatWindow()
+    val showsBar = showsTabs && !flat && !WindowInsets.isImeVisible
+    val barHeight = when {
+        showsBar -> floatingTabBarHeight()
+        flat -> WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        else -> 0.dp
+    }
 
     val addAction = remember { AddActionHolder() }
     val gestures = remember { TabGestures() }
     val openSettings by rememberUpdatedState(onSettings)
-    CompositionLocalProvider(LocalAddAction provides addAction, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }) {
-    Box(Modifier.fillMaxSize()) {
+    val items = Tab.entries.map { TabItem(it.label, it.icon, badge = if (it == Tab.Habits) pendingHabits else 0, holdLabel = it.holdLabel) }
+    // Tapping the current tab again, or holding any tab, is the screen's to handle
+    // (Tasks opens its lists); holding another tab switches to it first.
+    fun select(index: Int) = if (index == tab.ordinal) gestures.send(TabGesture.Reselect) else onTab(Tab.entries[index])
+    fun hold(index: Int) {
+        if (index == tab.ordinal) {
+            gestures.send(TabGesture.Hold)
+        } else {
+            gestures.sendToNext(TabGesture.Hold)
+            onTab(Tab.entries[index])
+        }
+    }
+    CompositionLocalProvider(LocalAddAction provides addAction, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalSideRail provides flat) {
+    Row(Modifier.fillMaxSize()) {
+    androidx.compose.animation.AnimatedVisibility(flat && showsTabs) { SideRail(items, tab.ordinal, ::select, ::hold) }
+    Box(Modifier.weight(1f).fillMaxHeight()) {
         CompositionLocalProvider(LocalBottomBarHeight provides barHeight) {
-            Pages(tab, transition = { slidePages(forward = targetState > initialState) }) { shown ->
+            ReadableColumn { Pages(tab, transition = { slidePages(forward = targetState > initialState) }) { shown ->
                 when (shown) {
                     Tab.Tasks -> TasksScreen(tasks, onOpenSettings = onSettings, onOpenHabit = { id ->
                         habits.selectDay(java.time.LocalDate.now())
@@ -164,29 +197,15 @@ private fun Tabs(
                     Tab.Notes -> NotesScreen(notes)
                     Tab.Workouts -> WorkoutsScreen(workouts)
                 }
-            }
+            } }
         }
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             showsBar,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
         ) {
-            BottomBar(
-                tabs = Tab.entries.map { TabItem(it.label, it.icon, badge = if (it == Tab.Habits) pendingHabits else 0, holdLabel = it.holdLabel) },
-                selected = tab.ordinal,
-                // Tapping the current tab again, or holding any tab, is the screen's to handle
-                // (Tasks opens its lists); holding another tab switches to it first.
-                onSelect = { if (it == tab.ordinal) gestures.send(TabGesture.Reselect) else onTab(Tab.entries[it]) },
-                onHold = {
-                    if (it == tab.ordinal) {
-                        gestures.send(TabGesture.Hold)
-                    } else {
-                        gestures.sendToNext(TabGesture.Hold)
-                        onTab(Tab.entries[it])
-                    }
-                },
-            )
+            BottomBar(items, tab.ordinal, ::select, ::hold)
         }
         // Resting, away from the workout (another tab, or the workouts list): a bubble to get back.
         if (!(tab == Tab.Workouts && inWorkout)) {
@@ -195,6 +214,7 @@ private fun Tabs(
                 onTab(Tab.Workouts)
             }
         }
+    }
     }
     }
 }

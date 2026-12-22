@@ -11,11 +11,15 @@ fn summary(store: &Store, date: &str) -> not_core::HabitSummary {
 }
 
 #[test]
-fn toggle_counts_up_to_the_goal_then_resets() {
+fn toggle_counts_up_to_the_goal_then_takes_one_back() {
     let store = Store::open_in_memory().unwrap();
     let water = store.create_habit("Water", 3, EVERY_DAY).unwrap();
-    let counts: Vec<u32> = (0..4).map(|_| store.toggle_habit(&water, MON).unwrap()).collect();
-    assert_eq!(counts, [1, 2, 3, 0]);
+    let counts: Vec<u32> = (0..5).map(|_| store.toggle_habit(&water, MON).unwrap()).collect();
+    assert_eq!(
+        counts,
+        [1, 2, 3, 2, 3],
+        "a tap too many costs one check-in, not the day"
+    );
     assert_eq!(store.log_habit(&water, MON, -5).unwrap(), 0, "never below zero");
     assert_eq!(store.log_habit(&water, MON, 2).unwrap(), 2);
     let s = summary(&store, MON);

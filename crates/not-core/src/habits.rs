@@ -286,8 +286,9 @@ impl Store {
         })
     }
 
-    /// One tap on a habit. Daily: a check-in until the day's goal is met, then back to zero.
-    /// Weekly and monthly: the day's check-in, or taking it back.
+    /// One tap on a habit. Daily: a check-in until the day's goal is met, then taking the last one
+    /// back, so a tap too many never costs the day's count (ADR 0025). Weekly and monthly: the day's
+    /// check-in, or taking it back.
     /// A timed habit flips now instead (and returns 0).
     pub fn toggle_habit(&self, id: &str, date: &str) -> Result<u32> {
         let node = self.habit_node(id)?;
@@ -301,7 +302,7 @@ impl Store {
             Period::Week | Period::Month => 1,
         };
         let count = i64::from(self.habit_count(node, Date::parse(date)?));
-        self.log_habit(id, date, if count >= goal { -count } else { 1 })
+        self.log_habit(id, date, if count >= goal { -1 } else { 1 })
     }
 
     /// Habits in user order as of `date`, timed ones measured in UTC up to now. Apps use
