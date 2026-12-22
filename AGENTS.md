@@ -143,7 +143,10 @@ checks that the built APK and Mac app say it before publishing them.
   (`~/.android/not-release.jks` + `not-release.env`). Losing it means users must uninstall to update.
 - Obtainium: add the GitHub repo URL as the source; the repo is private, so give Obtainium a GitHub
   token with read access to it (Obtainium settings → GitHub personal access token).
-- Versions only go up: never reuse or lower a tag (the last push-based release was v0.1.11).
+- Versions only go up: never reuse or lower a tag (the last push-based release was v0.1.11). v0.2.1 and
+  v0.4.0 failed in CI and were never published.
+- The apps behave differently on a release's own version (What's new opens), so `make android-test` and
+  CI run the Android tests as the newest version in `changelog.rs`.
 - Local builds are named after the last tag (`git describe`: `0.3.0-16-g1a2b3c4` in About), and keep
   versionCode 1 and the debug key, so they don't install over a release build.
 

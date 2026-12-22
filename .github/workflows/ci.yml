@@ -90,7 +90,11 @@ jobs:
 
       - name: Unit tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest
+        # As the newest release in What's new, like on its tag, so a pull request fails where the tag would.
+        run: |
+          newest=$(sed -n 's/^ *version: "\([0-9.]*\)".*/\1/p' ../crates/not-core/src/changelog.rs | head -1)
+          test -n "$newest"
+          ./gradlew testDebugUnitTest -PversionName="$newest"
 
       - name: Build signed release APK
         if: startsWith(github.ref, 'refs/tags/v')

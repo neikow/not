@@ -2,6 +2,7 @@ package dev.lysen.not.screens
 
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.lysen.not.NotApp
+import dev.lysen.not.WhatsNew
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -11,6 +12,8 @@ class TestApp : NotApp() {
     override fun onCreate() {
         WorkManagerTestInitHelper.initializeTestWorkManager(this)
         super.onCreate()
+        // Seen already: on a release's own version, What's new would open over the screen under test.
+        WhatsNew.pending(this, freshInstall = true)
     }
 
     /**

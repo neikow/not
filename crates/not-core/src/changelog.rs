@@ -13,7 +13,7 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
-        version: "0.4.0",
+        version: "0.4.1",
         highlights: &[
             "The web companion has a new look to match the app, and tasks can be edited there: dates, repeats, tags, notes and subtasks, with Undo after deleting.",
             "Android: make a smart list by tapping what it shows; no filter to type.",

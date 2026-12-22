@@ -80,8 +80,11 @@ $(ANDROID_CORE): $(RUST_SRC)
 android: $(ANDROID_CORE) ## Build the debug APK (rebuilds the Rust core when it changed)
 	cd android && ./gradlew -q assembleDebug
 
+# Tests run as the newest release in What's new: on its tag, that's the version they get, and the
+# app behaves differently there (v0.4.0 failed on its tag only).
+NEWEST_RELEASE = $(shell sed -n 's/^ *version: "\([0-9.]*\)".*/\1/p' crates/not-core/src/changelog.rs | head -1)
 android-test: $(ANDROID_CORE) ## Android JVM unit tests
-	cd android && ./gradlew -q testDebugUnitTest
+	cd android && ./gradlew -q testDebugUnitTest -PversionName=$(NEWEST_RELEASE)
 
 release-apk: $(ANDROID_CORE) ## Signed release APK, with keys from ~/.android/not-release.env (CI does this on main)
 	source ~/.android/not-release.env && cd android && ./gradlew -q assembleRelease

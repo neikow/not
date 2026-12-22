@@ -534,6 +534,7 @@ class ScreensTest {
 
     @Test
     fun whatsNewShowsOnceAfterAnUpdateAndNeverOnAFreshInstall() {
+        app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         assertTrue("fresh install", dev.lysen.not.WhatsNew.pending(app, freshInstall = true, current = "0.2.2").isEmpty())
         assertTrue("same version", dev.lysen.not.WhatsNew.pending(app, freshInstall = false, current = "0.2.2").isEmpty())
         app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).edit().clear().commit()
