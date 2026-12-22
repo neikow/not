@@ -313,7 +313,7 @@ fun Divider(modifier: Modifier = Modifier, color: Color = Not.colors.line) {
 
 /**
  * A text field without Material chrome: optional sunken pill, placeholder in faint ink. [onDone]
- * runs on the keyboard's Done for single-line fields. Text put in from outside lands with the
+ * runs on the keyboard's Done (or Next, as [imeAction]) key. Text put in from outside lands with the
  * cursor at its end. [onBackspaceWhenEmpty] runs when backspace is pressed with nothing left.
  */
 @Composable
@@ -349,7 +349,7 @@ fun Field(
         textStyle = style.merge(color = colors.ink),
         cursorBrush = SolidColor(colors.accentInk),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { onDone() }),
         modifier = modifier.then(
             if (onBackspaceWhenEmpty == null) Modifier
             else Modifier.onPreviewKeyEvent { event ->

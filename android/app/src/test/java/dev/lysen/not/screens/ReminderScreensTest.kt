@@ -44,7 +44,7 @@ class ReminderScreensTest {
         app.store.addTask(INBOX_ID, "Something else", today())
         ActivityScenario.launch<MainActivity>(MainActivity.openTask(app, id)).use {
             // Only a task's sheet has this; Today, behind it, has neither task.
-            compose.waitForText("Make subtask")
+            compose.waitForText("Add subtask")
             compose.onNodeWithText("Call the dentist").assertExists()
         }
     }

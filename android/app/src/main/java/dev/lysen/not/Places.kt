@@ -212,32 +212,16 @@ class PlaceReceiver : BroadcastReceiver() {
     }
 }
 
-/** "At Home" / "Leaving Gym" in a task's sheet; tap to choose a place, or save where you are. */
-@Composable
-fun PlacePill(task: TaskItem) {
-    val context = LocalContext.current
-    val places = (context.applicationContext as NotApp).places
-    var version by remember { mutableIntStateOf(0) }
-    var editing by remember { mutableStateOf(false) }
-    val reminder = remember(task.id, version) { places.reminderFor(task.id) }
-    val place = remember(reminder, version) { reminder?.let { r -> places.places().firstOrNull { it.id == r.placeId } } }
-    Chip(
-        R.drawable.ic_place,
-        when {
-            place == null -> "Place"
-            reminder!!.arriving -> "At ${place.name}"
-            else -> "Leaving ${place.name}"
-        },
-        quiet = place == null,
-        onClick = { editing = true },
-    )
-    if (editing) {
-        PlaceDialog(task, places, onChanged = { version++ }, onDismiss = { editing = false })
-    }
+/** Where a task's reminder waits, "At Home" or "Leaving Gym"; null without one. */
+internal fun Places.labelFor(taskId: String): String? {
+    val reminder = reminderFor(taskId) ?: return null
+    val place = places().firstOrNull { it.id == reminder.placeId } ?: return null
+    return if (reminder.arriving) "At ${place.name}" else "Leaving ${place.name}"
 }
 
+/** Chooses the place of a task's reminder, or saves where you are as a new one. */
 @Composable
-private fun PlaceDialog(task: TaskItem, places: Places, onChanged: () -> Unit, onDismiss: () -> Unit) {
+internal fun PlaceDialog(task: TaskItem, places: Places, onChanged: () -> Unit, onDismiss: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     val saved = remember(version) { places.places() }
     val current = remember(version) { places.reminderFor(task.id) }

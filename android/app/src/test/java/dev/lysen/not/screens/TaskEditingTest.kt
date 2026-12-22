@@ -12,6 +12,9 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -234,6 +237,41 @@ class TaskEditingTest {
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("No date in “whenever”").assertIsDisplayed()
         assertEquals(day, store.taskById(id).start)
+    }
+
+    // ---- the sheet ----
+
+    @Test
+    fun enterInTheTitleStartsTheNote() {
+        val id = store.addTask(INBOX_ID, "Call", today())
+        val tasks = showApp()
+        tasks.openTask(id)
+        waitFor("Add subtask")
+        assertTrue("no empty note in the way", !shows("Note"))
+        val title = compose.onAllNodes(hasSetTextAction()).onFirst()
+        title.performTextInput(" Sam")
+        title.performImeAction()
+        waitFor("Note")
+        compose.waitUntil(5_000) { store.taskById(id).title == "Call Sam" }
+        compose.onNode(hasSetTextAction() and isFocused()).performTextInput("After lunch")
+        compose.waitUntil(5_000) { store.taskById(id).notes == "After lunch" }
+        assertEquals("Call Sam", store.taskById(id).title)
+    }
+
+    @Test
+    fun whatIsSetLeavesMoreForAChip() {
+        val id = store.addTask(INBOX_ID, "Call", today())
+        val tasks = showApp()
+        tasks.openTask(id)
+        waitFor("More")
+        compose.onNodeWithText("More").performClick()
+        compose.onNodeWithText("Priority").performClick()
+        compose.onNodeWithText("High").performClick()
+        compose.waitUntil(5_000) { store.taskById(id).priority == 3u.toUByte() }
+        waitFor("High")
+        compose.onNodeWithText("More").performClick()
+        waitFor("Make subtask")
+        assertTrue("set already: its chip changes it", !shows("Priority"))
     }
 
     @Test

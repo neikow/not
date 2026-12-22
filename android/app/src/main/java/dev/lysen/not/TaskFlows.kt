@@ -46,7 +46,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /** The room a quiet [Button] keeps beside its words. */
-private val QUIET_INSET = 18.dp
+internal val QUIET_INSET = 18.dp
 
 /** What was done with a task of the Inbox: left where it is, or not, and whether that changed anything. */
 private data class Choice(val skipped: Boolean, val changed: Boolean)
@@ -105,10 +105,10 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
                     InboxTask(task, onDone = { if (index == at) choose { viewModel.toggle(task) } })
                 }
                 val task = queue[shown]
-                InboxDays(
-                    onToday = { choose { viewModel.moveToToday(listOf(task)) } },
-                    onPick = { scheduling = true },
+                ButtonPair(
                     Modifier.padding(top = 16.dp, bottom = 12.dp),
+                    first = { Button("Today", { choose { viewModel.moveToToday(listOf(task)) } }, it, icon = R.drawable.ic_today) },
+                    second = { Button("Pick a day…", { scheduling = true }, it, kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar) },
                 )
                 Row(Modifier.fillMaxWidth()) {
                     val muted = Not.colors.inkMuted
@@ -166,20 +166,18 @@ private fun InboxTask(task: TaskItem, onDone: () -> Unit) {
     }
 }
 
-/** The question itself, today or another day: side by side, or stacked with large text. */
+/** Two main choices, side by side, or stacked when their words need the width. */
 @Composable
-private fun InboxDays(onToday: () -> Unit, onPick: () -> Unit, modifier: Modifier = Modifier) {
-    val today: @Composable (Modifier) -> Unit = { Button("Today", onToday, it.height(56.dp), icon = R.drawable.ic_today) }
-    val pick: @Composable (Modifier) -> Unit = { Button("Pick a day…", onPick, it.height(56.dp), kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar) }
-    if (LocalDensity.current.fontScale > 1.3f) {
+internal fun ButtonPair(modifier: Modifier = Modifier, long: Boolean = false, first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
+    if (long || LocalDensity.current.fontScale > 1.3f) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            today(Modifier.fillMaxWidth())
-            pick(Modifier.fillMaxWidth())
+            first(Modifier.fillMaxWidth().height(56.dp))
+            second(Modifier.fillMaxWidth().height(56.dp))
         }
     } else {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            today(Modifier.weight(1f))
-            pick(Modifier.weight(1f))
+            first(Modifier.weight(1f).height(56.dp))
+            second(Modifier.weight(1f).height(56.dp))
         }
     }
 }
