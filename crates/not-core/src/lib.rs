@@ -33,7 +33,7 @@ pub use filter::Defaults as ViewDefaults;
 pub use habits::{EVERY_DAY, Habit, HabitDay, HabitSummary, Period};
 pub use import::{ImportReport, ImportSource};
 pub use not_protocol::{IMAGE_SCHEME, PairingLink, ShareInfo, image_mime, is_image_id, share_url};
-pub use notes::{Folder, NoteSort, NoteSummary};
+pub use notes::{Folder, NoteSort, NoteSummary, merge_bodies};
 pub use parse::{ParsedTask, Token, TokenKind, normalize_tag, parse_task, parse_task_at};
 pub use picks::{FilterPicks, FilterWhen};
 pub use schedule::{Freq, Repeat, Schedule, due_label};

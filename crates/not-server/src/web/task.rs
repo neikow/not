@@ -57,7 +57,7 @@ impl Fields {
 }
 
 /// Browsers send a text box's lines with CRLF.
-fn lf(text: &str) -> String {
+pub fn lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
@@ -544,10 +544,18 @@ pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
     else {
         return String::new();
     };
+    let (path, unnamed) = match item.kind {
+        not_core::TrashKind::Note => ("n", "Untitled"),
+        _ => ("t", ""),
+    };
     format!(
-        r#"<form method="post" action="/t/{}/restore" class="toast" role="status" data-quick><span>“{}” deleted</span><input type="hidden" name="back" value="{}"><button class="quiet">Undo</button></form>"#,
+        r#"<form method="post" action="/{path}/{}/restore" class="toast" role="status" data-quick><span>“{}” deleted</span><input type="hidden" name="back" value="{}"><button class="quiet">Undo</button></form>"#,
         esc(id),
-        esc(&item.title),
+        esc(if item.title.is_empty() {
+            unnamed
+        } else {
+            &item.title
+        }),
         esc(back)
     )
 }

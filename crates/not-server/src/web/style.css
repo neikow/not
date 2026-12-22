@@ -46,9 +46,9 @@ code{background:var(--well);padding:1px 6px;border-radius:6px}
 
 /* Surfaces, lit from the top left. */
 .add,.edit .group,ul.cards>li,.note,.sheet,.search,.side .sections{background:var(--card);box-shadow:inset 1.5px 1.5px 2.5px var(--card-light),inset -1.5px -1.5px 2.5px var(--card-dark)}
-button,.chip{font:inherit;font-weight:600;color:var(--on-accent);cursor:pointer;border:0;min-height:44px;border-radius:999px;padding:10px 20px;background:var(--accent);box-shadow:inset 3px 3px 4px var(--mint-light),inset -3px -3px 4px var(--mint-dark);transition:transform .16s cubic-bezier(.2,.8,.2,1),filter .16s}
-@media (hover:hover){button:not(.check,.quiet):hover,.chip:hover{filter:brightness(1.05)}}
-button:active,.chip:active{transform:scale(.95)}
+button,.button,.chip{font:inherit;font-weight:600;color:var(--on-accent);cursor:pointer;border:0;min-height:44px;border-radius:999px;padding:10px 20px;background:var(--accent);box-shadow:inset 3px 3px 4px var(--mint-light),inset -3px -3px 4px var(--mint-dark);transition:transform .16s cubic-bezier(.2,.8,.2,1),filter .16s}
+@media (hover:hover){button:not(.check,.quiet):hover,.button:hover,.chip:hover{filter:brightness(1.05)}}
+button:active,.button:active,.chip:active{transform:scale(.95)}
 button.quiet{background:none;box-shadow:none;color:var(--muted);font-weight:500;padding:8px 12px;margin-inline:-12px}
 button.quiet:hover{color:var(--ink)}
 button.quiet.danger{color:var(--danger)}
@@ -138,6 +138,12 @@ details[open]>summary::before{transform:rotate(45deg)}
 @keyframes rise{from{opacity:0;transform:translate(-50%,12px)}}
 @media (max-width:860px){body:not(:has(.edit)) .toast{bottom:calc(92px + env(safe-area-inset-bottom))}}
 
+/* A page's name or way back, with what can be done there at the other end. */
+.top{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.top>:first-child{margin-block:0;margin-right:auto}
+.top :is(.button,.chip) .icon{width:18px;height:18px;margin-right:6px}
+a.button{display:inline-flex;align-items:center;color:var(--on-accent);text-decoration:none}
+
 /* A task's page. */
 .up{margin:-8px 0 2px -8px}
 .up a{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0 14px 0 6px;border-radius:999px;color:var(--muted);font-weight:500;text-decoration:none}
@@ -164,6 +170,7 @@ details[open]>summary::before{transform:rotate(45deg)}
 html:not(.js) [data-set],html:not(.js) [data-tag]{display:none}
 .bar{position:sticky;z-index:4;bottom:16px;display:flex;justify-content:flex-end;pointer-events:none}
 .bar button{pointer-events:auto;min-width:112px;box-shadow:3px 4px 12px var(--shadow),inset 3px 3px 4px var(--mint-light),inset -3px -3px 4px var(--mint-dark)}
+.bar select{pointer-events:auto;min-width:0;max-width:60%;min-height:44px;margin-right:auto;padding:4px 38px 4px 16px;border:0;border-radius:999px;font:inherit;text-overflow:ellipsis;color:var(--ink);appearance:none;background:var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f94b0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 14px center/16px no-repeat;box-shadow:3px 4px 12px var(--shadow),inset 1.5px 1.5px 2.5px var(--raised-light),inset -1.5px -1.5px 2.5px var(--raised-dark)}
 .error{color:var(--danger);margin:0 0 16px}
 div.error{padding:14px 20px;border-radius:20px;background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .error pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);font:inherit;margin:8px 0}
@@ -194,6 +201,7 @@ ul.habits .timer{width:44px;display:grid;place-items:center;color:var(--ring)}ul
 .note h2{font-size:1.25rem;color:var(--ink);margin:1.2em 0 .4em}.note h3{margin:1.2em 0 .3em}
 .note ul{padding-left:1.3em;margin:.4em 0}.note li::marker{color:var(--accent-ink)}.note li.todo{list-style:none;margin-left:-1.3em}
 .note br{display:block;content:"";height:.5em}.note br+:is(h1,h2,h3){margin-top:.2em}
+textarea.note{display:block;width:100%;min-height:55vh;border:0;font:inherit;line-height:1.55;color:var(--ink);resize:none;field-sizing:content}
 .note img{display:block;max-width:100%;max-height:70vh;border-radius:14px;margin:1em 0}
 
 /* Signing in, shared lists, errors. */
