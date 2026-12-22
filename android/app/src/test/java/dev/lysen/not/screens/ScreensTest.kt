@@ -947,4 +947,48 @@ class ScreensTest {
         assertEquals(3, store.workouts().size)
         assertTrue(store.workouts().any { it.title == "Leg day" })
     }
+
+    /** Opens today's "Pull day", its Row last done at 26 kg and before that at 24; returns its id. */
+    private fun openRowDoneTwiceBefore(): String {
+        dev.lysen.not.FirstRun.done(app)
+        val store = app.store
+        for ((daysAgo, sets) in listOf(9L to "24kg x 10", 3L to "26kg x 10 x 2\n26kg x 8")) {
+            val past = store.createWorkout(java.time.LocalDate.parse(today()).minusDays(daysAgo).toString(), "Pull day")
+            store.addExercise(past, "Row", sets)
+        }
+        val id = store.createWorkout(today(), "Pull day")
+        store.addExercise(id, "Row", "")
+        val workouts = WorkoutsViewModel(app)
+        workouts.open(id)
+        compose.setContent {
+            NotTheme {
+                NotAppUi(TasksViewModel(app), HabitsViewModel(app), NotesViewModel(app), workouts, MutableStateFlow(Tab.Workouts), onTabShown = {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("26 kg × 10, 10, 8").fetchSemanticsNodes().isNotEmpty() }
+        return id
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun lastTimeIsCopiedAsAPlan() {
+        val id = openRowDoneTwiceBefore()
+        compose.onNodeWithText("Copy").performClick()
+        compose.waitUntil(5_000) { app.store.workout(id).exercises.single().lines.size == 3 }
+        assertTrue(app.store.workout(id).exercises.single().lines.none { it.done })
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Copy").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun theStatsFollowThePickedTile() {
+        openRowDoneTwiceBefore()
+        compose.onNodeWithContentDescription("History").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Top set").assertIsSelected()
+        compose.onNodeWithText("+2 kg since", substring = true).assertExists()
+        compose.onNodeWithText("Volume").performClick().assertIsSelected()
+        compose.onNodeWithText("728").assertExists()
+        compose.onNodeWithText("+488 kg since", substring = true).assertExists()
+    }
 }

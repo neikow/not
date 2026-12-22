@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lysen.not.core.CatalogExercise
+import dev.lysen.not.core.ExerciseLog
 import dev.lysen.not.core.SetLine
 import dev.lysen.not.core.Workout
 import dev.lysen.not.core.WorkoutPin
@@ -812,34 +813,18 @@ private fun ExerciseCard(
             }
         }
 
-        // Lined up under the name, past the check.
-        if (!folded) Column(Modifier.padding(start = 46.dp).alpha(fade), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Last time: only until the first set is in, as one line with a copy button. After that
-        // the history (chart icon) has it, and the card shows just today.
+        // Last time: only until the first set is in. After that the history (chart icon) has it, and
+        // the card shows just today. As wide as the card, unlike the sets.
         val previous = exercise.previous
         if (previous != null && exercise.sets.isEmpty() && !exercise.done) {
-            Row(
-                Modifier
-                    .padding(end = 12.dp)
-                    .fillMaxWidth()
-                    .clay(colors.clay.well, RoundedCornerShape(12.dp))
-                    .padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Last ${dayLabel(previous.date, today)} · ${previous.lines.filter { it.parsed && !it.warmup }.ifEmpty { previous.lines }.joinToString(", ") { it.short() }}",
-                    style = Not.type.caption,
-                    color = colors.inkMuted,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(R.drawable.ic_copy, "Same as last time", {
-                    // A plan to tick through: last time's sets, none done yet.
-                    viewModel.setSets(exercise, expandSets(previous.lines.joinToString("\n") { markDone(it.raw, false) }).lines())
-                }, tint = colors.accentInk)
+            LastTime(previous, today) {
+                // A plan to tick through: last time's sets, none done yet.
+                viewModel.setSets(exercise, expandSets(previous.lines.joinToString("\n") { markDone(it.raw, false) }).lines())
             }
         }
 
+        // Lined up under the name, past the check.
+        if (!folded) Column(Modifier.padding(start = 46.dp).alpha(fade), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // One row per set. Older grouped lines ("24kg x 10 x 3") show as their sets too; editing
         // one splits them into lines first, so row k is line k from then on.
         val rows = exercise.lines.flatMapIndexed { i, line ->
@@ -1082,12 +1067,69 @@ private fun toggleWarmup(line: SetLine): String {
     return markDone(if (line.warmup) bare.replaceFirst(WarmupPrefix, "").trim() else "E $bare", line.done)
 }
 
-/** "24 kg × 10 ×3", "18 kg × 10, 8", or the label for cardio and notes: for one-line summaries. */
-private fun SetLine.short(): String {
-    if (!parsed || reps.isEmpty()) return label
-    val weight = weight?.let { "${formatWeight(it)} $unit × " } ?: ""
-    val distinct = reps.distinct()
-    return if (distinct.size == 1) "$weight${distinct[0]}${if (reps.size > 1) " ×${reps.size}" else ""}" else weight + reps.joinToString(", ")
+/** What was done last time, and a button to plan the same again. */
+@Composable
+private fun LastTime(previous: ExerciseLog, today: LocalDate, onCopy: () -> Unit) {
+    val colors = Not.colors
+    val groups = setGroups(previous.lines)
+    Row(
+        Modifier
+            // The card's own padding is uneven; this evens it out.
+            .padding(start = 2.dp, end = 6.dp)
+            .fillMaxWidth()
+            .clay(colors.clay.well, RoundedCornerShape(18.dp))
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Last time · ${dayLabel(previous.date, today)}", style = Not.type.caption, color = colors.inkMuted, maxLines = 1)
+            groups.filter { !it.warmup }.ifEmpty { groups }.forEach { Text(it.label, style = Not.type.bodyStrong, color = colors.ink) }
+        }
+        Row(
+            Modifier
+                .pressable(onCopy, pressedScale = 0.94f, onClickLabel = "Same as last time")
+                .clay(colors.clay.soft, CircleShape, 2.dp)
+                .padding(start = 11.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(R.drawable.ic_copy, null, tint = colors.accentInk, size = 16.dp)
+            Text("Copy", style = Not.type.label, color = colors.accentInk)
+        }
+    }
+}
+
+/** Sets in a row at one weight, read together: "26 kg × 10, 10, 8". */
+internal data class SetGroup(val label: String, val warmup: Boolean)
+
+/** [lines] as [SetGroup]s, in order; cardio keeps its own label, and notes on their own are left out. */
+internal fun setGroups(lines: List<SetLine>): List<SetGroup> {
+    val out = mutableListOf<SetGroup>()
+    var open: Pair<SetLine, List<UInt>>? = null
+    fun close() {
+        val (first, reps) = open ?: return
+        val weight = first.weight
+        out += SetGroup(if (weight != null) "${formatWeight(weight)} ${first.unit} × ${reps.joinToString(", ")}" else "${reps.joinToString(", ")} reps", first.warmup)
+        open = null
+    }
+    lines.filter { it.parsed }.forEach { line ->
+        val before = open
+        when {
+            line.reps.isEmpty() -> {
+                close()
+                out += SetGroup(line.label, line.warmup)
+            }
+            before != null && before.first.weight == line.weight && before.first.unit == line.unit && before.first.warmup == line.warmup ->
+                open = before.first to before.second + line.reps
+            else -> {
+                close()
+                open = line to line.reps
+            }
+        }
+    }
+    close()
+    return out
 }
 
 @Composable
@@ -1132,52 +1174,71 @@ private fun HistorySheet(name: String, viewModel: WorkoutsViewModel, today: Loca
     val info = remember(name, revision) { viewModel.exerciseInfo(name) }
     var linking by remember { mutableStateOf(false) }
     Sheet(onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(name, style = Not.type.title, modifier = Modifier.padding(top = 4.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(name, style = Not.type.title, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
             if (linking) {
                 LinkPicker(name, info, viewModel, onDone = { linking = false })
                 return@Column
             }
-            if (info != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(otherName(info, name) ?: info.nameEn, style = Not.type.body, color = colors.inkMuted, modifier = Modifier.weight(1f))
-                        Button("Change", { linking = true }, kind = ButtonKind.Quiet)
-                    }
-                    Text(
-                        listOf(info.muscles.joinToString(", "), info.secondaryMuscles.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "also "), info.equipment.joinToString(", "))
-                            .filter { !it.isNullOrEmpty() }.joinToString(" · "),
-                        style = Not.type.caption,
-                        color = colors.ink,
-                    )
-                    Text("wger.de${if (info.author.isEmpty()) "" else " · ${info.author}"} · ${info.license}", style = Not.type.caption, color = colors.inkFaint)
-                }
-            } else {
-                Button("Link to an exercise", { linking = true }, kind = ButtonKind.Quiet, icon = R.drawable.ic_search)
-            }
             if (logs.isEmpty()) {
-                Text("Nothing logged yet.", style = Not.type.body, color = colors.inkMuted)
-                return@Column
-            }
-            val cardio = logs.all { it.topWeight == null } && logs.any { it.distance > 0 }
-            ProgressChart(logs, Modifier.fillMaxWidth())
-            if (cardio) {
-                Text("Longest ${formatWeight(logs.maxOf { it.distance } / 1000)} km · ${logs.size} sessions", style = Not.type.caption, color = colors.inkMuted)
+                Text("Nothing logged yet.", style = Not.type.body, color = colors.inkMuted, modifier = Modifier.padding(horizontal = 6.dp))
             } else {
-                logs.mapNotNull { it.topWeight }.maxOrNull()?.let { best ->
-                    Text("Best ${formatWeight(best)} kg · ${logs.size} sessions", style = Not.type.caption, color = colors.inkMuted)
+                ProgressChart(logs, today, Modifier.fillMaxWidth())
+                Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sessions", style = Not.type.label, color = colors.inkMuted)
+                    Text(logs.size.toString(), style = Not.type.label, color = colors.inkFaint)
                 }
+                logs.forEach { SessionCard(it, today) }
             }
-            Divider()
-            logs.forEach { log ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(dayLabel(log.date, today, long = true), style = Not.type.label, color = colors.ink)
-                    log.lines.forEach { line ->
-                        Text(line.note?.let { "${line.label} — $it" } ?: line.label, style = Not.type.body, color = if (line.parsed && !line.warmup) colors.ink else colors.inkMuted)
-                    }
-                }
+            ExerciseInfo(name, info, onLink = { linking = true })
+        }
+    }
+}
+
+/** A past session of one exercise: when, and its sets grouped by weight. */
+@Composable
+private fun SessionCard(log: ExerciseLog, today: LocalDate) {
+    val colors = Not.colors
+    Column(
+        Modifier.fillMaxWidth().clay(colors.clay.well, RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(dayLabel(log.date, today, long = true), style = Not.type.caption, color = colors.inkMuted, modifier = Modifier.weight(1f))
+            if (log.setCount > 0u) Text(if (log.setCount == 1u) "1 set" else "${log.setCount} sets", style = Not.type.caption, color = colors.inkFaint)
+        }
+        setGroups(log.lines).forEach { group ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(group.label, style = Not.type.bodyStrong, color = if (group.warmup) colors.inkMuted else colors.ink)
+                // Cardio's label says so itself.
+                if (group.warmup && !group.label.startsWith("Warm-up")) Text("Warm-up", style = Not.type.caption, color = colors.inkFaint)
             }
         }
+        log.lines.mapNotNull { if (it.parsed) it.note else it.label }.forEach {
+            Text(it, style = Not.type.caption.merge(fontStyle = FontStyle.Italic), color = colors.inkMuted)
+        }
+    }
+}
+
+/** Which exercise of wger's this is, with its muscles and credit; or the way to say so. */
+@Composable
+private fun ExerciseInfo(name: String, info: CatalogExercise?, onLink: () -> Unit) {
+    val colors = Not.colors
+    if (info == null) {
+        Button("Link to an exercise", onLink, kind = ButtonKind.Quiet, icon = R.drawable.ic_search)
+        return
+    }
+    Row(Modifier.padding(start = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(otherName(info, name) ?: info.nameEn, style = Not.type.label, color = colors.ink)
+            Text(
+                listOf(info.muscles + info.secondaryMuscles, info.equipment).filter { it.isNotEmpty() }.joinToString(" · ") { it.joinToString(", ") },
+                style = Not.type.caption,
+                color = colors.inkMuted,
+            )
+            Text(listOf("wger.de", info.author, info.license).filter { it.isNotEmpty() }.distinct().joinToString(" · "), style = Not.type.caption, color = colors.inkFaint)
+        }
+        Button("Change", onLink, kind = ButtonKind.Quiet)
     }
 }
 
