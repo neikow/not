@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -75,7 +76,7 @@ class TaskEditingTest {
 
     @Test
     fun processingTheInboxGoesBackAChoiceAtATime() {
-        store.addTask(INBOX_ID, "Second", today())
+        val second = store.addTask(INBOX_ID, "Second", today())
         val first = store.addTask(INBOX_ID, "First", today())
         showApp()
         waitFor("Process")
@@ -100,11 +101,22 @@ class TaskEditingTest {
         assertEquals("First", store.taskById(first).title)
         assertEquals(listOf("First", "Second"), inbox())
         assertTrue("back at the start", !shows("Undo"))
-        compose.onNodeWithText("Done").performClick()
+        // The card's check, over the same one in the list.
+        compose.onAllNodesWithContentDescription("First").onLast().performClick()
         waitFor("2 of 2")
         compose.waitForIdle()
+        assertNotNull(store.taskById(first).completedAt)
+        // Leaving the picker without a day stays on the task.
+        compose.onNodeWithText("Pick a day…").performClick()
+        waitFor("No date")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntil(5_000) { !shows("No date") }
+        assertTrue(shows("2 of 2"))
+        compose.onNodeWithText("Pick a day…").performClick()
+        waitFor("Someday")
         compose.onNodeWithText("Someday").performClick()
         waitFor("All sorted")
+        assertTrue(store.taskById(second).someday)
     }
 
     // ---- Undo ----

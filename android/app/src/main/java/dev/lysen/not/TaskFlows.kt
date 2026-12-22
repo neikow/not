@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.lysen.not.core.Snooze
 import dev.lysen.not.core.TaskItem
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
@@ -39,12 +39,14 @@ import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
-import dev.lysen.not.ui.Tile
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+
+/** The room a quiet [Button] keeps beside its words. */
+private val QUIET_INSET = 18.dp
 
 /** What was done with a task of the Inbox: left where it is, or not, and whether that changed anything. */
 private data class Choice(val skipped: Boolean, val changed: Boolean)
@@ -60,6 +62,7 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
     val queue = remember { viewModel.viewTasks(INBOX_ID) }
     var at by remember { mutableIntStateOf(0) }
     var tagging by remember { mutableStateOf(false) }
+    var scheduling by remember { mutableStateOf(false) }
     // The choices made, to go back through.
     var made by remember { mutableStateOf(emptyList<Choice>()) }
     var edits by remember { mutableStateOf(viewModel.edits()) }
@@ -77,9 +80,9 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
         made = made.dropLast(1)
         at--
     }
-    val backButton: @Composable () -> Unit = {
+    val backButton: @Composable (Modifier) -> Unit = { modifier ->
         made.lastOrNull()?.let {
-            Button(if (it.changed) "Undo" else "Back", ::back, kind = ButtonKind.Quiet, icon = R.drawable.ic_undo)
+            Button(if (it.changed) "Undo" else "Back", ::back, modifier, kind = ButtonKind.Quiet, icon = R.drawable.ic_undo)
         }
     }
     Sheet(onDismiss) { close ->
@@ -91,26 +94,34 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Process Inbox", style = Not.type.title, modifier = Modifier.weight(1f))
-                    backButton()
+                    backButton(Modifier.offset(x = QUIET_INSET))
                 }
                 // The last task stays while this page fades out.
                 val shown = at.coerceAtMost(queue.lastIndex)
                 InboxProgress(shown, queue.size)
-                AnimatedContent(shown, label = "inbox task") { index -> InboxTask(queue[index]) }
+                AnimatedContent(shown, label = "inbox task") { index ->
+                    val task = queue[index]
+                    // A task on its way out is no longer the one to act on.
+                    InboxTask(task, onDone = { if (index == at) choose { viewModel.toggle(task) } })
+                }
                 val task = queue[shown]
-                TileGrid(
-                    listOf(
-                        { m -> Tile("Today", R.drawable.ic_today, { choose { viewModel.moveToToday(listOf(task)) } }, m) },
-                        { m -> Tile("Tomorrow", R.drawable.ic_calendar, { choose { viewModel.snooze(listOf(task), Snooze.TOMORROW) } }, m) },
-                        { m -> Tile("Weekend", R.drawable.ic_calendar, { choose { viewModel.snooze(listOf(task), Snooze.WEEKEND) } }, m) },
-                        { m -> Tile("Someday", R.drawable.ic_someday, { choose { viewModel.setSomeday(task) } }, m) },
-                        { m -> Tile("Tag…", R.drawable.ic_tag, { tagging = true }, m) },
-                        { m -> Tile("Done", R.drawable.ic_check, { choose { viewModel.toggle(task) } }, m) },
-                        { m -> Tile("Delete", R.drawable.ic_delete, { choose { viewModel.delete(task) } }, m, danger = true) },
-                        { m -> Tile("Skip", R.drawable.ic_arrow_forward, { choose(skip = true) {} }, m) },
-                    ),
-                    Modifier.padding(top = 16.dp),
+                InboxDays(
+                    onToday = { choose { viewModel.moveToToday(listOf(task)) } },
+                    onPick = { scheduling = true },
+                    Modifier.padding(top = 16.dp, bottom = 12.dp),
                 )
+                Row(Modifier.fillMaxWidth()) {
+                    val muted = Not.colors.inkMuted
+                    // Their words, not their touch areas, line up with the card.
+                    Row(Modifier.weight(1f).offset(x = -QUIET_INSET)) {
+                        Button("Tag", { tagging = true }, kind = ButtonKind.Quiet, icon = R.drawable.ic_tag, ink = muted)
+                        Button("Delete", { choose { viewModel.delete(task) } }, kind = ButtonKind.Quiet, icon = R.drawable.ic_delete, ink = Not.colors.danger)
+                    }
+                    Button("Skip", { choose(skip = true) {} }, Modifier.offset(x = QUIET_INSET), kind = ButtonKind.Quiet, icon = R.drawable.ic_arrow_forward, ink = muted, iconLast = true)
+                }
+                if (scheduling) {
+                    ScheduleDialog(task, viewModel, save = { choose(change = it) }, onDismiss = { scheduling = false })
+                }
                 if (tagging) {
                     TagsDialog(task.tags, state, onSave = {
                         choose { viewModel.setTags(task.id, it) }
@@ -121,10 +132,10 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
     }
 }
 
-/** How far along: a bar that fills, and the same in words. */
+/** How far along: a bar of what is behind, and in words the task it's at. */
 @Composable
 private fun InboxProgress(at: Int, count: Int) {
-    val filled by animateFloatAsState((at + 1f) / count, label = "inbox progress")
+    val filled by animateFloatAsState(at.toFloat() / count, label = "inbox progress")
     Row(Modifier.padding(top = 4.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(Not.colors.accentSoft)) {
             Box(Modifier.fillMaxWidth(filled).height(6.dp).clip(CircleShape).background(Not.colors.accent))
@@ -133,37 +144,49 @@ private fun InboxProgress(at: Int, count: Int) {
     }
 }
 
+/** The task to sort, with its check as in the lists. */
 @Composable
-private fun InboxTask(task: TaskItem) {
-    Column(
+private fun InboxTask(task: TaskItem, onDone: () -> Unit) {
+    Row(
         Modifier
             .fillMaxWidth()
             .clay(Not.colors.clay.well, RoundedCornerShape(20.dp))
-            .heightIn(min = 96.dp)
-            .padding(18.dp),
+            .heightIn(min = 84.dp)
+            .padding(start = 6.dp, end = 18.dp, top = 14.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(task.title, style = Not.type.title)
-        TaskMeta(task, done = false)
-        task.notes.lineSequence().firstOrNull { it.isNotBlank() }?.let {
-            Text(it, style = Not.type.body, color = Not.colors.inkMuted, maxLines = 3, modifier = Modifier.padding(top = 6.dp))
+        RoundCheck(false, onDone, ring = Not.colors.priority(task.priority), contentDescription = checkLabel(task))
+        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+            Text(task.title, style = Not.type.title)
+            TaskMeta(task, done = false)
+            task.notes.lineSequence().firstOrNull { it.isNotBlank() }?.let {
+                Text(it, style = Not.type.body, color = Not.colors.inkMuted, maxLines = 3, modifier = Modifier.padding(top = 6.dp))
+            }
         }
     }
 }
 
-/** Equal tiles, always in the same places: four a row, or two with large text. */
+/** The question itself, today or another day: side by side, or stacked with large text. */
 @Composable
-private fun TileGrid(tiles: List<@Composable (Modifier) -> Unit>, modifier: Modifier = Modifier) {
-    val perRow = if (LocalDensity.current.fontScale > 1.2f) 2 else 4
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        tiles.chunked(perRow).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { it(Modifier.weight(1f)) } }
+private fun InboxDays(onToday: () -> Unit, onPick: () -> Unit, modifier: Modifier = Modifier) {
+    val today: @Composable (Modifier) -> Unit = { Button("Today", onToday, it.height(56.dp), icon = R.drawable.ic_today) }
+    val pick: @Composable (Modifier) -> Unit = { Button("Pick a day…", onPick, it.height(56.dp), kind = ButtonKind.Secondary, icon = R.drawable.ic_calendar) }
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            today(Modifier.fillMaxWidth())
+            pick(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            today(Modifier.weight(1f))
+            pick(Modifier.weight(1f))
         }
     }
 }
 
 /** The end of the Inbox, which says so when tasks were left in it. */
 @Composable
-private fun InboxSorted(skipped: Int, backButton: @Composable () -> Unit, close: () -> Unit) {
+private fun InboxSorted(skipped: Int, backButton: @Composable (Modifier) -> Unit, close: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         EmptyState(
             R.drawable.ic_inbox,
@@ -176,7 +199,7 @@ private fun InboxSorted(skipped: Int, backButton: @Composable () -> Unit, close:
             top = 20.dp,
         )
         Row(Modifier.padding(top = 28.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            backButton()
+            backButton(Modifier)
             Button("Close", close)
         }
     }

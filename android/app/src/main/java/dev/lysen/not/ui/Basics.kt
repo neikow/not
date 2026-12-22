@@ -178,6 +178,10 @@ fun Button(
     kind: ButtonKind = ButtonKind.Primary,
     icon: Int? = null,
     enabled: Boolean = true,
+    /** Its words and icon in another colour than its kind's. */
+    ink: Color? = null,
+    /** The icon after the words, for one that points onward. */
+    iconLast: Boolean = false,
 ) {
     val colors = Not.colors
     val (clay, fg) = when (kind) {
@@ -202,28 +206,10 @@ fun Button(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (enabled) fg else colors.inkFaint
-        if (icon != null) Icon(icon, null, tint = tint, size = 18.dp)
+        val tint = if (enabled) ink ?: fg else colors.inkFaint
+        if (icon != null && !iconLast) Icon(icon, null, tint = tint, size = 18.dp)
         Text(text, style = Not.type.label, color = tint, maxLines = 1)
-    }
-}
-
-/** A choice among equals: its icon over its name, as wide as its place in a grid. */
-@Composable
-fun Tile(text: String, icon: Int, onClick: () -> Unit, modifier: Modifier = Modifier, danger: Boolean = false) {
-    val colors = Not.colors
-    androidx.compose.foundation.layout.Column(
-        modifier
-            .defaultMinSize(minHeight = 68.dp)
-            .pressable(onClick)
-            .clay(if (danger) colors.clay.danger else colors.clay.raised, RoundedCornerShape(20.dp), ButtonDepth)
-            .padding(horizontal = 4.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-    ) {
-        val tint = if (danger) colors.danger else colors.ink
-        Icon(icon, null, tint = tint, size = 20.dp)
-        Text(text, style = Not.type.label, color = tint, maxLines = 1)
+        if (icon != null && iconLast) Icon(icon, null, tint = tint, size = 18.dp)
     }
 }
 

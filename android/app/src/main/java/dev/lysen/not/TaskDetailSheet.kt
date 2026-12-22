@@ -253,9 +253,12 @@ private fun ParentPill(task: TaskItem, state: UiState, viewModel: TasksViewModel
     }
 }
 
-/** The start: a day and maybe a time. Picking them keeps the deadline and the repeat. */
+/**
+ * The start: a day and maybe a time. Picking them keeps the deadline and the repeat. What is set goes
+ * through [save], for a caller that has more to do then.
+ */
 @Composable
-private fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss: () -> Unit) {
+internal fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, save: (() -> Unit) -> Unit = { it() }, onDismiss: () -> Unit) {
     DateDialog(
         title = "When",
         placeholder = "fri 9am, every last fri, in 2 hours…",
@@ -271,8 +274,8 @@ private fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss:
             }
         },
         canClear = task.start != null || task.someday || task.deadline != null,
-        onWords = { words, dismissed -> viewModel.setSchedule(task.id, words, dismissed) },
-        onPick = { day, time -> viewModel.setStart(task, day.toString(), time) },
+        onWords = { words, dismissed -> save { viewModel.setSchedule(task.id, words, dismissed) } },
+        onPick = { day, time -> save { viewModel.setStart(task, day.toString(), time) } },
         onDismiss = onDismiss,
     )
 }
