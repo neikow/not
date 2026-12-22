@@ -13,6 +13,19 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.5.0",
+        highlights: &[
+            "The web companion does what the apps do: write notes, make and edit habits and smart lists, start workouts and log sets.",
+            "Android: settings are tidier, and Sync shows live how it's doing. Adding a device tells you when it has joined.",
+            "Android: a new note toolbar that follows what you're writing, and the title moves into the header as you scroll.",
+            "Android: pinning a workout shows how it will look, and can name it or replace another pin.",
+            "Android: a new workout closed untouched is deleted, with Undo.",
+            "Android: clearer exercise stats, and last time's sets in full with a Copy button.",
+            "Android: a simpler trash, grouped by day, and a new app icon.",
+            "Fixed on Android: typing right under a note's title changed the title.",
+        ],
+    },
+    Release {
         version: "0.4.1",
         highlights: &[
             "The web companion has a new look to match the app, and tasks can be edited there: dates, repeats, tags, notes and subtasks, with Undo after deleting.",
