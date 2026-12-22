@@ -467,11 +467,15 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
         let at = html.find(&format!(r#">{title}</a>"#)).expect(title);
         let start = html[..at].rfind("<li").unwrap();
         let end = at + html[at..].find("</li>").unwrap();
-        html[start..end].to_owned()
+        // The colours of dates aside.
+        html[start..end].replace(r#"<span class="now">Today 7:00</span>"#, "Today 7:00")
     };
-    assert!(row("Bins").contains("Today 7:00 · #home") && row("Bins").contains(r#"class=" p1""#));
+    assert!(
+        row("Bins").contains(r#"<span class="meta">Today 7:00</span>"#)
+            && row("Bins").contains(r#"class=" p1""#)
+    );
     let due = format!(
-        "Due {} · #home",
+        r#"<span class="meta">Due {}</span>"#,
         not_core::due_label(today.add_days(3), None, today)
     );
     assert!(
@@ -479,7 +483,11 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
         "{}",
         row("Tax")
     );
-    assert!(row("Party").contains("1/2 · #home"), "{}", row("Party"));
+    assert!(
+        row("Party").contains(r#"<span class="meta">1/2</span>"#),
+        "{}",
+        row("Party")
+    );
     assert!(
         row("Party").contains(r#"<span class="meta">Bring cake</span>"#),
         "the first line of the notes"
@@ -490,10 +498,13 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
     assert!(row("Old").contains("Reopen Old"));
 
     let (_, _, html) = send(&state, get("/l/someday", Some(&cookie))).await;
-    assert!(html.contains(">Paint<") && html.contains("Someday"), "{html}");
+    assert!(
+        html.contains(">Paint<") && html.contains("<h1>Someday</h1>"),
+        "{html}"
+    );
 
     let (_, _, html) = send(&state, get("/l/%23empty", Some(&cookie))).await;
-    assert!(html.contains("Nothing here."));
+    assert!(html.contains("Nothing here<"));
     let (status, _, _) = send(&state, get("/l/no-such-view", Some(&cookie))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -530,9 +541,13 @@ async fn notes_list_by_folder_and_render_as_escaped_markdown() {
         "notes outside folders first"
     );
     assert!(html[trips_at..].contains("Lisbon &lt;3"));
-    assert!(html.contains("📌 Shopping"), "pinned");
+    assert_eq!(
+        html.matches("<strong><svg").count(),
+        1,
+        "the pinned one has its pin"
+    );
     assert!(
-        html.contains("<span>milk<br>☐ eggs &lt;b&gt;</span>"),
+        html.contains("<p>milk<br>☐ eggs &lt;b&gt;</p>"),
         "previews keep their lines, two of them, escaped: {html}"
     );
     assert!(html.contains("Untitled"), "an empty note");
@@ -548,7 +563,7 @@ async fn notes_list_by_folder_and_render_as_escaped_markdown() {
     for part in [
         "<h1>Lisbon &lt;3</h1>",
         "<p>Some &lt;script&gt;alert(1)&lt;/script&gt; text</p>",
-        "<br><h2>Do</h2><ul><li>tram 28</li><li>pastéis</li><li>☑ book</li></ul><h3>Eat</h3>",
+        "<br><h2>Do</h2><ul><li>tram 28</li><li>pastéis</li><li class=\"todo\">☑ book</li></ul><h3>Eat</h3>",
         &format!(r#"<p>after list</p><img src="/img/{image}" alt="" loading="lazy"><p>end</p>"#),
     ] {
         assert!(article.contains(part), "{part}\nin\n{article}");
@@ -665,7 +680,7 @@ async fn the_web_has_habits_workouts_search_and_upcoming_by_day() {
         assert!(html.contains(link), "{link}");
     }
     assert!(
-        html.contains(r#"<a href="/l/%23home">#home</a>"#),
+        html.contains(r#"<a href="/l/%23home">"#) && html.contains("<span>home</span>"),
         "tags with open tasks are lists too"
     );
     let (_, _, html) = send(&state, get("/l/%23home", Some(&cookie))).await;
@@ -1037,5 +1052,87 @@ async fn task_pages_are_the_owners_and_lead_only_to_our_own() {
         let body = form(&[("back", bad)]);
         let (_, location, _) = send(&state, post(&format!("/t/{id}/out"), &body, Some(&cookie))).await;
         assert_eq!(location.as_deref(), Some("/"), "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_choices_on_a_tasks_page_can_all_be_saved() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let id = phone.add_task("inbox", "Dentist", day()).unwrap();
+    phone.set_tags(&id, &["health".into()]).unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+    let page = format!("/t/{id}");
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(
+        html.contains(r##"data-tag="#health""##),
+        "tags in use are offered"
+    );
+
+    let choices: Vec<String> = html
+        .split("data-set=\"")
+        .skip(1)
+        .map(|b| b.split("\">").next().unwrap().replace("\" data-value=\"", "="))
+        .collect();
+    assert!(choices.iter().any(|c| c == "repeat=Weekly"), "{choices:?}");
+    for choice in &choices {
+        let (field, value) = choice.split_once('=').unwrap();
+        let (_, _, html) = send(&state, get(&page, c)).await;
+        let (status, _, answer) = send(&state, post(&page, &edited(&html, &[(field, value)]), c)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{choice}: {answer}");
+        client.sync(&phone).await.unwrap();
+        let t = phone.task_by_id(&id).unwrap();
+        let stored = match field {
+            "start" => t.start.unwrap_or_default(),
+            "deadline" => t.deadline.unwrap_or_default(),
+            _ => t.repeat.map_or_else(String::new, |r| {
+                not_core::Repeat::parse_rrule(&r).unwrap().label()
+            }),
+        };
+        assert_eq!(stored, value, "{field}");
+    }
+
+    // A title pasted over several lines stays one.
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    send(
+        &state,
+        post(&page, &edited(&html, &[("title", "Dentist\r\nat 9")]), c),
+    )
+    .await;
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&id).unwrap().title, "Dentist at 9");
+}
+
+#[tokio::test]
+async fn pages_find_their_style_script_and_fonts() {
+    let (state, base) = start().await;
+    let (_, _, cookie) = phone_and_browser(&state, &base).await;
+    let (_, _, html) = send(&state, get("/l/today", Some(&cookie))).await;
+    assert!(
+        html.contains("/app.js?") && html.contains("/style.css?"),
+        "addressed by version"
+    );
+    let (_, _, login) = send(&state, get("/login", None)).await;
+    assert!(login.contains("/style.css?") && !login.contains("/app.js"));
+    for (path, kind) in [
+        ("/style.css", "text/css; charset=utf-8"),
+        ("/app.js", "text/javascript; charset=utf-8"),
+        ("/icon.svg", "image/svg+xml"),
+        ("/dm-sans.woff2", "font/woff2"),
+        ("/dm-sans-ext.woff2", "font/woff2"),
+    ] {
+        let response = not_server::router(state.clone())
+            .oneshot(get(path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], kind);
+        assert!(
+            response.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
     }
 }

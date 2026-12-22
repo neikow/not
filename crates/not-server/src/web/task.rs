@@ -1,7 +1,7 @@
 //! A task's own page: everything about it in one form, its subtasks, and Delete (with Undo).
 
 use super::*;
-use not_core::{Repeat, Schedule, Store};
+use not_core::{Freq, Repeat, Schedule, Store};
 use serde::Serialize;
 
 pub fn routes() -> Router<AppState> {
@@ -17,6 +17,7 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Fields {
+    /// One line; line breaks typed or pasted in become spaces.
     title: String,
     /// `YYYY-MM-DD`, or empty.
     start: String,
@@ -118,8 +119,9 @@ fn task_html(
     let back = safe_back(back, "/");
     let here = task_href(&task.id, back);
     let mut body = format!(
-        r#"<main><p class="up"><a href="{}">← Back</a></p>{message}"#,
-        esc(back)
+        r#"<main><div data-live="notice">{message}</div><p class="up"><a href="{}">{}Back</a></p>"#,
+        esc(back),
+        icon("back")
     );
     let parent = task.parent_id.as_deref().and_then(|p| store.task_by_id(p).ok());
     if let Some(parent) = &parent {
@@ -133,24 +135,75 @@ fn task_html(
     let priorities: String = [("0", "None"), ("1", "Low"), ("2", "Medium"), ("3", "High")]
         .iter()
         .map(|(value, label)| {
-            let on = if typed.priority == *value { " selected" } else { "" };
-            format!(r#"<option value="{value}"{on}>{label}</option>"#)
+            let on = if typed.priority == *value { " checked" } else { "" };
+            let dot = match *value {
+                "0" => String::new(),
+                value => format!(r#"<i style="--c:var(--p{value})"></i>"#),
+            };
+            format!(r#"<label class="chip"><input type="radio" name="priority" value="{value}"{on}>{dot}{label}</label>"#)
         })
         .collect();
+    // Choices that fill in a field (the script does it, so they only show with one).
+    let set = |field: &str, value: &str, label: &str| {
+        format!(
+            r#"<button type="button" class="chip" data-set="{field}" data-value="{value}">{label}</button>"#
+        )
+    };
+    let monday = today.add_days(7 - i64::from(today.weekday()));
+    let days = set("start", &today.to_string(), "Today")
+        + &set("start", &today.add_days(1).to_string(), "Tomorrow")
+        + &set("start", &monday.to_string(), "Next week")
+        + &format!(
+            r#"<label class="chip"><input type="checkbox" name="someday"{}>Someday</label>"#,
+            if typed.someday.is_empty() { "" } else { " checked" }
+        )
+        + &set("start", "", "Clear");
+    let deadlines = set("deadline", &today.to_string(), "Today")
+        + &set("deadline", &monday.to_string(), "Next week")
+        + &set("deadline", "", "Clear");
+    let repeats: String = [Freq::Daily, Freq::Weekly, Freq::Monthly, Freq::Yearly]
+        .iter()
+        .map(|freq| Repeat::new(*freq, 1).label())
+        .map(|label| set("repeat", &label, &label))
+        .chain([set("repeat", "", "Never")])
+        .collect();
+    let mut known = store.tags().unwrap_or_default();
+    known.sort_by_key(|t| std::cmp::Reverse(t.open_count));
+    let known: String = known
+        .iter()
+        .take(8)
+        .map(|t| {
+            let tag = esc(&t.name);
+            format!(r##"<button type="button" class="chip" data-tag="#{tag}">#{tag}</button>"##)
+        })
+        .collect();
+    let done = task.completed_at.is_some();
     let _ = write!(
         body,
-        r##"<form method="post" action="/t/{id}" class="edit">
+        r##"<form method="post" action="/t/{id}" class="edit" data-live="edit">
 <input type="hidden" name="back" value="{back}"><input type="hidden" name="was" value="{was}">
-<label>Title<input name="title" value="{title}" required></label>
-<div class="pair"><label>Start<input type="date" name="start" value="{start}"></label><label>Time<input type="time" name="time" value="{time}"></label></div>
-<div class="pair"><label>Deadline<input type="date" name="deadline" value="{deadline}"></label><label>Priority<select name="priority">{priorities}</select></label></div>
-<label>Repeat<input name="repeat" value="{repeat}" placeholder="every mon, every 2 weeks, every month after done"></label>
-<label class="tick"><input type="checkbox" name="someday"{someday}> Someday, without a date</label>
-<label>Tags<input name="tags" value="{tags}" placeholder="#home #errands" autocapitalize="none"></label>
-<label>Notes<textarea name="notes" rows="6">
-{notes}</textarea></label>
-<button>Save</button>
-</form>"##,
+<div class="head"><button form="tick" class="check p{level}{on}" aria-label="{tick}"></button><textarea name="title" rows="1" aria-label="Title" required>
+{title}</textarea></div>
+<div class="group">
+<div class="row"><span class="name">Start</span><div class="fields"><input type="date" name="start" value="{start}" aria-label="Start date"><input type="time" name="time" value="{time}" aria-label="Time"></div><div class="chips">{days}</div></div>
+<div class="row"><span class="name">Deadline</span><div class="fields"><input type="date" name="deadline" value="{deadline}" aria-label="Deadline"></div><div class="chips">{deadlines}</div></div>
+<div class="row"><span class="name">Repeat</span><div class="fields"><input name="repeat" value="{repeat}" placeholder="Never, or “every 2 weeks”" aria-label="Repeat" autocomplete="off"></div><div class="chips">{repeats}</div></div>
+<fieldset class="row"><legend class="hide">Priority</legend><span class="name" aria-hidden="true">Priority</span><div class="chips">{priorities}</div></fieldset>
+<div class="row"><span class="name">Tags</span><div class="fields"><input name="tags" value="{tags}" placeholder="#home #errands" aria-label="Tags" autocapitalize="none" autocomplete="off"></div><div class="chips">{known}</div></div>
+<div class="row"><span class="name">Notes</span><div class="fields"><textarea name="notes" class="notes" rows="4" aria-label="Notes">
+{notes}</textarea></div></div>
+</div>
+<div class="bar"><button>Save</button></div>
+</form>
+<form method="post" action="/t/{id}/toggle" id="tick" data-quick><input type="hidden" name="back" value="{here}"></form>"##,
+        here = esc(&here),
+        level = task.priority,
+        on = if done { " on" } else { "" },
+        tick = if done {
+            "Reopen this task"
+        } else {
+            "Complete this task"
+        },
         back = esc(back),
         was = esc(&serde_json::to_string(was).unwrap_or_default()),
         title = esc(&typed.title),
@@ -158,14 +211,13 @@ fn task_html(
         time = esc(&typed.time),
         deadline = esc(&typed.deadline),
         repeat = esc(&typed.repeat),
-        someday = if typed.someday.is_empty() { "" } else { " checked" },
         tags = esc(&typed.tags),
         notes = esc(&typed.notes),
     );
 
     let mut rows = Vec::new();
     subtask_rows(store, &task.id, 0, task.completed_at.is_some(), &mut rows);
-    body.push_str("<h2>Subtasks</h2>");
+    body.push_str(r#"<h2>Subtasks</h2><div data-live="subtasks">"#);
     if !rows.is_empty() {
         body.push_str(&task_rows(
             today,
@@ -173,13 +225,15 @@ fn task_html(
             |t| format!("/t/{}/toggle", esc(&t.id)),
             &here,
             Access::Owner,
+            "",
         ));
     }
     let _ = write!(
         body,
-        r#"<form method="post" action="/t/{id}/add" class="add"><input type="hidden" name="back" value="{back}"><input name="text" placeholder="New subtask" aria-label="New subtask" required><button aria-label="Add">+</button></form>
+        r#"<form method="post" action="/t/{id}/add" class="add" data-quick><input type="hidden" name="back" value="{back}"><input name="text" placeholder="New subtask" aria-label="New subtask" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{plus}</button></form></div>
 <form method="post" action="/t/{id}/out" id="out"><input type="hidden" name="back" value="{here}"></form>
 <form method="post" action="/t/{id}/delete" class="delete"><input type="hidden" name="back" value="{after}"><button class="quiet danger">Delete task</button></form></main>"#,
+        plus = icon("plus"),
         back = esc(back),
         here = esc(&here),
         // This page is gone after that: up to the task it was under, or back to the list.
@@ -187,7 +241,11 @@ fn task_html(
             .as_ref()
             .map_or_else(|| back.to_owned(), |p| task_href(&p.id, back))),
     );
-    page(&task.title, Some(&sections("tasks")), &body)
+    let place = Place {
+        section: "tasks",
+        ..Place::default()
+    };
+    owner_page(store, today, &place, &task.title, &body)
 }
 
 /// All the subtasks under `id`, at any depth, in order.
@@ -225,6 +283,7 @@ async fn save_task(
     let was: Fields = serde_json::from_str(&form.was).unwrap_or_else(|_| now.clone());
     let mut typed = form.fields;
     typed.notes = lf(&typed.notes);
+    typed.title = typed.title.lines().map(str::trim).collect::<Vec<_>>().join(" ");
 
     // Nothing is written unless all of it can be; what was typed stays in the form.
     let refuse = |message: &str, was: &Fields| {
@@ -484,7 +543,7 @@ pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
         return String::new();
     };
     format!(
-        r#"<form method="post" action="/t/{}/restore" class="undo" role="status"><span>“{}” deleted</span><input type="hidden" name="back" value="{}"><button class="quiet">Undo</button></form>"#,
+        r#"<form method="post" action="/t/{}/restore" class="toast" role="status" data-quick><span>“{}” deleted</span><input type="hidden" name="back" value="{}"><button class="quiet">Undo</button></form>"#,
         esc(id),
         esc(&item.title),
         esc(back)
