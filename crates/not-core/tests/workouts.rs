@@ -230,3 +230,55 @@ fn suggestions_treat_linked_names_as_one_exercise() {
     let empty = s.create_workout("2026-11-10", "").unwrap();
     assert_eq!(s.exercise_suggestions(&empty, 10).unwrap().len(), 2);
 }
+
+#[test]
+fn sets_are_logged_ticked_and_planned_from_last_time() {
+    let s = Store::open_in_memory().unwrap();
+    let old = s.create_workout("2026-11-02", "").unwrap();
+    s.add_exercise(&old, "Bench", "✓ E 18kg x 10\n✓ 24kg x 10 x 2\nfelt strong")
+        .unwrap();
+    let id = s.create_workout("2026-11-09", "").unwrap();
+    let bench = s.add_exercise(&id, "bench", "").unwrap();
+    assert_eq!(s.workout_of(&bench).unwrap(), id);
+    let now = || {
+        let e = s.workout(&id).unwrap().exercises.remove(0);
+        (e.sets, e.done)
+    };
+
+    s.plan_like_last_time(&bench).unwrap();
+    let plan = "E 18kg x 10\n24kg x 10\n24kg x 10\nfelt strong";
+    assert_eq!(now(), (plan.to_owned(), false));
+    s.plan_like_last_time(&bench).unwrap();
+    assert_eq!(now().0, plan, "only fills an empty one");
+
+    s.tick_set(&bench, 0, "E 18kg x 10", true).unwrap();
+    s.tick_set(&bench, 2, "24kg x 10", true).unwrap();
+    // Said twice, a line that's gone, a note: nothing.
+    s.tick_set(&bench, 0, "E 18kg x 10", true).unwrap();
+    s.tick_set(&bench, 1, "30kg x 10", true).unwrap();
+    s.tick_set(&bench, 3, "felt strong", true).unwrap();
+    assert_eq!(
+        now(),
+        ("✓ E 18kg x 10\n24kg x 10\n✓ 24kg x 10\nfelt strong".into(), false)
+    );
+    // Found by what it says when the lines moved. The last one ticks the exercise off.
+    s.tick_set(&bench, 7, "24kg x 10", true).unwrap();
+    assert!(now().1);
+    s.tick_set(&bench, 0, "✓ E 18kg x 10", false).unwrap();
+    assert!(!now().1);
+    assert!(s.undo().unwrap());
+    assert!(now().1, "the set and the exercise are one undo step");
+
+    // Logged: one a line, done; a note stays a note.
+    s.update_exercise(&bench, "bench", "20kg x 5 x 2").unwrap();
+    s.log_sets(&bench, " 26kg x (8 + 6) \n✓ 5km 25:30\ntired ")
+        .unwrap();
+    s.log_sets(&bench, "  ").unwrap();
+    assert_eq!(
+        now().0,
+        "20kg x 5 x 2\n✓ 26kg x 8\n✓ 26kg x 6\n✓ 5km 25:30\ntired"
+    );
+    // A group splits up when one of its sets is ticked.
+    s.tick_set(&bench, 1, "20kg x 5", true).unwrap();
+    assert!(now().0.starts_with("20kg x 5\n✓ 20kg x 5\n✓ 26kg x 8"));
+}

@@ -191,7 +191,9 @@ the page shows the other version first. Folders and images are made in the apps.
 made, edited, checked in and deleted (`web/habit.rs`); timed ones are switched, now or as of a while ago,
 by the visitor's clock. A switch says which way it goes, so a stale page can't flip one back. Smart
 lists are made and edited by picking what they show or typing a filter (`web/smart.rs`, `picks.rs`), and
-deleted with undo. Workouts are read-only for now. Guests of a shared list never reach these pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
+deleted with undo. Workouts are started (empty, from a pin, or like an earlier one) and their sets logged,
+ticked and edited as text (`web/workout.rs`); the rest timer, muscle statistics and exercise catalogue are
+only in the apps. Guests of a shared list never reach these pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
 everything works without it.
 
 ## Roadmap

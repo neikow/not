@@ -8,7 +8,8 @@
 //!   read-only or edit.
 //!
 //! A task's own page is in `web/task.rs`, habits are in
-//! `web/habit.rs` and notes in `web/note.rs`; smart lists are made in `web/smart.rs`.
+//! `web/habit.rs` and notes in `web/note.rs`; smart lists are made in `web/smart.rs`, and
+//! workouts logged in `web/workout.rs`.
 //!
 //! Plain HTML forms that work without scripts. `web/app.js` makes the owner's quicker, and scripts
 //! report the browser's UTC offset, so dates typed in
@@ -37,6 +38,7 @@ mod note;
 mod smart;
 mod task;
 mod ui;
+mod workout;
 
 use task::{deleted_banner, task_href};
 use ui::{Place, empty, icon, owner_page, page};
@@ -55,7 +57,7 @@ pub fn routes() -> Router<AppState> {
         .merge(task::routes())
         .route("/search", get(search_page))
         .merge(habit::routes())
-        .route("/workouts", get(workouts_page))
+        .merge(workout::routes())
         .merge(note::routes())
         .merge(smart::routes())
         .route("/img/{id}", get(image))
@@ -391,61 +393,6 @@ async fn search_page(
             ..Place::default()
         },
         "Search",
-        &body,
-    )
-    .into_response()
-}
-
-async fn workouts_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if signed_in(&state, &headers).is_none() {
-        return Redirect::to("/login").into_response();
-    }
-    let Some(store) = state.replica(true) else {
-        return unavailable();
-    };
-    let today = today(&headers);
-    let workouts = match store.workouts() {
-        Ok(w) => w,
-        Err(e) => return core_error(e),
-    };
-    let mut body = String::from("<main><h1>Workouts</h1>");
-    if workouts.is_empty() {
-        body.push_str(&empty(
-            "workouts",
-            "No workouts yet",
-            "Log them in the app and they show up here.",
-        ));
-    }
-    body.push_str(r#"<ul class="cards">"#);
-    for w in workouts.iter().take(100) {
-        let date =
-            Date::parse(&w.date).map_or_else(|_| w.date.clone(), |d| not_core::due_label(d, None, today));
-        let title = if w.title.is_empty() { "Workout" } else { &w.title };
-        let _ = write!(
-            body,
-            r#"<li><strong>{}<span class="when">{}</span></strong><p>{}</p></li>"#,
-            esc(title),
-            esc(&date),
-            esc(&format!(
-                "{}{}",
-                w.exercise_names.join(", "),
-                match w.set_count {
-                    0 => String::new(),
-                    1 => " · 1 set".to_owned(),
-                    n => format!(" · {n} sets"),
-                }
-            )),
-        );
-    }
-    body.push_str("</ul></main>");
-    owner_page(
-        &store,
-        today,
-        &Place {
-            section: "workouts",
-            ..Place::default()
-        },
-        "Workouts",
         &body,
     )
     .into_response()

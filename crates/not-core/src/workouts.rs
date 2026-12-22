@@ -199,6 +199,88 @@ impl Store {
         })
     }
 
+    /// Adds sets just done: each of `text`'s sets on a line of its own, ticked off. Lines that don't
+    /// read as sets are added as they are.
+    pub fn log_sets(&self, id: &str, text: &str) -> Result<()> {
+        let node = self.exercise_node(id)?;
+        let added: Vec<String> = parse_sets(&expand_sets(text))
+            .iter()
+            .map(|l| {
+                if l.parsed {
+                    marked(&l.raw, true)
+                } else {
+                    l.raw.clone()
+                }
+            })
+            .collect();
+        if added.is_empty() {
+            return Ok(());
+        }
+        self.transact(|| {
+            let meta = self.workouts.get_meta(node)?;
+            let mut lines: Vec<String> = meta_str(&meta, SETS)
+                .iter()
+                .map(|s| s.trim_end().to_owned())
+                .collect();
+            lines.retain(|l| !l.is_empty());
+            lines.extend(added);
+            Ok(meta.insert(SETS, lines.join("\n"))?)
+        })
+    }
+
+    /// Ticks one set off, or back on. `index` and `raw` are its line among the exercise's sets once
+    /// split up ([`expand_sets`]); when the lines have moved since, `raw` finds it, and nothing
+    /// happens when it's gone. Ticking the last open set ticks the exercise off too, and a set back
+    /// on puts the exercise back on. One undo step.
+    pub fn tick_set(&self, id: &str, index: usize, raw: &str, done: bool) -> Result<()> {
+        let node = self.exercise_node(id)?;
+        self.transact(|| {
+            let meta = self.workouts.get_meta(node)?;
+            let mut lines = parse_sets(&expand_sets(&meta_str(&meta, SETS).unwrap_or_default()));
+            let at = match lines.get(index) {
+                Some(line) if line.raw == raw => Some(index),
+                _ => lines.iter().position(|l| l.raw == raw),
+            };
+            let Some(at) = at.filter(|&i| lines[i].parsed && lines[i].done != done) else {
+                return Ok(());
+            };
+            lines[at].raw = marked(&lines[at].raw, done);
+            lines[at].done = done;
+            let text: Vec<&str> = lines.iter().map(|l| l.raw.as_str()).collect();
+            meta.insert(SETS, text.join("\n"))?;
+            if !done {
+                meta.delete(DONE)?;
+            } else if lines.iter().filter(|l| l.parsed).all(|l| l.done) {
+                meta.insert(DONE, true)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Fills an exercise without sets with those of last time, one a line and none ticked: a plan
+    /// to go through. Nothing happens when it has some, or was never done before.
+    pub fn plan_like_last_time(&self, id: &str) -> Result<()> {
+        let workout = self.workout(&self.workout_of(id)?)?;
+        let Some(exercise) = workout.exercises.into_iter().find(|e| e.id == id) else {
+            return Err(Error::NotFound(id.to_owned()));
+        };
+        let Some(previous) = exercise.previous.filter(|_| exercise.lines.is_empty()) else {
+            return Ok(());
+        };
+        let bare: Vec<String> = previous.lines.iter().map(|l| marked(&l.raw, false)).collect();
+        self.update_exercise(id, &exercise.name, &expand_sets(&bare.join("\n")))
+    }
+
+    /// The session an exercise is in.
+    pub fn workout_of(&self, exercise: &str) -> Result<String> {
+        match self.workouts.parent(self.exercise_node(exercise)?) {
+            Some(TreeParentId::Node(workout)) if crate::projection::is_alive(&self.workouts, workout) => {
+                Ok(workout.to_string())
+            }
+            _ => Err(Error::NotFound(exercise.to_owned())),
+        }
+    }
+
     /// Ticks an exercise off for this session, or back on.
     pub fn set_exercise_done(&self, id: &str, done: bool) -> Result<()> {
         let id = self.exercise_node(id)?;
@@ -598,6 +680,12 @@ pub fn parse_sets(text: &str) -> Vec<SetLine> {
         .filter(|l| !l.is_empty())
         .map(parse_line)
         .collect()
+}
+
+/// A set line with its done mark on or off.
+fn marked(raw: &str, done: bool) -> String {
+    let bare = raw.trim().trim_start_matches(['✓', '✔']).trim_start();
+    format!("{}{bare}", if done { DONE_MARK } else { "" })
 }
 
 /// The same sets with each repeated set on a line of its own: `24kg x 10 x 3` becomes three
