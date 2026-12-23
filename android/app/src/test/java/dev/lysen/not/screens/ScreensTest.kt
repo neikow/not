@@ -195,7 +195,7 @@ class ScreensTest {
                 NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
             }
         }
-        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNode(hasClickLabel("Switch list")).performClick()
         // Tags wait behind one row, out of the way of the lists.
         compose.onNodeWithText("Tags").assertIsDisplayed()
         assertTrue("no tag rows on the first page", compose.onAllNodesWithText("errands").fetchSemanticsNodes().isEmpty())
@@ -204,7 +204,7 @@ class ScreensTest {
         compose.waitUntil(5_000) { tasks.state.value.selectedViewId == "#errands" }
         assertEquals("Buy milk", tasks.state.value.outline.open.single().task.title)
         // Back on the lists sheet, the row says which tag is shown, and Back leaves the page.
-        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNode(hasClickLabel("Switch list")).performClick()
         compose.onNodeWithText("errands").assertIsDisplayed()
         compose.onNodeWithText("Tags").performClick()
         compose.onNodeWithContentDescription("Back to lists").performClick()
@@ -223,7 +223,7 @@ class ScreensTest {
                 NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
             }
         }
-        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNode(hasClickLabel("Switch list")).performClick()
         compose.onNodeWithText("List 4").assertIsDisplayed()
         assertTrue("the rest wait", compose.onAllNodesWithText("List 5").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Show all 7").performClick()
@@ -231,7 +231,7 @@ class ScreensTest {
         compose.waitUntil(5_000) { tasks.state.value.selectedView?.title == "List 7" }
         // The list being shown is there without asking for the rest.
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNode(hasClickLabel("Switch list")).performClick()
         assertTrue(compose.onAllNodesWithText("List 6").fetchSemanticsNodes().isEmpty())
         compose.onAllNodesWithText("List 7").onLast().assertIsDisplayed()
         // The logbook opens from the header.
@@ -253,7 +253,7 @@ class ScreensTest {
                 NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {})
             }
         }
-        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNode(hasClickLabel("Switch list")).performClick()
         compose.onNodeWithContentDescription("New smart list").performClick()
         compose.waitForIdle()
         fun chipsTop() = compose.onNodeWithText("#home").getUnclippedBoundsInRoot().top

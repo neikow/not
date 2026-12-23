@@ -7,7 +7,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
@@ -63,11 +62,11 @@ class ListNamesTest {
             compose.waitForIdle()
             compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst().assertWhole()
         }
-        compose.onNodeWithContentDescription("Switch list").performClick()
+        compose.onNode(hasClickLabel("Switch list")).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Smart lists").assertIsDisplayed()
         for ((_, name) in names) {
-            // The last one is the sheet's, over the screen's title.
+            // The last one is the sheet's, over the screen's title. Nothing else names a list.
             val shown = compose.onAllNodesWithText(name, useUnmergedTree = true)
             assertEquals(name, if (name == long) 2 else 1, shown.fetchSemanticsNodes().size)
             shown.onLast().assertWhole()
