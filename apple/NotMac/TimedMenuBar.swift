@@ -74,7 +74,7 @@ extension AppModel {
     var menuBarTimed: [HabitSummary] {
         _ = timedBarVersion
         return habits.filter { summary in
-            guard let rule = summary.habit.timed, TimedBar.enabled(summary.habit.id),
+            guard !summary.onHold, let rule = summary.habit.timed, TimedBar.enabled(summary.habit.id),
                   let live = summary.timedLive(now: clock, loadedAt: habitsLoadedAt),
                   live.tracked, live.on != rule.usualOn else { return false }
             return !live.secured(now: clock)

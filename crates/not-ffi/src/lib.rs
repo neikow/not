@@ -605,6 +605,10 @@ pub struct Habit {
     pub period: HabitPeriod,
     /// Set for timed habits: `goal` is then minutes per day.
     pub timed: Option<TimedRule>,
+    /// Minutes after midnight to remind about it at, on days it's still to do. Changed with
+    /// `set_habit_reminder` only.
+    #[uniffi(default = None)]
+    pub remind_at: Option<u32>,
 }
 
 /// How a timed habit is judged and worded.
@@ -702,6 +706,12 @@ pub struct HabitSummary {
     /// that count toward the goal (on, or off for "at most" habits); `done` = goal met (for
     /// "at most": still within the allowance).
     pub timed: Option<TimedState>,
+    /// Put on hold that day: nothing is due, and the streak waits.
+    #[uniffi(default = false)]
+    pub on_hold: bool,
+    /// Still to do that day, so worth its reminder.
+    #[uniffi(default = false)]
+    pub wants_reminder: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1381,6 +1391,21 @@ impl NotStore {
 
     pub fn move_habit(&self, id: String, index: u32) -> Result<(), NotError> {
         Ok(self.store.move_habit(&id, index as usize)?)
+    }
+
+    /// Reminds about the habit at `minutes` after midnight on days it's still to do; `None` doesn't.
+    pub fn set_habit_reminder(&self, id: String, minutes: Option<u32>) -> Result<(), NotError> {
+        Ok(self.store.set_habit_reminder(&id, minutes)?)
+    }
+
+    /// Puts a habit on hold from `today`: it's never due and its streak waits.
+    pub fn hold_habit(&self, id: String, today: String) -> Result<(), NotError> {
+        Ok(self.store.hold_habit(&id, date(&today)?)?)
+    }
+
+    /// Takes a habit on hold up again as of `today`.
+    pub fn take_up_habit(&self, id: String, today: String) -> Result<(), NotError> {
+        Ok(self.store.take_up_habit(&id, date(&today)?)?)
     }
 
     /// Moves a habit within a list that shows only some of them: `shown` is that list's ids in their
@@ -2259,6 +2284,7 @@ impl From<not_core::HabitSummary> for HabitSummary {
                 days: s.habit.days,
                 period: s.habit.period.into(),
                 timed: s.habit.timed.map(Into::into),
+                remind_at: s.habit.remind_at,
             },
             count: s.count,
             progress: s.progress,
@@ -2267,6 +2293,8 @@ impl From<not_core::HabitSummary> for HabitSummary {
             streak: s.streak,
             best_streak: s.best_streak,
             week: s.week,
+            on_hold: s.on_hold,
+            wants_reminder: s.wants_reminder,
             timed: s.timed.map(|t| TimedState {
                 on: t.on,
                 since: t.since,

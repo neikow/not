@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::Result;
 
 /// Bump when the read-model tables change; a mismatch triggers a full rebuild from the docs.
-pub const READ_MODEL_VERSION: i64 = 14;
+pub const READ_MODEL_VERSION: i64 = 15;
 
 /// Local update rows per doc before they are folded into a snapshot on open.
 const COMPACT_AFTER: i64 = 200;
@@ -87,7 +87,11 @@ pub fn ensure_read_model(db: &Connection) -> Result<bool> {
             timed       INTEGER NOT NULL DEFAULT 0,
             at_most_off INTEGER NOT NULL DEFAULT 0,
             usual_on    INTEGER NOT NULL DEFAULT 0,
-            nudge       INTEGER NOT NULL DEFAULT 0
+            nudge       INTEGER NOT NULL DEFAULT 0,
+            -- Minutes after midnight, or null for no reminder.
+            remind_at   INTEGER,
+            -- Days on hold, `from/until` with commas between; no until while it still is.
+            holds       TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE habit_switch (
             habit_id TEXT NOT NULL,

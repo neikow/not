@@ -14,6 +14,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     static let digestAtKey = "remindDigestAt"
     static let habitsKey = "remindHabits"
     static let habitsAtKey = "remindHabitsAt"
+    static let habitTimesKey = "remindHabitTimes"
     static let timedKey = "remindTimed"
 
     nonisolated private static let category = "task"
@@ -22,6 +23,10 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     /// Timed habit nudges: one category per button title, since titles are fixed per category.
     nonisolated private static let timedResume = "timedResume"
     nonisolated private static let timedStop = "timedStop"
+    /// A habit's own time: check in from the notification, or switch a timed one on.
+    nonisolated private static let habitCategory = "habit"
+    nonisolated private static let habitTimed = "habitTimed"
+    nonisolated private static let checkIn = "checkIn"
     nonisolated private static let switchBack = "switchBack"
     /// macOS keeps at most 64 pending requests per app.
     private static let maxTasks = 50
@@ -40,6 +45,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
             Self.digestAtKey: 9 * 60,
             Self.habitsKey: false,
             Self.habitsAtKey: 20 * 60,
+            Self.habitTimesKey: false,
             Self.timedKey: false,
         ])
         center.delegate = self
@@ -52,6 +58,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
                 ],
                 intentIdentifiers: []
             ),
+            UNNotificationCategory(identifier: Self.habitCategory, actions: [UNNotificationAction(identifier: Self.checkIn, title: "Check In")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.habitTimed, actions: [UNNotificationAction(identifier: Self.switchBack, title: "Start")], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.timedResume, actions: [UNNotificationAction(identifier: Self.switchBack, title: "Resume")], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.timedStop, actions: [UNNotificationAction(identifier: Self.switchBack, title: "Stop")], intentIdentifiers: []),
         ])
@@ -73,11 +81,12 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         let wantsTasks = defaults.bool(forKey: Self.tasksKey)
         let wantsDigest = defaults.bool(forKey: Self.digestKey)
         let wantsHabits = defaults.bool(forKey: Self.habitsKey)
+        let wantsHabitTimes = defaults.bool(forKey: Self.habitTimesKey)
         let wantsTimed = defaults.bool(forKey: Self.timedKey)
         center.removeAllPendingNotificationRequests()
         // A stretch that ended has nothing left to say.
         if wantsTimed { clearEndedNudges(model) }
-        guard wantsTasks || wantsDigest || wantsHabits || wantsTimed else { return }
+        guard wantsTasks || wantsDigest || wantsHabits || wantsHabitTimes || wantsTimed else { return }
         guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
 
         let now = Date()
@@ -117,6 +126,9 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
                 requests.append(request("habits", content, at: at))
             }
         }
+        if wantsHabitTimes {
+            requests += habitTimes(model, now: now)
+        }
         if wantsTimed {
             requests += timedNudges(model, now: now)
         }
@@ -125,12 +137,35 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Habits with a reminder time, today and tomorrow (this runs again after every change), on days
+    /// they're still to do.
+    private func habitTimes(_ model: AppModel, now: Date) -> [UNNotificationRequest] {
+        let midnight = Calendar.current.startOfDay(for: now)
+        return [0, 1].compactMap { Calendar.current.date(byAdding: .day, value: $0, to: midnight) }.flatMap { day in
+            let name = AppModel.dayString(day)
+            return model.reminderHabits(on: name).compactMap { summary -> UNNotificationRequest? in
+                let habit = summary.habit
+                guard summary.wantsReminder, let minutes = habit.remindAt,
+                      let at = Calendar.current.date(byAdding: .minute, value: Int(minutes), to: day), at > now else { return nil }
+                let content = UNMutableNotificationContent()
+                content.title = habit.title
+                if habit.timed == nil, habit.goal > 1 || !habit.isDaily {
+                    content.body = "\(summary.progress) of \(habit.goal) \(habit.isDaily ? "today" : "this \(periodName(habit.period))")"
+                }
+                content.sound = .default
+                content.categoryIdentifier = habit.timed == nil ? Self.habitCategory : Self.habitTimed
+                content.userInfo = ["habit": habit.id, "on": true, "day": name]
+                return request("habit-\(habit.id)-\(name)", content, at: at)
+            }
+        }
+    }
+
     /// A timed habit out of its usual state, once its stretch reaches the habit's reminder delay:
     /// "Retainer paused for 30m", with a button to switch back. One per stretch (its id has the
     /// stretch's start), and only ahead of now, so nothing repeats.
     private func timedNudges(_ model: AppModel, now: Date) -> [UNNotificationRequest] {
         model.habits.compactMap { summary in
-            guard let rule = summary.habit.timed, rule.nudgeMinutes > 0, let state = summary.timed,
+            guard !summary.onHold, let rule = summary.habit.timed, rule.nudgeMinutes > 0, let state = summary.timed,
                   let since = state.since, state.on != rule.usualOn else { return nil }
             let at = Date(timeIntervalSince1970: Double(since) / 1000 + Double(rule.nudgeMinutes) * 60)
             guard at > now else { return nil }
@@ -193,9 +228,14 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         if let habit = content.userInfo["habit"] as? String {
             let on = content.userInfo["on"] as? Bool ?? true
             let switching = response.actionIdentifier == Self.switchBack
+            let checking = response.actionIdentifier == Self.checkIn
+            let day = content.userInfo["day"] as? String
             await MainActor.run {
                 if switching {
                     model?.switchHabit(habit, on: on)
+                } else if checking {
+                    // On the day it reminded about, even when answered after midnight.
+                    model?.logHabit(habit, 1, day: day)
                 } else {
                     model?.openHabit(habit)
                     NSApp.activate()
@@ -230,6 +270,7 @@ struct ReminderSettings: View {
     @AppStorage(Reminders.digestAtKey) private var digestAt = 9 * 60
     @AppStorage(Reminders.habitsKey) private var habits = false
     @AppStorage(Reminders.habitsAtKey) private var habitsAt = 20 * 60
+    @AppStorage(Reminders.habitTimesKey) private var habitTimes = false
     @AppStorage(Reminders.timedKey) private var timed = false
 
     var body: some View {
@@ -239,19 +280,20 @@ struct ReminderSettings: View {
             if digest { TimeField(label: "Summary at", minutes: $digestAt) }
             Toggle("Evening nudge for habits left", isOn: $habits)
             if habits { TimeField(label: "Nudge at", minutes: $habitsAt) }
+            Toggle("At a habit's own time, when it's still to do", isOn: $habitTimes)
             Toggle("When a timed habit is paused or running too long", isOn: $timed)
         } header: {
             Text("Reminders")
         } footer: {
-            Text("On this Mac only. The summary and the habit reminders are off by default here, since the phone sends them too. A timed habit's delay is set in its Info.")
+            Text("On this Mac only. The summary and the habit reminders are off by default here, since the phone sends them too. A habit's time, and a timed habit's delay, are set in its Info.")
                 .foregroundStyle(.secondary)
         }
-        .onChange(of: [tasks, digest, habits, timed]) { model.reminders.reschedule() }
+        .onChange(of: [tasks, digest, habits, habitTimes, timed]) { model.reminders.reschedule() }
         .onChange(of: [digestAt, habitsAt]) { model.reminders.reschedule() }
     }
 }
 
-private struct TimeField: View {
+struct TimeField: View {
     let label: String
     @Binding var minutes: Int
 

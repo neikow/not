@@ -515,3 +515,21 @@ fn deleting_a_timed_habit_and_undoing_keeps_its_history() {
         HOUR
     );
 }
+
+#[test]
+fn a_timed_habit_is_reminded_about_while_off_and_waits_on_hold() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_timed_habit("Retainer", 120, EVERY_DAY, WEAR).unwrap();
+    // Not put on yet today: within the allowance, but worth the reminder.
+    let fresh = summary(&s, "2026-11-08", "2026-11-08 08:00");
+    assert!(fresh.done && fresh.wants_reminder);
+    switch(&s, &id, true, "2026-11-08 09:00");
+    assert!(!summary(&s, "2026-11-08", "2026-11-08 10:00").wants_reminder);
+    assert_eq!(summary(&s, "2026-11-08", "2026-11-08 23:00").streak, 1);
+
+    s.hold_habit(&id, Date::parse("2026-11-09").unwrap()).unwrap();
+    switch(&s, &id, false, "2026-11-09 08:00");
+    let held = summary(&s, "2026-11-20", "2026-11-20 12:00");
+    assert!(held.on_hold && !held.due && !held.wants_reminder);
+    assert_eq!(held.streak, 1, "days off on hold don't break it");
+}

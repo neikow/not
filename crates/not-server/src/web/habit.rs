@@ -12,6 +12,7 @@ pub fn routes() -> Router<AppState> {
         .route("/h/{habit}", get(habit_page).post(save_habit))
         .route("/h/{habit}/toggle", post(toggle_habit))
         .route("/h/{habit}/switch", post(switch_habit))
+        .route("/h/{habit}/hold", post(hold_habit))
         .route("/h/{habit}/delete", post(delete_habit))
         .route("/h/{habit}/restore", post(restore_habit))
 }
@@ -98,7 +99,11 @@ fn habit_row(store: &Store, h: &HabitSummary, today: Date, clock: Clock) -> Stri
     let habit = &h.habit;
     let mut meta = Vec::new();
     let check = if let (Some(rule), Some(timed)) = (&habit.timed, &h.timed) {
-        meta.push(status(rule, timed, habit.goal, clock));
+        meta.push(if h.on_hold {
+            "On hold".to_owned()
+        } else {
+            status(rule, timed, habit.goal, clock)
+        });
         let label = switch_label(rule, timed);
         format!(
             r#"<form method="post" action="{}/switch" data-quick><input type="hidden" name="back" value="/habits"><input type="hidden" name="on" value="{}"><input type="hidden" name="ago" value="0"><button class="switch{}" aria-label="{label} {}">{}</button></form>"#,
@@ -124,7 +129,9 @@ fn habit_row(store: &Store, h: &HabitSummary, today: Date, clock: Clock) -> Stri
         if habit.goal > 1 || habit.period != Period::Day {
             meta.push(format!("{} of {} {period}", h.progress, habit.goal));
         }
-        if !h.due && !h.done {
+        if h.on_hold {
+            meta.push("On hold".to_owned());
+        } else if !h.due && !h.done {
             meta.push("Not due".to_owned());
         }
         format!(
@@ -439,6 +446,8 @@ struct Fields {
     /// "on" or "off".
     usual: String,
     nudge: String,
+    /// `HH:MM` to remind about it at; empty for never.
+    remind: String,
     /// "on" when ticked.
     mon: String,
     tue: String,
@@ -476,7 +485,12 @@ impl Fields {
     }
 
     fn of(habit: &not_core::Habit) -> Self {
-        Self::from_parts(&habit.title, habit.goal, habit.days, habit.period, habit.timed)
+        Fields {
+            remind: habit
+                .remind_at
+                .map_or_else(String::new, |m| format!("{:02}:{:02}", m / 60, m % 60)),
+            ..Self::from_parts(&habit.title, habit.goal, habit.days, habit.period, habit.timed)
+        }
     }
 
     fn from_parts(title: &str, goal: u32, days: u8, period: Period, timed: Option<TimedRule>) -> Self {
@@ -540,6 +554,10 @@ impl Fields {
             }
         }
         serde_json::from_value(next).unwrap_or_else(|_| self.clone())
+    }
+
+    fn remind_at(&self) -> Option<u32> {
+        super::task::minutes(&self.remind)
     }
 
     fn read(&self, timed: bool) -> Result<Definition, String> {
@@ -688,7 +706,8 @@ fn form(action: &str, timed: bool, new: bool, typed: &Fields, was: &Fields) -> S
 <div class="head"><textarea name="title" rows="1" aria-label="Name" placeholder="{placeholder}" required{focus}>
 {title}</textarea></div>
 <div class="group">{goal}
-<fieldset class="row days"><legend class="hide">Days</legend><span class="name" aria-hidden="true">Days</span><div class="fields">{days}</div></fieldset></div>
+<fieldset class="row days"><legend class="hide">Days</legend><span class="name" aria-hidden="true">Days</span><div class="fields">{days}</div></fieldset>
+<div class="row"><span class="name">Remind</span><div class="fields"><span class="unit">at</span><input type="time" name="remind" value="{remind}" aria-label="Remind at, on days it's still to do"><span class="unit">if still to do (in the apps)</span></div></div></div>
 <div class="bar"><button>Save</button></div>
 </form>"#,
         action = esc(action),
@@ -699,6 +718,7 @@ fn form(action: &str, timed: bool, new: bool, typed: &Fields, was: &Fields) -> S
             ""
         },
         placeholder = if timed { "Wear retainer" } else { "Stretch" },
+        remind = esc(&typed.remind),
         focus = if new { " autofocus" } else { "" },
         title = esc(&typed.title),
     )
@@ -759,13 +779,20 @@ async fn create_habit(
             let html = new_html(&store, timed, &typed, &message, today(&headers));
             return (StatusCode::BAD_REQUEST, html).into_response();
         }
-        Ok(Definition::Timed { minutes, days, rule }) => store
-            .create_timed_habit(&typed.title, minutes, days, rule)
-            .map(|_| ()),
-        Ok(Definition::Count { goal, days, period }) => store
-            .create_habit(&typed.title, goal, days)
-            .and_then(|id| store.update_habit(&id, &typed.title, goal, days, period)),
-    };
+        Ok(Definition::Timed { minutes, days, rule }) => {
+            store.create_timed_habit(&typed.title, minutes, days, rule)
+        }
+        Ok(Definition::Count { goal, days, period }) => {
+            store.create_habit(&typed.title, goal, days).and_then(|id| {
+                store.update_habit(&id, &typed.title, goal, days, period)?;
+                Ok(id)
+            })
+        }
+    }
+    .and_then(|id| match typed.remind_at() {
+        Some(at) => store.set_habit_reminder(&id, Some(at)),
+        None => Ok(()),
+    });
     state.publish_replica();
     match created {
         Ok(()) => Redirect::to("/habits").into_response(),
@@ -795,12 +822,16 @@ fn habit_html(
     let streak = |n: u32| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
     let body = format!(
         r#"<main>{}<div class="top"><p class="up"><a href="/habits">{}Habits</a></p><span class="muted">Streak {} · best {}</span></div>{now}{}
+<form method="post" action="{}/hold" class="delete"><input type="hidden" name="on" value="{}"><button class="quiet">{}</button></form>
 <form method="post" action="{}/delete" class="delete"><button class="quiet danger">Delete habit</button></form></main>"#,
         error(message),
         icon("back"),
         streak(h.streak),
         streak(h.best_streak),
         form(&href, h.habit.timed.is_some(), false, typed, was),
+        esc(&href),
+        if h.on_hold { "" } else { "on" },
+        if h.on_hold { "Take up again" } else { "Put on hold" },
         esc(&href),
     );
     owner_page(store, today(headers), &PLACE, &h.habit.title, &body)
@@ -850,12 +881,51 @@ async fn save_habit(
         Ok(Definition::Count { goal, days, period }) => {
             store.update_habit(&id, &next.title, goal, days, period)
         }
-    };
+    }
+    .and_then(|()| {
+        if next.remind_at() == h.habit.remind_at {
+            return Ok(());
+        }
+        store.set_habit_reminder(&id, next.remind_at())
+    });
     state.publish_replica();
     match saved {
         Ok(()) => Redirect::to("/habits").into_response(),
         Err(e) => core_error(e),
     }
+}
+
+/// Puts the habit on hold, or takes it up again, as the button said (`on` is empty then).
+async fn hold_habit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<HoldForm>,
+) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    if find(&store, &id, &headers).is_none() {
+        return not_found();
+    }
+    let today = today(&headers);
+    let done = if form.on.is_empty() {
+        store.take_up_habit(&id, today)
+    } else {
+        store.hold_habit(&id, today)
+    };
+    if let Err(e) = done {
+        return core_error(e);
+    }
+    state.publish_replica();
+    Redirect::to("/habits").into_response()
+}
+
+#[derive(Deserialize)]
+struct HoldForm {
+    #[serde(default)]
+    on: String,
 }
 
 /// Deletes the habit; the list it goes back to offers to undo that.

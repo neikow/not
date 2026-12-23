@@ -129,8 +129,8 @@ struct TimedHabitRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(habit.title).foregroundStyle(summary.due ? .primary : .secondary)
                         HStack(spacing: 8) {
-                            Text(!summary.inDayCount ? (isToday ? "Not scheduled today" : "Not scheduled") : isToday ? timedStatus(rule, live, now: context.date) : pastDayText(live))
-                                .foregroundStyle(live.atMostOff && live.leftMs < 0 ? AnyShapeStyle(.red)
+                            Text(summary.onHold ? "On hold" : !summary.inDayCount ? (isToday ? "Not scheduled today" : "Not scheduled") : isToday ? timedStatus(rule, live, now: context.date) : pastDayText(live))
+                                .foregroundStyle(summary.onHold ? AnyShapeStyle(.secondary) : live.atMostOff && live.leftMs < 0 ? AnyShapeStyle(.red)
                                     : isToday && live.tracked && live.on != rule.usualOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                             if summary.streak > 0 {
                                 Label("\(summary.streak)", systemImage: "flame.fill").foregroundStyle(.orange)
@@ -141,7 +141,7 @@ struct TimedHabitRow: View {
                     }
                     Spacer(minLength: 8)
                     // Switching is for now; a past day is fixed in the inspector's timeline on the phone.
-                    if isToday {
+                    if isToday && !summary.onHold {
                         TimedSwitchButton(rule: rule, live: live) { model.switchHabit(habit.id, on: !live.on) }
                     }
                 }
