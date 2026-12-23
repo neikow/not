@@ -363,15 +363,17 @@ private fun FolderChips(state: NotesState, viewModel: NotesViewModel, onNewFolde
     ) {
         item { Chip("All", selected = state.folderId == null, onClick = { viewModel.selectFolder(null) }) }
         items(state.folders, key = { it.id }) { folder ->
-            // Holding a folder's chip offers what's done to the folder.
+            // Holding a folder's chip, or tapping the shown one's again, offers what's done to the folder.
             var menu by remember { mutableStateOf(false) }
+            val shown = folder.id == state.folderId
             Box {
                 Chip(
                     folderPath(folder, state.folders),
-                    selected = folder.id == state.folderId,
+                    selected = shown,
                     icon = R.drawable.ic_folder,
-                    onClick = { viewModel.selectFolder(folder.id) },
+                    onClick = { if (shown) menu = true else viewModel.selectFolder(folder.id) },
                     onHold = { menu = true },
+                    opensMenu = shown,
                 )
                 FolderMenu(
                     folder,
@@ -386,9 +388,9 @@ private fun FolderChips(state: NotesState, viewModel: NotesViewModel, onNewFolde
     }
 }
 
-/** A choice that is on or off (a folder to show, a filter's part); [quiet] ones do something instead. */
+/** A choice that is on or off (a folder to show, a filter's part); [quiet] ones do something instead, and a caret says a tap [opensMenu]. */
 @Composable
-internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Int? = null, quiet: Boolean = false, onHold: (() -> Unit)? = null) {
+internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: Int? = null, quiet: Boolean = false, onHold: (() -> Unit)? = null, opensMenu: Boolean = false) {
     val colors = Not.colors
     val clay = animateClay(if (selected) colors.clay.accent else colors.clay.raised)
     val fg = when {
@@ -407,6 +409,7 @@ internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit, icon: In
     ) {
         if (icon != null) Icon(icon, null, tint = if (selected) colors.onAccent else if (quiet) colors.accentInk else colors.inkMuted, size = 16.dp)
         Text(text, style = Not.type.label, color = fg, maxLines = 1)
+        if (opensMenu) Icon(R.drawable.ic_expand_more, "Folder options", tint = fg, size = 16.dp)
     }
 }
 

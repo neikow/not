@@ -639,11 +639,8 @@ private fun TodayHabitRow(summary: HabitSummary, viewModel: TasksViewModel, modi
             haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
             viewModel.logHabit(habit.id, 1)
         },
-        end = SwipeAction("Take back a check-in", R.drawable.ic_remove, colors.track, colors.ink) {
-            if (summary.count == 0u) return@SwipeAction
-            haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
-            viewModel.logHabit(habit.id, -1)
-        },
+        // As in Habits: left would delete.
+        end = null,
         modifier = modifier,
     ) {
         Row(

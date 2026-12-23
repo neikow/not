@@ -892,9 +892,33 @@ private fun ExerciseCard(
                 }
                 return@forEachIndexed
             }
+            // What a set's menu does, held or from the numbers' ⋮.
+            fun act(action: SetAction) {
+                menuFor = null
+                editing = null
+                val lines = exercise.lines.map { it.raw }.toMutableList()
+                when (action) {
+                    SetAction.Edit -> editing = row
+                    SetAction.Duplicate -> viewModel.setSets(exercise, lines.apply { add(row + 1, lines[row]) })
+                    SetAction.MoveUp -> viewModel.setSets(exercise, lines.apply { add(row - 1, removeAt(row)) })
+                    SetAction.MoveDown -> viewModel.setSets(exercise, lines.apply { add(row + 1, removeAt(row)) })
+                    SetAction.ToggleWarmup -> viewModel.setSets(exercise, lines.apply { this[row] = toggleWarmup(line) })
+                    SetAction.Delete -> viewModel.deleteSet(exercise, row)
+                }
+            }
             if (editing == row && byNumbers && line.parsed && line.reps.size == 1) {
                 val set = NextSet(line.weight, line.unit.ifEmpty { next.unit }, line.reps.single())
-                SetPad(set, "Save", onType = { viewModel.typeSets(true) }, onClose = { editing = null }) { weight, unit, reps ->
+                val more: @Composable () -> Unit = {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(R.drawable.ic_more_vert, "Set options", { menu = true }, tint = colors.inkMuted)
+                        SetMenu(menu, line, row > 0, row < rows.lastIndex, editable = false, onDismiss = { menu = false }, onAction = {
+                            menu = false
+                            act(it)
+                        })
+                    }
+                }
+                SetPad(set, "Save", onType = { viewModel.typeSets(true) }, onClose = { editing = null }, more = more) { weight, unit, reps ->
                     editing = null
                     if (NextSet(weight, unit, reps) != set) {
                         viewModel.setSets(exercise, exercise.lines.map { it.raw }.toMutableList().also { it[i] = setLine(line.raw, weight, unit, reps) })
@@ -944,18 +968,7 @@ private fun ExerciseCard(
                         canMoveUp = row > 0,
                         canMoveDown = row < rows.lastIndex,
                         onDismiss = { menuFor = null },
-                        onAction = { action ->
-                            menuFor = null
-                            val lines = exercise.lines.map { it.raw }.toMutableList()
-                            when (action) {
-                                SetAction.Edit -> editing = row
-                                SetAction.Duplicate -> viewModel.setSets(exercise, lines.apply { add(row + 1, lines[row]) })
-                                SetAction.MoveUp -> viewModel.setSets(exercise, lines.apply { add(row - 1, removeAt(row)) })
-                                SetAction.MoveDown -> viewModel.setSets(exercise, lines.apply { add(row + 1, removeAt(row)) })
-                                SetAction.ToggleWarmup -> viewModel.setSets(exercise, lines.apply { this[row] = toggleWarmup(line) })
-                                SetAction.Delete -> viewModel.deleteSet(exercise, row)
-                            }
-                        },
+                        onAction = { act(it) },
                     )
                 }
             }
@@ -1110,7 +1123,7 @@ private fun SetCheck(done: Boolean, label: String, onToggle: () -> Unit) {
  * tapping the number. Tapping kg makes it lb, and back.
  */
 @Composable
-private fun SetPad(start: NextSet, action: String, onType: () -> Unit, onClose: () -> Unit, onDone: (weight: Double?, unit: String, reps: UInt) -> Unit) {
+private fun SetPad(start: NextSet, action: String, onType: () -> Unit, onClose: () -> Unit, more: @Composable () -> Unit = {}, onDone: (weight: Double?, unit: String, reps: UInt) -> Unit) {
     val colors = Not.colors
     val focus = LocalFocusManager.current
     var weight by remember(start) { mutableStateOf(start.weight) }
@@ -1160,6 +1173,7 @@ private fun SetPad(start: NextSet, action: String, onType: () -> Unit, onClose: 
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(R.drawable.ic_keyboard, "Type it instead", onType, tint = colors.inkMuted)
             IconButton(R.drawable.ic_close, "Close", onClose, tint = colors.inkMuted)
+            more()
             Spacer(Modifier.weight(1f))
             Button(action, ::done, icon = R.drawable.ic_check)
         }
@@ -1239,7 +1253,7 @@ private fun StepButton(icon: Int, label: String, enabled: Boolean, onClick: () -
 
 private enum class SetAction { Edit, Duplicate, MoveUp, MoveDown, ToggleWarmup, Delete }
 
-/** What holding a set offers: edit, copy, move, warm-up or not, remove. */
+/** What holding a set, or ⋮ beside its numbers, offers: edit (when [editable]: not open already), copy, move, warm-up or not, remove. */
 @Composable
 private fun SetMenu(
     open: Boolean,
@@ -1247,10 +1261,11 @@ private fun SetMenu(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onDismiss: () -> Unit,
+    editable: Boolean = true,
     onAction: (SetAction) -> Unit,
 ) {
     Menu(open, onDismiss = onDismiss) {
-        MenuItem("Edit", icon = R.drawable.ic_edit, onClick = { onAction(SetAction.Edit) })
+        if (editable) MenuItem("Edit", icon = R.drawable.ic_edit, onClick = { onAction(SetAction.Edit) })
         MenuItem("Duplicate", icon = R.drawable.ic_copy, onClick = { onAction(SetAction.Duplicate) })
         MenuItem("Move up", icon = R.drawable.ic_arrow_up, enabled = canMoveUp, onClick = { onAction(SetAction.MoveUp) })
         MenuItem("Move down", icon = R.drawable.ic_expand_more, enabled = canMoveDown, onClick = { onAction(SetAction.MoveDown) })

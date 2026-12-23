@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.IconButton
 import dev.lysen.not.core.textLinks
 import dev.lysen.not.ui.clay
 import androidx.compose.foundation.layout.Arrangement
@@ -270,8 +271,8 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
 }
 
 /**
- * A subtask: tap its title to change it in place ([draft] is what it says meanwhile), hold it for the
- * rest. [index] is its place among its [siblings].
+ * A subtask: tap its title to change it in place ([draft] is what it says meanwhile), ⋮ or holding it for
+ * the rest. [index] is its place among its [siblings].
  */
 @Composable
 private fun SubtaskRow(
@@ -342,6 +343,7 @@ private fun SubtaskRow(
                     MenuItem("Delete", then { viewModel.delete(subtask) }, icon = R.drawable.ic_delete, danger = true)
                 }
             }
+            IconButton(R.drawable.ic_more_vert, "Options for ${subtask.title}", { menu = true }, tint = colors.inkFaint)
         }
     }
 }

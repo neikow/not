@@ -548,8 +548,8 @@ fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
 // ---- swipe ----
 
 /**
- * A row with swipe actions: right for [start] (e.g. complete), left for [end] (e.g. delete); a
- * null one leaves that side still. Past the threshold the action's icon pops and the phone ticks; letting go there runs it.
+ * A row with swipe actions, meaning the same in every list: right ([start]) does the row's thing
+ * (complete, check in, repeat), left ([end]) deletes it. A null one leaves that side still. Past the threshold the action's icon pops and the phone ticks; letting go there runs it.
  */
 @Composable
 fun SwipeRow(
