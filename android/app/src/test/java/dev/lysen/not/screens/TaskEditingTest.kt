@@ -24,6 +24,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import dev.lysen.not.FirstRun
 import dev.lysen.not.HabitsViewModel
@@ -161,6 +168,33 @@ class TaskEditingTest {
         // Taken back: the toast goes, the button returns.
         compose.onNodeWithText("Undo").performClick()
         waitFor("Process")
+    }
+
+    @Test
+    fun processGoesIntoTheTabBarWhenSwitchingTabs() {
+        store.addTask(INBOX_ID, "Buy milk", today())
+        showApp()
+        waitFor("Process")
+        compose.waitForIdle()
+        fun process() = compose.onAllNodesWithText("Process").fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        val button = process()!!
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Habits").performClick()
+        val seen = (0 until 60).mapNotNull {
+            compose.mainClock.advanceTimeByFrame()
+            process()
+        }
+        assertTrue("moves over several frames, not gone at once: ${seen.size}", seen.map { it.top }.distinct().size > 5)
+        assertTrue("goes down, towards the bar", seen.zipWithNext().all { (a, b) -> b.top >= a.top } && seen.last().top > button.top)
+        assertEquals("only down, not sideways with the page", button.left, seen.last().left, 1f)
+        assertNull("then it's gone", process())
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Tasks").performClick()
+        waitFor("Process")
+        compose.waitForIdle()
+        assertEquals("and back in its place", button, process())
+        compose.onNodeWithText("Process").performClick()
+        waitFor("1 of 1")
     }
 
     @Test
@@ -302,6 +336,66 @@ class TaskEditingTest {
         compose.onNode(hasSetTextAction() and isFocused()).performTextInput("After lunch")
         compose.waitUntil(5_000) { store.taskById(id).notes == "After lunch" }
         assertEquals("Call Sam", store.taskById(id).title)
+    }
+
+    private fun subtasks(id: String) = store.subtasks(id).map { it.title }
+
+    @Test
+    fun subtasksAreRenamedMovedAndDeletedInTheSheet() {
+        val id = store.addTask(INBOX_ID, "Trip", today())
+        for (title in listOf("Tikets", "Hotel", "Bags")) store.addTask(id, title, today())
+        val tasks = showApp()
+        tasks.openTask(id)
+        waitFor("Add subtask")
+
+        compose.onAllNodesWithText("Tikets").onLast().performClick()
+        val field = compose.onNode(hasSetTextAction() and isFocused())
+        field.performTextReplacement("Tickets")
+        field.performImeAction()
+        compose.waitUntil(5_000) { subtasks(id) == listOf("Tickets", "Hotel", "Bags") }
+
+        fun hold(title: String) = compose.onAllNodesWithText(title).onLast().performTouchInput { longClick() }
+        hold("Tickets")
+        compose.onNodeWithText("Move down").performClick()
+        compose.waitUntil(5_000) { subtasks(id) == listOf("Hotel", "Tickets", "Bags") }
+        compose.waitForIdle()
+        hold("Bags")
+        assertTrue("it's the last", !shows("Move down"))
+        compose.onNodeWithText("Move up").performClick()
+        compose.waitUntil(5_000) { subtasks(id) == listOf("Hotel", "Bags", "Tickets") }
+        compose.waitForIdle()
+
+        hold("Bags")
+        compose.onAllNodesWithText("Delete").onLast().performClick()
+        compose.waitUntil(5_000) { subtasks(id) == listOf("Hotel", "Tickets") }
+        waitFor("Undo")
+        assertEquals("the sheet stays open", id, tasks.state.value.openTask?.id)
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5_000) { subtasks(id) == listOf("Hotel", "Bags", "Tickets") }
+        compose.waitForIdle()
+
+        hold("Hotel")
+        compose.onNodeWithText("Open").performClick()
+        compose.waitUntil(5_000) { tasks.state.value.openTask?.title == "Hotel" }
+    }
+
+    @Test
+    fun whatWasTypedForSubtasksIsKeptWhenTheSheetCloses() {
+        val id = store.addTask(INBOX_ID, "Trip", today())
+        store.addTask(id, "Hotl", today())
+        val tasks = showApp()
+        tasks.openTask(id)
+        waitFor("Add subtask")
+        compose.onAllNodesWithText("Hotl").onLast().performClick()
+        compose.onNode(hasSetTextAction() and isFocused()).performTextReplacement("Hotel")
+        // Going on to another field keeps it too.
+        compose.onNode(hasSetTextAction() and hasText("Add subtask")).performClick()
+        compose.waitUntil(5_000) { subtasks(id) == listOf("Hotel") }
+        compose.onNode(hasSetTextAction() and isFocused()).performTextInput("Passport")
+        // Above the sheet: a tap there closes it.
+        compose.onAllNodes(isRoot()).onLast().performTouchInput { click(Offset(20f, 20f)) }
+        compose.waitUntil(5_000) { tasks.state.value.openTask == null }
+        assertEquals(listOf("Hotel", "Passport"), subtasks(id))
     }
 
     @Test

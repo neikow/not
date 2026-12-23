@@ -112,7 +112,6 @@ private struct Sidebar: View {
     @State private var editing: ViewDraft?
     @State private var renamingTag: String?
     @State private var tagDraft = ""
-    @State private var showsLogbook = false
 
     var body: some View {
         List(selection: $model.selection) {
@@ -221,9 +220,9 @@ private struct Sidebar: View {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 Spacer()
-                Button { showsLogbook = true } label: { Label("Logbook", systemImage: "book.closed") }
+                Button { model.showsLogbook = true } label: { Label("Logbook", systemImage: "book.closed") }
                     .labelStyle(.iconOnly)
-                    .help("Logbook: everything completed, by day")
+                    .help("Logbook: everything completed, by day (⌘L)")
                 Button {
                     renamingID = model.addFolder()
                 } label: {
@@ -237,7 +236,7 @@ private struct Sidebar: View {
         }
         .sheet(item: $sharing) { list in ShareSheet(model: model, list: list) }
         .sheet(item: $editing) { draft in ViewEditor(model: model, draft: draft) }
-        .sheet(isPresented: $showsLogbook) { LogbookSheet(model: model) }
+        .sheet(isPresented: $model.showsLogbook) { LogbookSheet(model: model) }
         .sheet(isPresented: $model.processingInbox) { ProcessInboxSheet(model: model) }
     }
 }
@@ -690,6 +689,8 @@ private struct TodayTimedRow: View {
                     TimedSwitchButton(rule: rule, live: live, size: .small) { model.switchHabit(habit.id, on: !live.on) }
                 }
                 .padding(.vertical, 2)
+                // Else the line below starts at the button's label; from the title on, like other rows.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 23 }
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { model.openHabit(habit.id) }
                 .contextMenu {

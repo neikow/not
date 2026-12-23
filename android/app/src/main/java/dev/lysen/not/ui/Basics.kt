@@ -1,5 +1,9 @@
 package dev.lysen.not.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
@@ -333,6 +337,9 @@ fun Field(
     onDone: () -> Unit = {},
     placeholderColor: Color? = null,
     onBackspaceWhenEmpty: (() -> Unit)? = null,
+    keyboard: KeyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    /** How many lines a long placeholder may wrap to in a one-line field; it keeps them while typing. */
+    placeholderLines: Int = 1,
 ) {
     val colors = Not.colors
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -348,7 +355,7 @@ fun Field(
         minLines = minLines,
         textStyle = style.merge(color = colors.ink),
         cursorBrush = SolidColor(colors.accentInk),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
+        keyboardOptions = keyboard.copy(imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { onDone() }),
         modifier = modifier.then(
             if (onBackspaceWhenEmpty == null) Modifier
@@ -371,7 +378,16 @@ fun Field(
             ) {
                 leading?.invoke(this)
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(placeholder, style = style, color = placeholderColor ?: colors.inkFaint, maxLines = if (singleLine) 1 else Int.MAX_VALUE)
+                    val hint = value.isEmpty()
+                    if (hint || placeholderLines > 1) {
+                        Text(
+                            placeholder,
+                            style = style,
+                            color = if (hint) placeholderColor ?: colors.inkFaint else Color.Transparent,
+                            maxLines = if (singleLine) placeholderLines else Int.MAX_VALUE,
+                            modifier = if (hint) Modifier else Modifier.clearAndSetSemantics {},
+                        )
+                    }
                     inner()
                 }
                 trailing?.invoke(this)
@@ -423,4 +439,12 @@ fun Spinner(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Color = Not.
             style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
         )
     }
+}
+
+/** Text in [content] follows the system's font size up to [max] times, for places that can't grow. */
+@Composable
+fun MaxFontScale(max: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    if (density.fontScale <= max) content()
+    else CompositionLocalProvider(LocalDensity provides Density(density.density, max), content = content)
 }

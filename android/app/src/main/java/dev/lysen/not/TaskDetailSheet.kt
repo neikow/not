@@ -41,6 +41,13 @@ import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
+import dev.lysen.not.ui.ToastHost
+import dev.lysen.not.ui.ToastState
+import dev.lysen.not.ui.pressable
+import androidx.compose.runtime.key
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 
@@ -53,10 +60,12 @@ private enum class Editing { When, Deadline, Tags, Parent, Place }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, onDismiss: () -> Unit) {
+fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, toasts: ToastState, onDismiss: () -> Unit) {
     var title by remember(task.id) { mutableStateOf(task.title) }
     var notes by remember(task.id) { mutableStateOf(task.notes) }
     var subtaskDraft by remember(task.id) { mutableStateOf("") }
+    // The subtask whose title is being changed in place, and what it says so far.
+    var renaming by remember(task.id) { mutableStateOf<Pair<String, String>?>(null) }
     var editing by remember(task.id) { mutableStateOf<Editing?>(null) }
     val colors = Not.colors
     val places = (LocalContext.current.applicationContext as NotApp).places
@@ -85,11 +94,27 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
         noteAsked++
     }
 
-    Sheet(onDismiss = {
+    fun saveRenamed() {
+        val (id, text) = renaming ?: return
+        renaming = null
+        if (text.isNotBlank() && state.openSubtasks.any { it.id == id && it.title != text.trim() }) viewModel.rename(id, text)
+    }
+    fun addDraft() {
+        if (subtaskDraft.isNotBlank()) viewModel.addSubtask(subtaskDraft, parentId = task.id)
+        subtaskDraft = ""
+    }
+    // Whatever was typed counts, also without Enter.
+    fun saveAll() {
         saveTitle()
         if (notes != task.notes) viewModel.setNotes(task.id, notes)
+        saveRenamed()
+        addDraft()
+    }
+
+    Sheet(onDismiss = {
+        saveAll()
         onDismiss()
-    }) { close ->
+    }) { close -> Box {
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -156,16 +181,25 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                         .clay(colors.clay.well, RoundedCornerShape(22.dp))
                         .padding(vertical = 4.dp),
                 ) {
-                    state.openSubtasks.forEach { subtask ->
-                        val done = subtask.completedAt != null
-                        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp, contentDescription = checkLabel(subtask))
-                            Text(
-                                subtask.title,
-                                style = Not.type.body,
-                                color = if (done) colors.inkFaint else colors.ink,
-                                textDecoration = if (done) TextDecoration.LineThrough else null,
-                                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    state.openSubtasks.forEachIndexed { index, subtask ->
+                        key(subtask.id) {
+                            SubtaskRow(
+                                subtask,
+                                state.openSubtasks,
+                                index,
+                                viewModel,
+                                draft = renaming?.takeIf { it.first == subtask.id }?.second,
+                                onDraft = { renaming = subtask.id to it },
+                                onRename = {
+                                    saveRenamed()
+                                    renaming = subtask.id to subtask.title
+                                },
+                                // Only its own: by now another one may be in the middle of it.
+                                onRenamed = { if (renaming?.first == subtask.id) saveRenamed() },
+                                onOpen = {
+                                    saveAll()
+                                    viewModel.openTask(subtask.id)
+                                },
                             )
                         }
                     }
@@ -175,10 +209,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                             subtaskDraft,
                             { subtaskDraft = it },
                             "Add subtask",
-                            onDone = {
-                                if (subtaskDraft.isNotBlank()) viewModel.addSubtask(subtaskDraft, parentId = task.id)
-                                subtaskDraft = ""
-                            },
+                            onDone = ::addDraft,
                             modifier = Modifier.weight(1f).padding(start = 12.dp),
                         )
                     }
@@ -189,6 +220,8 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                     Row(Modifier.weight(1f).offset(x = -QUIET_INSET)) {
                         Button("Tag", { editing = Editing.Tags }, kind = ButtonKind.Quiet, icon = R.drawable.ic_tag, ink = colors.inkMuted)
                         Button("Delete", {
+                            subtaskDraft = ""
+                            renaming = null
                             close()
                             viewModel.delete(task)
                         }, kind = ButtonKind.Quiet, icon = R.drawable.ic_delete, ink = colors.danger)
@@ -204,7 +237,9 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
                 }
             }
         }
-    }
+        // Undo for what's done in here, over the sheet instead of behind it.
+        ToastHost(toasts, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+    } }
 
     val done = { editing = null }
     when (editing) {
@@ -217,6 +252,83 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, o
             viewModel.nest(task, it.id, null, say = true)
         }, onDismiss = done)
         null -> {}
+    }
+}
+
+/**
+ * A subtask: tap its title to change it in place ([draft] is what it says meanwhile), hold it for the
+ * rest. [index] is its place among its [siblings].
+ */
+@Composable
+private fun SubtaskRow(
+    subtask: TaskItem,
+    siblings: List<TaskItem>,
+    index: Int,
+    viewModel: TasksViewModel,
+    draft: String?,
+    onDraft: (String) -> Unit,
+    onRename: () -> Unit,
+    onRenamed: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val colors = Not.colors
+    val haptics = LocalHapticFeedback.current
+    val done = subtask.completedAt != null
+    var menu by remember { mutableStateOf(false) }
+    fun then(action: () -> Unit) = {
+        menu = false
+        action()
+    }
+    Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp, contentDescription = checkLabel(subtask))
+        if (draft != null) {
+            val focus = remember { FocusRequester() }
+            var focused by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            Field(
+                draft,
+                // One line, however many it wraps to: Enter is done.
+                { if (it.length == draft.length + 1 && it.count { c -> c == '\n' } == 1) onRenamed() else onDraft(it.replace('\n', ' ')) },
+                "Subtask",
+                singleLine = false,
+                imeAction = ImeAction.Done,
+                onDone = onRenamed,
+                modifier = Modifier.weight(1f).padding(end = 12.dp).focusRequester(focus).onFocusChanged {
+                    if (focused && !it.isFocused) onRenamed()
+                    focused = it.isFocused
+                },
+            )
+        } else {
+            Box(Modifier.weight(1f)) {
+                Text(
+                    subtask.title,
+                    style = Not.type.body,
+                    color = if (done) colors.inkFaint else colors.ink,
+                    textDecoration = if (done) TextDecoration.LineThrough else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressable(
+                            onRename,
+                            pressedScale = 0.985f,
+                            onClickLabel = "Rename",
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menu = true
+                            },
+                            onLongClickLabel = "Subtask options",
+                        )
+                        .padding(top = 4.dp, bottom = 4.dp, end = 12.dp),
+                )
+                Menu(menu, onDismiss = { menu = false }) {
+                    MenuItem("Open", then(onOpen), icon = R.drawable.ic_open_in_new)
+                    if (index > 0) MenuItem("Move up", then { viewModel.moveSubtask(subtask, siblings[index - 1].id) }, icon = R.drawable.ic_arrow_up)
+                    if (index < siblings.lastIndex) {
+                        MenuItem("Move down", then { viewModel.moveSubtask(subtask, siblings.getOrNull(index + 2)?.id) }, icon = R.drawable.ic_expand_more)
+                    }
+                    MenuItem("Delete", then { viewModel.delete(subtask) }, icon = R.drawable.ic_delete, danger = true)
+                }
+            }
+        }
     }
 }
 

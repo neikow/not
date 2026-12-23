@@ -65,7 +65,8 @@ fun <T> Pages(
     }
 }
 
-private val Untouchable = Modifier.pointerInput(Unit) {
+/** Takes the touches meant for what is on its way out. */
+internal val Untouchable = Modifier.pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }

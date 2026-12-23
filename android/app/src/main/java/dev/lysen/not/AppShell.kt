@@ -35,8 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.lysen.not.core.SyncState
+import dev.lysen.not.ui.AboveBarHolder
+import dev.lysen.not.ui.AboveBarHost
 import dev.lysen.not.ui.AddActionHolder
 import dev.lysen.not.ui.BottomBar
+import dev.lysen.not.ui.LocalAboveBar
 import dev.lysen.not.ui.LocalAddAction
 import dev.lysen.not.ui.LocalBottomBarHeight
 import dev.lysen.not.ui.LocalSideRail
@@ -45,6 +49,7 @@ import dev.lysen.not.ui.SideRail
 import dev.lysen.not.ui.isFlatWindow
 import dev.lysen.not.ui.LocalOpenSettings
 import dev.lysen.not.ui.LocalPageShown
+import dev.lysen.not.ui.LocalSettingsAttention
 import dev.lysen.not.ui.LocalTabGestures
 import dev.lysen.not.ui.Pages
 import dev.lysen.not.ui.page
@@ -64,7 +69,7 @@ enum class Tab(val label: String, val icon: Int, val holdLabel: String? = null) 
     Workouts("Workouts", R.drawable.ic_fitness, "Start a workout"),
 }
 
-/** Tasks, Habits, Notes and Workouts under a floating tab bar; Settings opens over them from each one's top-right profile circle. */
+/** Tasks, Habits, Notes and Workouts under a floating tab bar; Settings opens over them from the gear at each one's top right. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotAppUi(
@@ -167,8 +172,11 @@ private fun Tabs(
     }
 
     val addAction = remember { AddActionHolder() }
+    val aboveBar = remember { AboveBarHolder() }
     val gestures = remember { TabGestures() }
     val openSettings by rememberUpdatedState(onSettings)
+    // Being offline passes by itself; the server not knowing this phone doesn't.
+    val attention = "signed out of sync".takeIf { tasks.state.collectAsStateWithLifecycle().value.sync == SyncState.Unauthorized }
     val items = Tab.entries.map { TabItem(it.label, it.icon, badge = if (it == Tab.Habits) pendingHabits else 0, holdLabel = it.holdLabel) }
     // Tapping the current tab again, or holding any tab, is the screen's to handle
     // (Tasks opens its lists); holding another tab switches to it first.
@@ -181,7 +189,7 @@ private fun Tabs(
             onTab(Tab.entries[index])
         }
     }
-    CompositionLocalProvider(LocalAddAction provides addAction, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalSideRail provides flat) {
+    CompositionLocalProvider(LocalAddAction provides addAction, LocalAboveBar provides aboveBar, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalSettingsAttention provides attention, LocalSideRail provides flat) {
     Row(Modifier.fillMaxSize()) {
     androidx.compose.animation.AnimatedVisibility(flat && showsTabs) { SideRail(items, tab.ordinal, ::select, ::hold) }
     Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -199,6 +207,9 @@ private fun Tabs(
                 }
             } }
         }
+        // Always as high as over the bar, also while the bar is away (a workout opening, the keyboard).
+        val overBar = if (flat) barHeight else floatingTabBarHeight()
+        AboveBarHost(aboveBar, Modifier.align(Alignment.BottomCenter).padding(bottom = overBar + 8.dp))
         androidx.compose.animation.AnimatedVisibility(
             showsBar,
             modifier = Modifier.align(Alignment.BottomCenter),

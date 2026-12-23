@@ -97,6 +97,17 @@ import dev.lysen.not.core.WorkoutExercise
 import dev.lysen.not.core.WorkoutSummary
 import dev.lysen.not.core.expandSets
 import dev.lysen.not.core.parseSets
+import dev.lysen.not.core.exerciseName
+import dev.lysen.not.core.exerciseOtherName
+import java.util.Locale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import dev.lysen.not.ui.AboveBar
+import androidx.compose.foundation.layout.widthIn
+import dev.lysen.not.ui.ReadableWidth
 import dev.lysen.not.ui.AddAction
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
@@ -178,13 +189,16 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
                 onHold = last?.let { { viewModel.repeat(it.id) } },
             ) { if (last != null) starting = true else viewModel.newWorkout() }
             WorkoutList(state, viewModel, listState, onPin = { pinning = it })
-            PinBar(
-                state.pins,
-                onStart = viewModel::startPinned,
-                onEdit = { pinning = PinTarget(it.title) },
-                onUnpin = { viewModel.unpin(it.title) },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarHeight.current + 10.dp),
-            )
+            val pins = state.pins
+            AboveBar("pins", pins.isNotEmpty()) {
+                PinBar(
+                    pins,
+                    onStart = viewModel::startPinned,
+                    onEdit = { pinning = PinTarget(it.title) },
+                    onUnpin = { viewModel.unpin(it.title) },
+                    modifier = Modifier.widthIn(max = ReadableWidth).padding(bottom = 2.dp),
+                )
+            }
         } }
         ToastHost(
             toasts,
@@ -221,7 +235,7 @@ private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, list
     ) {
         if (state.workouts.isEmpty()) {
             item(key = "empty") {
-                EmptyState(R.drawable.ic_fitness, "No workouts yet", "Tap + when you start. Logged them in another app? Import them in Settings.")
+                EmptyState(R.drawable.ic_fitness, "No workouts yet", "Tap + when you start.")
             }
         }
         items(state.workouts, key = { it.id }) { w ->
@@ -415,6 +429,8 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
     LaunchedEffect(workout.id) { if (workout.exercises.isEmpty()) addFocus.requestFocus() }
 
     val restAtTop by viewModel.timer.atTop.collectAsStateWithLifecycle()
+    val density = LocalDensity.current
+    var restHeight by remember { mutableStateOf(56.dp) }
     Box(Modifier.fillMaxSize().morphs(workout.id, page = true).page(colors)) {
         Column(Modifier.fillMaxSize().onFocusChanged { editing = it.hasFocus }) {
             Row(
@@ -468,7 +484,10 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
             LazyColumn(
                 Modifier.weight(1f).imePadding(),
                 state = listState,
-                contentPadding = PaddingValues(bottom = if (restAtTop) 24.dp else 120.dp),
+                // Room to scroll the last of it clear of the Rest pill, however big its text makes it.
+                contentPadding = PaddingValues(
+                    bottom = 24.dp + if (restAtTop) 0.dp else restHeight + 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "title") {
@@ -543,7 +562,7 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
             }
         }
         if (!restAtTop) {
-            RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp))
+            RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp).onSizeChanged { restHeight = with(density) { it.height.toDp() } })
         }
         FinishedScreen(
             state.finished?.takeIf { it.workoutId == workout.id },
@@ -702,14 +721,10 @@ private fun AddExercise(
     }
 }
 
-/** The catalogue name to insert: the one matching what was typed, else French, else English. */
-private fun catalogName(e: CatalogExercise, typed: String): String {
-    val q = typed.trim()
-    return listOfNotNull(e.nameFr, e.nameEn).firstOrNull { it.contains(q, ignoreCase = true) } ?: e.nameFr ?: e.nameEn
-}
+/** The catalogue name to insert, in the phone's language unless what was typed is in the other. */
+private fun catalogName(e: CatalogExercise, typed: String = ""): String = exerciseName(e, typed, Locale.getDefault().toLanguageTag())
 
-private fun otherName(e: CatalogExercise, shown: String): String? =
-    (if (shown == e.nameEn) e.nameFr else e.nameEn)?.takeIf { it != shown }
+private fun otherName(e: CatalogExercise, shown: String): String? = exerciseOtherName(e, shown, Locale.getDefault().toLanguageTag())
 
 @Composable
 private fun ExerciseCard(
@@ -926,6 +941,7 @@ private fun ExerciseCard(
             { draft = it },
             // Says what it's for, so it never reads as a set already logged.
             "Add set, e.g. ${exercise.previous?.lines?.lastOrNull { it.parsed && !it.warmup }?.raw ?: "24kg x 10 x 3"}",
+            placeholderLines = 2,
             leading = { Icon(R.drawable.ic_add, null, tint = colors.inkFaint, size = 18.dp) },
             trailing = {
                 if (preview != null) {
@@ -1234,7 +1250,7 @@ private fun ExerciseInfo(name: String, info: CatalogExercise?, onLink: () -> Uni
     }
     Row(Modifier.padding(start = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(otherName(info, name) ?: info.nameEn, style = Not.type.label, color = colors.ink)
+            Text(otherName(info, name) ?: name, style = Not.type.label, color = colors.ink)
             Text(
                 listOf(info.muscles + info.secondaryMuscles, info.equipment).filter { it.isNotEmpty() }.joinToString(" · ") { it.joinToString(", ") },
                 style = Not.type.caption,
@@ -1250,7 +1266,7 @@ private fun ExerciseInfo(name: String, info: CatalogExercise?, onLink: () -> Uni
 @Composable
 private fun LinkPicker(name: String, info: CatalogExercise?, viewModel: WorkoutsViewModel, onDone: () -> Unit) {
     val colors = Not.colors
-    var query by remember { mutableStateOf(info?.nameEn ?: name.replace(Regex("\\(.*?\\)"), "").trim()) }
+    var query by remember { mutableStateOf(info?.let { catalogName(it) } ?: name.replace(Regex("\\(.*?\\)"), "").trim()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Field(
@@ -1273,8 +1289,9 @@ private fun LinkPicker(name: String, info: CatalogExercise?, viewModel: Workouts
                 }, pressedScale = 0.98f)
                 .padding(vertical = 6.dp),
         ) {
-            Text(e.nameFr ?: e.nameEn, style = Not.type.body, color = colors.ink)
-            Text((listOfNotNull(e.nameEn.takeIf { e.nameFr != null }) + e.muscles).joinToString(" · "), style = Not.type.caption, color = colors.inkFaint)
+            val shown = catalogName(e)
+            Text(shown, style = Not.type.body, color = colors.ink)
+            Text((listOfNotNull(otherName(e, shown)) + e.muscles).joinToString(" · "), style = Not.type.caption, color = colors.inkFaint)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1453,7 +1470,6 @@ private val PinBarHeight = 64.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit: (WorkoutPin) -> Unit, onUnpin: (WorkoutPin) -> Unit, modifier: Modifier) {
-    if (pins.isEmpty()) return
     val haptics = LocalHapticFeedback.current
     Row(
         modifier.fillMaxWidth().padding(horizontal = 16.dp),

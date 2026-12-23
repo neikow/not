@@ -1,5 +1,8 @@
 package dev.lysen.not
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -246,9 +249,9 @@ internal fun PairForm(state: UiState, viewModel: TasksViewModel) {
         }
         AnimatedVisibility(typing) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Labeled("Server") { Field(url, { url = it }, "https://not.example.com", filled = true, modifier = Modifier.fillMaxWidth()) }
+                Labeled("Server") { Field(url, { url = it }, "https://not.example.com", filled = true, keyboard = AddressKeyboard, modifier = Modifier.fillMaxWidth()) }
                 Labeled("Code") {
-                    Field(code, { code = it }, "XXXXX-XXXXX", filled = true, style = Not.type.body.merge(fontFamily = FontFamily.Monospace), modifier = Modifier.fillMaxWidth())
+                    Field(code, { code = it }, "XXXXX-XXXXX", filled = true, keyboard = CodeKeyboard, style = Not.type.body.merge(fontFamily = FontFamily.Monospace), modifier = Modifier.fillMaxWidth())
                 }
                 Labeled("This device's name") { Field(name, { name = it }, "This phone", filled = true, modifier = Modifier.fillMaxWidth()) }
                 Button(
@@ -462,3 +465,9 @@ internal fun countdown(millis: Long): String = (millis.coerceAtLeast(0) / 1000).
 private fun ago(millis: Long, now: Long): String =
     if (now - millis < DateUtils.MINUTE_IN_MILLIS) "just now"
     else DateUtils.getRelativeTimeSpanString(millis, now, DateUtils.MINUTE_IN_MILLIS).toString()
+
+/** For a server's address: / and . at hand, and no capital put in for you. */
+private val AddressKeyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+
+/** For a pairing code: all capitals, nothing corrected. */
+private val CodeKeyboard = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)

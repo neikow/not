@@ -321,6 +321,11 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** [subtask] goes right before [beforeId] among its parent's subtasks, or last. */
+    fun moveSubtask(subtask: TaskItem, beforeId: String?) {
+        run { store.moveTaskBefore(subtask.id, subtask.parentId, beforeId) }
+    }
+
     fun taskById(id: String): TaskItem? = runCatching { store.taskById(id) }.getOrNull()
 
     fun indent(task: TaskItem) {
