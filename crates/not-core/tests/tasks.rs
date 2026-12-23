@@ -1134,3 +1134,53 @@ fn deleted_views_come_back_and_concurrent_edits_of_one_both_stay() {
         .collect();
     assert_eq!(saved, [work, home], "back in its place");
 }
+
+#[test]
+fn several_tasks_change_in_one_undo_step() {
+    let s = Store::open_in_memory().unwrap();
+    let a = add(&s, INBOX, "a #home by fri");
+    let b = add(&s, INBOX, "b every day !1");
+    let c = add(&s, INBOX, "c");
+    let under = s.add_task(&a, "under a", today()).unwrap();
+    let ids = [a.clone(), under.clone(), b.clone()];
+    let get = |id: &str| s.task_by_id(id).unwrap();
+
+    s.set_tag_all(&ids, "#Work", true).unwrap();
+    assert_eq!((get(&a).tags.len(), get(&b).tags), (2, vec!["work".to_owned()]));
+    assert!(get(&c).tags.is_empty());
+    s.set_tag_all(&ids, "home", false).unwrap();
+    assert_eq!(get(&a).tags, ["work"]);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(get(&a).tags, ["home"]);
+    assert!(get(&b).tags.is_empty() && get(&under).tags.is_empty());
+    assert!(s.set_tag_all(&ids, " # ", true).is_err());
+
+    s.set_priority_all(&ids, 2).unwrap();
+    assert_eq!((get(&a).priority, get(&b).priority, get(&c).priority), (2, 2, 0));
+    s.undo().unwrap();
+    assert_eq!((get(&a).priority, get(&b).priority), (0, 3));
+
+    s.set_someday_all(&[a.clone(), c.clone()]).unwrap();
+    assert!(get(&a).someday && get(&c).someday && get(&a).deadline.is_some());
+    s.undo().unwrap();
+    assert!(!get(&a).someday && !get(&c).someday);
+
+    // Done covers what's under it; the repeating one moves on, and one done already stays as it was.
+    s.set_completed(&c, true, today()).unwrap();
+    let before = get(&c).completed_at;
+    s.set_completed_all(&[a.clone(), under.clone(), b.clone(), c.clone()], true, today())
+        .unwrap();
+    assert!(get(&a).completed_at.is_some() && get(&under).completed_at.is_none());
+    assert_eq!(get(&b).start.as_deref(), Some("2026-11-09"));
+    assert_eq!(get(&c).completed_at, before);
+    s.undo().unwrap();
+    assert!(get(&a).completed_at.is_none() && get(&c).completed_at.is_some());
+    assert_eq!(get(&b).start.as_deref(), Some("2026-11-08"));
+
+    s.delete_all(&ids).unwrap();
+    assert_eq!(s.trash().unwrap().len(), 2, "the subtask goes with its task");
+    s.undo().unwrap();
+    assert!(s.trash().unwrap().is_empty());
+    assert_eq!(get(&under).title, "under a");
+}

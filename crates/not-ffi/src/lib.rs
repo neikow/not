@@ -1215,6 +1215,36 @@ impl NotStore {
         Ok(self.store.set_tags(&id, &tags)?)
     }
 
+    /// Completes or reopens several tasks in one undo step.
+    pub fn set_completed_all(
+        &self,
+        ids: Vec<String>,
+        completed: bool,
+        today: String,
+    ) -> Result<(), NotError> {
+        Ok(self.store.set_completed_all(&ids, completed, date(&today)?)?)
+    }
+
+    /// Puts several tasks away for someday, in one undo step.
+    pub fn set_someday_all(&self, ids: Vec<String>) -> Result<(), NotError> {
+        Ok(self.store.set_someday_all(&ids)?)
+    }
+
+    /// 0 = none … 3 = high, for several tasks in one undo step.
+    pub fn set_priority_all(&self, ids: Vec<String>, priority: u8) -> Result<(), NotError> {
+        Ok(self.store.set_priority_all(&ids, priority)?)
+    }
+
+    /// Adds a tag to several tasks, or takes it off them, in one undo step.
+    pub fn set_tag_all(&self, ids: Vec<String>, tag: String, on: bool) -> Result<(), NotError> {
+        Ok(self.store.set_tag_all(&ids, &tag, on)?)
+    }
+
+    /// Deletes several tasks with their subtasks, in one undo step.
+    pub fn delete_all(&self, ids: Vec<String>) -> Result<(), NotError> {
+        Ok(self.store.delete_all(&ids)?)
+    }
+
     pub fn set_notes(&self, id: String, notes: String) -> Result<(), NotError> {
         Ok(self.store.set_notes(&id, &notes)?)
     }

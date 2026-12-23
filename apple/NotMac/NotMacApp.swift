@@ -76,11 +76,11 @@ private struct TaskCommands: Commands {
             Divider()
         }
         CommandMenu("Task") {
-            Button(model.selectedTask?.completedAt == nil ? "Complete" : "Mark as Not Completed") {
+            Button(model.selectedTasks.contains { $0.completedAt == nil } || model.selectedTasks.isEmpty ? "Complete" : "Mark as Not Completed") {
                 model.toggleSelected()
             }
             .keyboardShortcut("k")
-            .disabled(model.selectedTask == nil)
+            .disabled(model.selectedTasks.isEmpty)
             Button(model.showsInspector ? "Hide Info" : "Show Info") { model.showsInspector.toggle() }
                 .keyboardShortcut("i")
             Divider()
