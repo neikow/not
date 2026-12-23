@@ -62,6 +62,8 @@ impl Store {
                         "usual": if rule.usual_on { "on" } else { "off" },
                         "nudge_minutes": rule.nudge_minutes,
                         "weekdays": h.habit.days,
+                        "remind_at": h.habit.remind_at,
+                        "on_hold": h.on_hold,
                         "switches": switches,
                     }));
                 }
@@ -82,6 +84,8 @@ impl Store {
                     "goal": h.habit.goal,
                     "period": period,
                     "weekdays": h.habit.days,
+                    "remind_at": h.habit.remind_at,
+                    "on_hold": h.on_hold,
                     "check_ins": days,
                 }))
             })

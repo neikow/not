@@ -1465,6 +1465,21 @@ async fn habits_are_made_edited_and_deleted_in_the_browser() {
         ("Jog", 2, not_core::Period::Day, 0b011_1111)
     );
 
+    // A reminder time, and a while on hold.
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    send(&state, post(&page, &habit_form(&html, &[("remind", "08:05")]), c)).await;
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(html.contains(r#"name="remind" value="08:05""#) && html.contains("Put on hold"));
+    send(&state, post(&format!("{page}/hold"), "on=on", c)).await;
+    client.sync(&phone).await.unwrap();
+    let held = phone.habits(&day).unwrap().remove(0);
+    assert_eq!((held.on_hold, held.habit.remind_at), (true, Some(485)));
+    let (_, _, html) = send(&state, get("/habits", c)).await;
+    assert!(html.contains("On hold") && html.contains("All done for today"));
+    send(&state, post(&format!("{page}/hold"), "on=", c)).await;
+    client.sync(&phone).await.unwrap();
+    assert!(!phone.habits(&day).unwrap()[0].on_hold);
+
     // Deleted, and back with Undo, twice.
     let (_, location, _) = send(&state, post(&format!("{page}/delete"), "", c)).await;
     client.sync(&phone).await.unwrap();
@@ -1487,6 +1502,7 @@ async fn habits_are_made_edited_and_deleted_in_the_browser() {
         get(&page, None),
         post(&page, "title=x", None),
         post(&format!("{page}/switch"), "ago=0", None),
+        post(&format!("{page}/hold"), "on=on", None),
         post(&format!("{page}/delete"), "", None),
         post(&format!("{page}/restore"), "", None),
     ] {

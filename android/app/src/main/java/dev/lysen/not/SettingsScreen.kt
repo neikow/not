@@ -358,6 +358,8 @@ private fun RemindersPage() {
         AnimatedVisibility(s.digest) { TimeRow("Every day at", s.digestAt) { reminders.update(s.copy(digestAt = it)) } }
     }
     Section("Habits", padded = false) {
+        ToggleRow("At a habit's own time", "Set in the habit, when it's still to do", s.habitTimes) { reminders.update(s.copy(habitTimes = it)) }
+        RowDivider(16.dp)
         ToggleRow("Evening nudge", "Habits still to do", s.habits) { reminders.update(s.copy(habits = it)) }
         AnimatedVisibility(s.habits) { TimeRow("Every day at", s.habitsAt) { reminders.update(s.copy(habitsAt = it)) } }
     }
@@ -424,7 +426,7 @@ private fun TimeRow(label: String, minutes: Int, onChange: (Int) -> Unit) {
     ) {
         Text(label, style = Not.type.body, color = Not.colors.inkMuted, modifier = Modifier.weight(1f))
         Text(
-            "%d:%02d".format(minutes / 60, minutes % 60),
+            minutesText(minutes),
             style = Not.type.label,
             color = Not.colors.accentInk,
             modifier = Modifier.clay(Not.colors.clay.soft, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),

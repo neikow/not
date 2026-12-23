@@ -88,7 +88,7 @@ class TimedAlerts(private val app: NotApp) {
             val rule = summary.habit.timed ?: continue
             val state = summary.timed ?: continue
             val since = state.since ?: continue
-            if (state.on == rule.usualOn) continue
+            if (state.on == rule.usualOn || summary.onHold) continue
             val timed = summary.timedLive(now, now)!!
             // Once today's goal can't be missed, the notification has done its job; the stretch
             // keeps counting in the app and widget.
@@ -116,7 +116,7 @@ class TimedAlerts(private val app: NotApp) {
         // A nudge whose stretch ended has nothing left to say.
         for (summary in habits) {
             val rule = summary.habit.timed ?: continue
-            if (summary.timed?.on == rule.usualOn) NotificationManagerCompat.from(app).cancel(nudgeId(summary.habit.id))
+            if (summary.timed?.on == rule.usualOn || summary.onHold) NotificationManagerCompat.from(app).cancel(nudgeId(summary.habit.id))
         }
         prefs.edit().putStringSet(KEY_SHOWN, wantShown).putStringSet(KEY_NUDGES, wantNudge).apply()
     }

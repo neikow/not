@@ -807,10 +807,25 @@ final class AppModel {
     }
 
     func moveHabit(from source: Int, to destination: Int) {
-        // `destination` counts the moved row itself when moving down.
-        let index = source < destination ? destination - 1 : destination
-        run { try store.moveHabit(id: shownHabits[source].habit.id, index: UInt32(index)) }
+        let moved = shownHabits[source]
+        var order = shownHabits
+        order.move(fromOffsets: [source], toOffset: destination)
+        // Habits on hold stay last, whatever their place among the others.
+        run { try store.placeHabit(id: moved.habit.id, shown: order.filter { $0.onHold == moved.onHold }.map(\.habit.id)) }
     }
+
+    /// Reminds about the habit at `minutes` after midnight, on days it's still to do; nil doesn't.
+    func setHabitReminder(_ id: String, _ minutes: UInt32?) {
+        run { try store.setHabitReminder(id: id, minutes: minutes) }
+    }
+
+    /// Puts the habit on hold as of today (never due, its streak waits), or takes it up again.
+    func setHabitHeld(_ id: String, _ held: Bool) {
+        run { held ? try store.holdHabit(id: id, today: today) : try store.takeUpHabit(id: id, today: today) }
+    }
+
+    /// On hold as of today, whatever day is shown.
+    func isHabitHeld(_ id: String) -> Bool { habits.contains { $0.habit.id == id && $0.onHold } }
 
     /// Check-ins per day (`YYYY-MM-DD`) from `from` through today.
     func habitHistory(_ id: String, from: Date) -> [String: UInt32] {
@@ -910,6 +925,11 @@ final class AppModel {
     /// Titles of habits due on `day` and not done yet.
     func reminderHabitsLeft(on day: String) -> [String] {
         (run { try store.habits(date: day, nowMs: Self.nowMs(), utcOffsetMinutes: Self.utcOffsetMinutes()) } ?? []).filter { $0.due && !$0.done }.map(\.habit.title)
+    }
+
+    /// Habits as of `day`, for the reminders at their own times.
+    func reminderHabits(on day: String) -> [HabitSummary] {
+        run { try store.habits(date: day, nowMs: Self.nowMs(), utcOffsetMinutes: Self.utcOffsetMinutes()) } ?? []
     }
 
     /// From a notification's Done button.

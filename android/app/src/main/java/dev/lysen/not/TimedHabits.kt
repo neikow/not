@@ -238,6 +238,7 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
                     Text(
                         when {
                             // Why it isn't counted today: its Repeat days leave this one out.
+                            summary.onHold -> "On hold"
                             !summary.inDayCount -> if (state.isToday) "Not scheduled today" else "Not scheduled"
                             state.isToday -> timedStatus(rule, live, now)
                             else -> pastDayText(live)
@@ -246,6 +247,7 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
                         modifier = Modifier.weight(1f, fill = false),
                         style = Not.type.caption,
                         color = when {
+                            summary.onHold -> colors.inkMuted
                             live.atMostOff && live.leftMs < 0 -> colors.danger
                             unusual && live.on && state.isToday -> colors.accentInk
                             else -> colors.inkMuted
@@ -256,7 +258,7 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
                     if (summary.streak > 0u) Streak(summary.streak, habit.period)
                 }
             }
-            if (state.isToday) SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onMenu(true) })
+            if (state.isToday && !summary.onHold) SwitchPill(rule, live.on, live.tracked, onSwitch = onSwitch, onLongPress = { onMenu(true) })
         }
         if (state.isToday) {
             TimedMenu(
@@ -399,9 +401,10 @@ fun TimedSheet(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewM
             }
 
             HabitSection("Reminder") {
+                ReminderTime(habit, viewModel)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (rule.nudgeMinutes == 0u) "None"
+                        if (rule.nudgeMinutes == 0u) "Not while ${stateName(rule, !rule.usualOn).lowercase()}"
                         else "After ${durationText(rule.nudgeMinutes.toLong() * MINUTE)} ${stateName(rule, !rule.usualOn).lowercase()}",
                         style = Not.type.body,
                         modifier = Modifier.weight(1f),
@@ -470,6 +473,8 @@ fun TimedSheet(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewM
             }
 
             HabitSection("Last 15 weeks") { TimedHistory(summary, state.today, viewModel, weeks = 15) }
+
+            HoldButton(habit, state.heldNow(habit.id), viewModel, close)
 
             Button("Delete habit", {
                 close()

@@ -111,6 +111,8 @@ struct HabitsView: View {
                     }
                 }
                 Divider()
+                let held = model.isHabitHeld(id)
+                Button(held ? "Take Up Again" : "Put on Hold") { model.setHabitHeld(id, !held) }
                 Button("Delete", role: .destructive) { model.deleteHabit(id) }
             }
         } primaryAction: { ids in
@@ -205,7 +207,7 @@ private struct HabitRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(habit.title)
                     // Weekly and monthly habits can be done any day, so they never read as off today.
-                    .foregroundStyle(summary.due || !habit.isDaily ? .primary : .secondary)
+                    .foregroundStyle(summary.due || !habit.isDaily && !summary.onHold ? .primary : .secondary)
                 HStack(spacing: 8) {
                     Text(scheduleText(habit, summary))
                     if summary.streak > 0 {
@@ -239,7 +241,7 @@ struct HabitRing: View {
         } else if habit.isDaily {
             CheckRing(count: summary.count, goal: habit.goal, due: summary.due, size: size)
         } else {
-            CheckRing(count: summary.progress, goal: habit.goal, due: true, size: size, checkedToday: summary.count > 0)
+            CheckRing(count: summary.progress, goal: habit.goal, due: !summary.onHold, size: size, checkedToday: summary.count > 0)
         }
     }
 }
@@ -344,6 +346,25 @@ struct HabitInspector: View {
     }
 }
 
+/// When to remind about a habit that's still to do: a time, or none.
+private struct ReminderTimeRow: View {
+    let model: AppModel
+    let habit: Habit
+
+    var body: some View {
+        Toggle("Remind", isOn: Binding(
+            get: { habit.remindAt != nil },
+            set: { model.setHabitReminder(habit.id, $0 ? 8 * 60 : nil) }
+        ))
+        if let at = habit.remindAt {
+            TimeField(label: "At", minutes: Binding(
+                get: { Int(at) },
+                set: { model.setHabitReminder(habit.id, UInt32($0)) }
+            ))
+        }
+    }
+}
+
 private struct HabitDetail: View {
     let model: AppModel
     let summary: HabitSummary
@@ -369,7 +390,7 @@ private struct HabitDetail: View {
                     VStack(alignment: .leading) {
                         if habit.isDaily {
                             Text("\(summary.count) of \(habit.goal)").font(.title3.monospacedDigit())
-                            Text(summary.due ? (model.isHabitToday ? "Due today" : "Was due") : (model.isHabitToday ? "Not scheduled today" : "Wasn't scheduled"))
+                            Text(summary.onHold ? "On hold" : summary.due ? (model.isHabitToday ? "Due today" : "Was due") : (model.isHabitToday ? "Not scheduled today" : "Wasn't scheduled"))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {
                             Text("\(summary.progress) of \(habit.goal) this \(periodName(habit.period))").font(.title3.monospacedDigit())
@@ -411,12 +432,22 @@ private struct HabitDetail: View {
                 LabeledContent("Best", value: streakText(summary.bestStreak, habit.period))
             }
 
+            Section {
+                ReminderTimeRow(model: model, habit: habit)
+            } footer: {
+                Text("On days it's still to do. This Mac rings too once switched on in Settings → General.")
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Last 18 weeks") {
                 HistoryGrid(model: model, summary: summary, weeks: 18)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
 
             Section {
+                let held = model.isHabitHeld(habit.id)
+                Button(held ? "Take Up Again" : "Put on Hold") { model.setHabitHeld(habit.id, !held) }
+                    .help("On hold, a habit is never due and its streak waits")
                 Button("Delete Habit", role: .destructive) { model.deleteHabit(habit.id) }
             }
         }
@@ -530,6 +561,7 @@ func isScheduled(_ days: UInt8, _ weekday: Int) -> Bool {
 }
 
 func scheduleText(_ habit: Habit, _ summary: HabitSummary) -> String {
+    if summary.onHold { return "On hold" }
     if !habit.isDaily { return "\(goalText(habit.goal, habit.period)) · \(summary.progress) so far" }
     let days: String = switch habit.days {
     case everyDay(): "Every day"
@@ -562,7 +594,9 @@ extension HabitSummary {
 
     /// Counted in the day's "2 of 5 done": every habit in the list, except a daily or timed one on a
     /// day it isn't scheduled with nothing logged (or tracked), so rest days can be all done.
+    /// Habits on hold never do.
     var inDayCount: Bool {
+        if onHold { return false }
         if !habit.isDaily { return true }
         if habit.timed != nil { return due || (timed.map { $0.onMs + $0.offMs > 0 } ?? false) }
         return due || count > 0

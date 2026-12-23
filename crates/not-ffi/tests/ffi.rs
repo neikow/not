@@ -495,3 +495,20 @@ fn links_come_with_utf16_ranges_and_their_site() {
     assert_eq!(links[0].url, "https://www.a.example/x");
     assert_eq!(links[0].host, "a.example");
 }
+
+#[test]
+fn a_habit_goes_on_hold_and_keeps_its_reminder_time() {
+    let db = TempDb::new("habit-hold");
+    let store = NotStore::new(db.path()).unwrap();
+    let id = store.create_habit("Run".into(), 1, not_ffi::every_day()).unwrap();
+    store.set_habit_reminder(id.clone(), Some(8 * 60)).unwrap();
+    store.hold_habit(id.clone(), TODAY.into()).unwrap();
+    let h = store.habits(TODAY.into(), 0, 0).unwrap().remove(0);
+    assert_eq!(
+        (h.on_hold, h.wants_reminder, h.habit.remind_at),
+        (true, false, Some(480))
+    );
+    store.take_up_habit(id.clone(), TODAY.into()).unwrap();
+    assert!(store.habits(TODAY.into(), 0, 0).unwrap()[0].wants_reminder);
+    assert!(store.hold_habit(id, "tomorrow".into()).is_err());
+}

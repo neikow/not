@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.core.HabitSummary
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -34,11 +35,13 @@ data class ReminderSettings(
     /** An evening nudge naming the habits still to do today. */
     val habits: Boolean = true,
     val habitsAt: Int = 20 * 60,
+    /** At the time set in a habit, when it's still to do. */
+    val habitTimes: Boolean = true,
 )
 
 /**
- * Keeps alarms in step with the store: one per task due at a time in the coming week, plus the
- * morning digest and the evening habit nudge. [reschedule] is cheap and idempotent, so it runs after
+ * Keeps alarms in step with the store: one per task due at a time in the coming week, one per
+ * habit with a reminder time, plus the morning digest and the evening habit nudge. [reschedule] is cheap and idempotent, so it runs after
  * every change, at boot and when the clock or time zone changes.
  */
 class Reminders(private val app: NotApp) {
@@ -70,6 +73,7 @@ class Reminders(private val app: NotApp) {
             .putInt(KEY_DIGEST_AT, settings.digestAt)
             .putBoolean(KEY_HABITS, settings.habits)
             .putInt(KEY_HABITS_AT, settings.habitsAt)
+            .putBoolean(KEY_HABIT_TIMES, settings.habitTimes)
             .apply()
         reschedule()
     }
@@ -95,8 +99,36 @@ class Reminders(private val app: NotApp) {
 
         dailyIntent(ACTION_DIGEST).let { if (s.digest) setAlarm(next(now, s.digestAt), it) else alarms.cancel(it) }
         dailyIntent(ACTION_HABITS).let { if (s.habits) setAlarm(next(now, s.habitsAt), it) else alarms.cancel(it) }
+        rescheduleHabits(now, s.habitTimes)
         app.places.registerAll()
     }
+
+    /** The next alarm of each habit with a time. Whether there's still something to say is seen then. */
+    private fun rescheduleHabits(now: LocalDateTime, on: Boolean) {
+        val timed = habits().filter { it.habit.remindAt != null }
+        val wanted = if (on) timed.filter { !it.onHold }.associate { it.habit.id to it.habit.remindAt!!.toInt() } else emptyMap()
+        for (id in prefs.getStringSet(KEY_HABITS_SCHEDULED, emptySet()).orEmpty() - wanted.keys) alarms.cancel(habitIntent(ACTION_HABIT, id))
+        for ((id, minutes) in wanted) setAlarm(next(now, minutes), habitIntent(ACTION_HABIT, id))
+        prefs.edit().putStringSet(KEY_HABITS_SCHEDULED, wanted.keys).apply()
+        // Done since, here or on another device: its reminder has nothing left to say.
+        for (summary in timed) if (!summary.wantsReminder) NotificationManagerCompat.from(app).cancel(habitNotification(summary.habit.id))
+    }
+
+    private fun habits(): List<HabitSummary> =
+        runCatching { app.store.habitsNow(LocalDate.now().toString()) }.getOrNull().orEmpty()
+
+    private fun habitIntent(action: String, id: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            app,
+            0,
+            Intent(app, ReminderReceiver::class.java)
+                .setAction(action)
+                .setData(android.net.Uri.parse("not://$action/$id"))
+                .putExtra(EXTRA_ID, id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun habitNotification(id: String) = "habit:$id".hashCode()
 
     /** Open tasks starting at a time in the next week, by id: when, and the title to show. */
     private fun timedTasks(now: LocalDateTime): Map<String, Pair<LocalDateTime, String>> {
@@ -187,7 +219,7 @@ class Reminders(private val app: NotApp) {
     }
 
     internal fun showHabits() {
-        val left = runCatching { app.store.habitsNow(LocalDate.now().toString()) }.getOrNull().orEmpty()
+        val left = habits()
             .filter { it.due && !it.done }
         if (left.isNotEmpty()) {
             notify(
@@ -202,6 +234,53 @@ class Reminders(private val app: NotApp) {
             )
         }
         reschedule()
+    }
+
+    /** A habit's own time came: a reminder, if it's still to do today. */
+    internal fun showHabit(id: String) {
+        val summary = habits().firstOrNull { it.habit.id == id }
+        if (summary != null && summary.wantsReminder && _settings.value.habitTimes) {
+            val habit = summary.habit
+            val rule = habit.timed
+            notify(
+                habitNotification(id),
+                NotificationCompat.Builder(app, CHANNEL_TASKS)
+                    .setSmallIcon(R.drawable.ic_repeat)
+                    .setContentTitle(habit.title)
+                    .setContentText(
+                        when {
+                            rule != null -> timedGoalText(rule, habit.goal)
+                            habit.isDaily && habit.goal == 1u -> null
+                            else -> "${summary.progress} of ${habit.goal} ${if (habit.isDaily) "today" else "this ${periodName(habit.period)}"}"
+                        },
+                    )
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(openApp(tab = Tab.Habits.name))
+                    .addAction(0, if (rule != null) switchLabel(rule, on = false) else "Check in", habitIntent(ACTION_CHECK_IN, id))
+                    .build(),
+            )
+        }
+        reschedule()
+    }
+
+    /** From a habit's reminder: a check-in, or a timed habit switched on. */
+    internal fun checkIn(id: String) {
+        NotificationManagerCompat.from(app).cancel(habitNotification(id))
+        // Done or taken away since, maybe on another device: a late tap changes nothing.
+        val summary = habits().firstOrNull { it.habit.id == id && it.wantsReminder } ?: return
+        try {
+            if (summary.habit.isTimed) {
+                val now = nowMs()
+                app.store.setHabitState(id, true, now, null, now)
+                app.timedAlerts.refresh()
+            } else {
+                app.store.logHabit(id, LocalDate.now().toString(), 1)
+            }
+        } catch (_: NotException) {
+            // Gone already: nothing to do.
+        }
     }
 
     /** "Tomorrow" on a task's notification: its start date moves to tomorrow, time kept. */
@@ -279,6 +358,7 @@ class Reminders(private val app: NotApp) {
         digestAt = prefs.getInt(KEY_DIGEST_AT, 9 * 60),
         habits = prefs.getBoolean(KEY_HABITS, true),
         habitsAt = prefs.getInt(KEY_HABITS_AT, 20 * 60),
+        habitTimes = prefs.getBoolean(KEY_HABIT_TIMES, true),
     )
 
     companion object {
@@ -290,6 +370,8 @@ class Reminders(private val app: NotApp) {
         internal const val ACTION_TASK = "dev.lysen.not.REMIND_TASK"
         internal const val ACTION_DIGEST = "dev.lysen.not.REMIND_DIGEST"
         internal const val ACTION_HABITS = "dev.lysen.not.REMIND_HABITS"
+        internal const val ACTION_HABIT = "dev.lysen.not.REMIND_HABIT"
+        internal const val ACTION_CHECK_IN = "dev.lysen.not.REMIND_CHECK_IN"
         internal const val ACTION_DONE = "dev.lysen.not.REMIND_DONE"
         internal const val ACTION_SNOOZE = "dev.lysen.not.REMIND_SNOOZE"
         internal const val ACTION_SNOOZED = "dev.lysen.not.REMIND_SNOOZED"
@@ -303,6 +385,8 @@ class Reminders(private val app: NotApp) {
         private const val KEY_DIGEST_AT = "digest_at"
         private const val KEY_HABITS = "habits"
         private const val KEY_HABITS_AT = "habits_at"
+        private const val KEY_HABIT_TIMES = "habit_times"
+        private const val KEY_HABITS_SCHEDULED = "habits_scheduled"
 
         /** The next [minutes]-after-midnight from [now], today or tomorrow. */
         fun next(now: LocalDateTime, minutes: Int): LocalDateTime {
@@ -328,6 +412,8 @@ class ReminderReceiver : BroadcastReceiver() {
             Reminders.ACTION_TASK, Reminders.ACTION_SNOOZED -> if (id != null) reminders.showTask(id, title)
             Reminders.ACTION_DIGEST -> reminders.showDigest()
             Reminders.ACTION_HABITS -> reminders.showHabits()
+            Reminders.ACTION_HABIT -> if (id != null) reminders.showHabit(id)
+            Reminders.ACTION_CHECK_IN -> if (id != null) reminders.checkIn(id)
             Reminders.ACTION_DONE -> if (id != null) reminders.complete(id)
             Reminders.ACTION_SNOOZE -> if (id != null) reminders.snooze(id, title)
             Reminders.ACTION_TOMORROW -> if (id != null) reminders.putOff(id)

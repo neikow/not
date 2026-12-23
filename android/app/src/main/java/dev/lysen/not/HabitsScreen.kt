@@ -1,5 +1,11 @@
 package dev.lysen.not
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.app.TimePickerDialog
+import android.Manifest
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectable
 import java.time.temporal.ChronoUnit
@@ -162,8 +168,9 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
             items(reorder.items, key = { it.habit.id }) { summary ->
                 val modifier = (if (reorder.isDragging(summary)) Modifier else Modifier.animateItem())
                     .reorderable(reorder, summary, summary.habit.id) {
-                        reorder.start(summary, canSwap = { true }, onDrop = { order ->
-                            viewModel.move(summary.habit.id, order.indexOfFirst { it.habit.id == summary.habit.id })
+                        // Habits on hold stay last, whatever their place among the others.
+                        reorder.start(summary, canSwap = { it.onHold == summary.onHold }, onDrop = { order ->
+                            viewModel.move(summary.habit.id, order.filter { it.onHold == summary.onHold }.map { it.habit.id })
                         }, onHold = { if (summary.habit.isTimed && state.isToday) held = summary.habit.id })
                     }
                 if (summary.habit.isTimed) {
@@ -213,7 +220,7 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
         if (it.habit.isTimed) {
             TimedSheet(it, state, viewModel, onDismiss = { viewModel.open(null) }, onEarlier = { on -> earlier = Switched(it.habit.id, on) })
         } else {
-            HabitSheet(it, state.day, state.today, state.loadedAt, viewModel, onDismiss = { viewModel.open(null) })
+            HabitSheet(it, state.heldNow(it.habit.id), state.day, state.today, state.loadedAt, viewModel, onDismiss = { viewModel.open(null) })
         }
     }
     earlier?.let { switched ->
@@ -325,7 +332,7 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
         })
         Column(Modifier.weight(1f)) {
             // Weekly and monthly habits can be done any day, so they never read as off today.
-            Text(habit.title, style = Not.type.body, color = if (summary.due || !habit.isDaily) colors.ink else colors.inkMuted, maxLines = 1)
+            Text(habit.title, style = Not.type.body, color = if (summary.due || !habit.isDaily && !summary.onHold) colors.ink else colors.inkMuted, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(scheduleText(habit, summary), style = Not.type.caption, color = colors.inkMuted, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
                 if (summary.streak > 0u) Streak(summary.streak, habit.period)
@@ -343,7 +350,7 @@ internal fun HabitRing(summary: HabitSummary, onClick: () -> Unit, size: Dp = 32
     if (habit.isDaily) {
         CheckRing(summary.count, habit.goal, summary.due, onClick, size, contentDescription = habit.title)
     } else {
-        CheckRing(summary.progress, habit.goal, due = true, onClick, size, checkedToday = summary.count > 0u, contentDescription = habit.title)
+        CheckRing(summary.progress, habit.goal, due = !summary.onHold, onClick, size, checkedToday = summary.count > 0u, contentDescription = habit.title)
     }
 }
 
@@ -451,7 +458,7 @@ internal fun DayDot(count: UInt, goal: UInt, scheduled: Boolean, size: Dp, ringe
 
 /** Everything about one habit: today's count, schedule, streaks, history, delete. Saves as you go. */
 @Composable
-private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, version: Long, viewModel: HabitsViewModel, onDismiss: () -> Unit) {
+private fun HabitSheet(summary: HabitSummary, heldNow: Boolean, day: LocalDate, today: LocalDate, version: Long, viewModel: HabitsViewModel, onDismiss: () -> Unit) {
     val habit = summary.habit
     val colors = Not.colors
     var title by remember(habit.id) { mutableStateOf(habit.title) }
@@ -479,11 +486,12 @@ private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, 
                 Column(Modifier.weight(1f)) {
                     if (habit.isDaily) {
                         Text("${summary.count} of ${habit.goal} $onDay", style = Not.type.bodyStrong)
-                        Text(if (summary.due) "Due $onDay" else "Not scheduled $onDay", style = Not.type.caption, color = colors.inkMuted)
+                        Text(if (summary.onHold) "On hold" else if (summary.due) "Due $onDay" else "Not scheduled $onDay", style = Not.type.caption, color = colors.inkMuted)
                     } else {
                         Text("${summary.progress} of ${habit.goal} this ${periodName(habit.period)}", style = Not.type.bodyStrong)
                         Text(
                             when {
+                                summary.onHold -> "On hold"
                                 summary.count > 1u -> "${summary.count} check-ins $onDay"
                                 summary.count == 1u -> "Checked in $onDay"
                                 summary.done -> "Goal met"
@@ -522,6 +530,8 @@ private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, 
             // Only daily habits keep to weekdays; a week's or month's goal takes any day.
             if (habit.isDaily) HabitSection("Repeat") { WeekdayPicker(habit.days, onChange = { save(days = it) }) }
 
+            HabitSection("Reminder") { ReminderTime(habit, viewModel) }
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Stat("Current streak", streakText(summary.streak, habit.period), Modifier.weight(1f))
                 Stat("Best", streakText(summary.bestStreak, habit.period), Modifier.weight(1f))
@@ -529,11 +539,62 @@ private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, 
 
             HabitSection("Last 15 weeks") { HistoryGrid(summary, today, viewModel, weeks = 15, version) }
 
+            HoldButton(habit, heldNow, viewModel, close)
+
             Button("Delete habit", {
                 close()
                 viewModel.delete(habit)
             }, kind = ButtonKind.Danger, icon = R.drawable.ic_delete)
         }
+    }
+}
+
+/** When to remind about a habit that's still to do: a time, or none. */
+@Composable
+internal fun ReminderTime(habit: Habit, viewModel: HabitsViewModel) {
+    val context = LocalContext.current
+    val app = context.applicationContext as NotApp
+    val at = habit.remindAt?.toInt()
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { app.reminders.reschedule() }
+    fun pick() {
+        val from = at ?: (8 * 60)
+        TimePickerDialog(context, { _, h, m ->
+            if (!app.reminders.canNotify && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            viewModel.remindAt(habit.id, h * 60 + m)
+        }, from / 60, from % 60, true).show()
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (at == null) "At no set time" else "When it's still to do, at",
+            style = Not.type.body,
+            modifier = Modifier.weight(1f),
+        )
+        if (at != null) IconButton(R.drawable.ic_close, "Remove the reminder", { viewModel.remindAt(habit.id, null) }, tint = Not.colors.inkMuted)
+        Text(
+            if (at == null) "Set a time" else minutesText(at),
+            style = Not.type.label,
+            color = Not.colors.accentInk,
+            modifier = Modifier
+                .pressable(::pick, onClickLabel = "Change time")
+                .clay(Not.colors.clay.soft, CircleShape)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+        )
+    }
+}
+
+/** Puts a habit on hold (never due, its streak waits), or takes it up again. */
+@Composable
+internal fun HoldButton(habit: Habit, heldNow: Boolean, viewModel: HabitsViewModel, close: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(if (heldNow) "Take up again" else "Put on hold", {
+            close()
+            if (heldNow) viewModel.takeUp(habit) else viewModel.hold(habit)
+        }, kind = ButtonKind.Secondary, icon = if (heldNow) R.drawable.ic_play else R.drawable.ic_someday)
+        Text(
+            if (heldNow) "On hold: never due, and the streak waits." else "For a break: it's never due, and its streak and history stay.",
+            style = Not.type.caption,
+            color = Not.colors.inkMuted,
+        )
     }
 }
 
@@ -709,6 +770,7 @@ private val GridStep = 24.dp
 internal fun isScheduled(days: UByte, day: DayOfWeek) = days.toInt() and (1 shl day.ordinal) != 0
 
 internal fun scheduleText(habit: Habit, summary: HabitSummary): String {
+    if (summary.onHold) return "On hold"
     if (!habit.isDaily) return "${goalText(habit.goal, habit.period)} · ${summary.progress} so far"
     val days = when (habit.days.toInt()) {
         everyDay().toInt() -> "Every day"

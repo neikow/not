@@ -29,6 +29,11 @@ const AIM: &str = "aim";
 const USUAL: &str = "usual";
 /// Timed habits: minutes out of the usual state before a reminder; absent or 0 for none.
 const NUDGE: &str = "nudge";
+/// When to remind about it on days it's still to do: minutes after midnight, on the user's clock.
+const REMIND_AT: &str = "remind_at";
+/// Times it was put on hold: a map from the first day to the day it was taken up again (that day
+/// not included), or `""` while it still is. Keyed by day, so two devices merge.
+const HOLDS: &str = "holds";
 /// Longest goal for a timed habit: a whole day.
 const MAX_MINUTES: u32 = 24 * 60;
 pub const EVERY_DAY: u8 = 0b111_1111;
@@ -93,6 +98,26 @@ pub struct Habit {
     pub period: Period,
     /// Set for timed habits, whose `goal` is minutes per day (always daily).
     pub timed: Option<TimedRule>,
+    /// Minutes after midnight to remind about it at, on days it's still to do.
+    pub remind_at: Option<u32>,
+}
+
+/// Days a habit is on hold: from the first to the second (not included), or on from the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hold {
+    from: Date,
+    until: Option<Date>,
+}
+
+impl Hold {
+    /// Covers any of the days `first..=last`.
+    fn touches(&self, first: Date, last: Date) -> bool {
+        self.from <= last && self.until.is_none_or(|until| until > first)
+    }
+}
+
+fn held(holds: &[Hold], first: Date, last: Date) -> bool {
+    holds.iter().any(|h| h.touches(first, last))
 }
 
 /// A habit as of a given day, for the habits screen.
@@ -118,6 +143,11 @@ pub struct HabitSummary {
     /// that count toward the goal (time on, or time off for "at most" habits), and `done` says
     /// the day's goal is met (for "at most" habits: still within the allowance).
     pub timed: Option<TimedState>,
+    /// Put on hold that day: nothing is due, and the streak waits.
+    pub on_hold: bool,
+    /// Still to do that day, so worth its reminder. Weekly and monthly ones are, on days without a
+    /// check-in, until the goal is met.
+    pub wants_reminder: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +249,60 @@ impl Store {
         })
     }
 
+    /// Reminds about the habit at `minutes` after midnight on days it's still to do; `None` doesn't.
+    pub fn set_habit_reminder(&self, id: &str, minutes: Option<u32>) -> Result<()> {
+        if minutes.is_some_and(|m| m >= 24 * 60) {
+            return Err(Error::Invalid("a reminder is at a time of day".into()));
+        }
+        let id = self.habit_node(id)?;
+        self.transact(|| {
+            let meta = self.habits.get_meta(id)?;
+            match minutes {
+                Some(m) => meta.insert(REMIND_AT, i64::from(m))?,
+                None => meta.delete(REMIND_AT)?,
+            }
+            Ok(())
+        })
+    }
+
+    /// Puts a habit on hold from `today`: it's never due and its streak waits, until
+    /// [`Store::take_up_habit`]. Nothing happens when it is already.
+    pub fn hold_habit(&self, id: &str, today: Date) -> Result<()> {
+        let id = self.habit_node(id)?;
+        if held(&holds_of(&self.habits.get_meta(id)?), today, today) {
+            return Ok(());
+        }
+        self.transact(|| {
+            let holds = self.habits.get_meta(id)?.ensure_mergeable_map(HOLDS)?;
+            Ok(holds.insert(&today.to_string(), "")?)
+        })
+    }
+
+    /// Takes a habit on hold up again as of `today`.
+    pub fn take_up_habit(&self, id: &str, today: Date) -> Result<()> {
+        let id = self.habit_node(id)?;
+        let open: Vec<Hold> = holds_of(&self.habits.get_meta(id)?)
+            .into_iter()
+            .filter(|h| h.until.is_none())
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        self.transact(|| {
+            let holds = self.habits.get_meta(id)?.ensure_mergeable_map(HOLDS)?;
+            for hold in open {
+                let from = hold.from.to_string();
+                if hold.from < today {
+                    holds.insert(&from, today.to_string())?;
+                } else {
+                    // Not even a day: as if it never was.
+                    holds.delete(&from)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub fn move_habit(&self, id: &str, index: usize) -> Result<()> {
         let id = self.habit_node(id)?;
         self.transact(|| {
@@ -311,17 +395,19 @@ impl Store {
         self.habits_at(date, Clock::utc_now())
     }
 
-    /// Habits in user order as of `date` (the user's today); timed habits as of `clock`.
+    /// Habits in user order as of `date` (the user's today), those on hold last; timed habits
+    /// as of `clock`.
     pub fn habits_at(&self, date: &str, clock: Clock) -> Result<Vec<HabitSummary>> {
         let date = Date::parse(date)?;
         let inner = self.lock();
         let mut stmt = inner.db.prepare_cached(
-            "SELECT id, title, goal, days, period, timed, at_most_off, usual_on, nudge
+            "SELECT id, title, goal, days, period, timed, at_most_off, usual_on, nudge, remind_at, holds
              FROM habit ORDER BY position, id",
         )?;
         let habits = stmt
             .query_map([], |r| {
-                Ok(Habit {
+                let holds = read_holds(&r.get::<_, String>(10)?);
+                let habit = Habit {
                     id: r.get(0)?,
                     title: r.get(1)?,
                     goal: r.get(2)?,
@@ -338,28 +424,32 @@ impl Store {
                             })
                         })
                         .transpose()?,
-                })
+                    remind_at: r.get(9)?,
+                };
+                Ok((habit, holds))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        habits
+        let mut habits = habits
             .into_iter()
-            .map(|habit| {
+            .map(|(habit, holds)| {
+                let on_hold = held(&holds, date, date);
                 if let Some(rule) = habit.timed {
                     let switches = load_switches(&inner.db, &habit.id)?;
-                    return Ok(timed_summary(habit, rule, &switches, date, clock));
+                    return Ok(timed_summary(habit, rule, &switches, &holds, date, clock));
                 }
                 let log = load_log(&inner.db, &habit.id)?;
                 let at = |d: Date| log.get(&d).copied().unwrap_or(0);
-                let (streak, best_streak) = streaks(&habit, &log, date);
+                let (streak, best_streak) = streaks(&habit, &log, &holds, date);
                 let start = habit.period.start(date);
                 let progress = log.range(start..=date).map(|(_, &c)| c).sum();
-                let due = match habit.period {
-                    Period::Day => scheduled(habit.days, date),
-                    Period::Week | Period::Month => {
-                        let days_left = habit.period.next(start).days_since(date);
-                        progress < habit.goal && days_left <= i64::from(habit.goal - progress)
-                    }
-                };
+                let due = !on_hold
+                    && match habit.period {
+                        Period::Day => scheduled(habit.days, date),
+                        Period::Week | Period::Month => {
+                            let days_left = habit.period.next(start).days_since(date);
+                            progress < habit.goal && days_left <= i64::from(habit.goal - progress)
+                        }
+                    };
                 Ok(HabitSummary {
                     count: at(date),
                     progress,
@@ -368,11 +458,21 @@ impl Store {
                     week: (0..7).rev().map(|back| at(date.add_days(-back))).collect(),
                     streak,
                     best_streak,
+                    on_hold,
+                    wants_reminder: !on_hold
+                        && progress < habit.goal
+                        && (if habit.period == Period::Day {
+                            due
+                        } else {
+                            at(date) == 0
+                        }),
                     habit,
                     timed: None,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<HabitSummary>>>()?;
+        habits.sort_by_key(|h| h.on_hold);
+        Ok(habits)
     }
 
     /// Days in `from..=to` with at least one check-in; timed habits measured in UTC (apps use
@@ -496,6 +596,7 @@ fn timed_summary(
     habit: Habit,
     rule: TimedRule,
     switches: &[Switch],
+    holds: &[Hold],
     date: Date,
     clock: Clock,
 ) -> HabitSummary {
@@ -509,7 +610,7 @@ fn timed_summary(
         let local = first.at + i64::from(clock.offset_minutes) * MINUTE;
         let mut day = epoch.add_days(local.div_euclid(timed::DAY));
         while day <= date {
-            if scheduled(habit.days, day) {
+            if scheduled(habit.days, day) && !held(holds, day, day) {
                 if timed::met(&rule, habit.goal, &state_of(day)) {
                     run += 1;
                     best = u32::max(best, run);
@@ -521,11 +622,18 @@ fn timed_summary(
             day = day.add_days(1);
         }
     }
+    let on_hold = held(holds, date, date);
+    let done = timed::met(&rule, habit.goal, &today);
+    let due = !on_hold && scheduled(habit.days, date);
     HabitSummary {
         count: counted,
         progress: counted,
-        done: timed::met(&rule, habit.goal, &today),
-        due: scheduled(habit.days, date),
+        done,
+        due,
+        on_hold,
+        // Running already, it needs no reminder. An allowance starts the day within it, so there
+        // being off is what to remind about.
+        wants_reminder: due && !today.on && (rule.at_most_off || !done),
         week: (0..7)
             .rev()
             .map(|back| timed::counted_minutes(&rule, &state_of(date.add_days(-back))))
@@ -559,8 +667,9 @@ fn scheduled(days: u8, date: Date) -> bool {
 }
 
 /// (current, best) streaks of periods that met the goal, as of `today`: scheduled days for daily
-/// habits, else weeks or months.
-fn streaks(habit: &Habit, log: &BTreeMap<Date, u32>, today: Date) -> (u32, u32) {
+/// habits, else weeks or months. One touched by a hold counts when it's met, and doesn't break the
+/// streak when it isn't.
+fn streaks(habit: &Habit, log: &BTreeMap<Date, u32>, holds: &[Hold], today: Date) -> (u32, u32) {
     let Some(&first) = log.keys().next() else {
         return (0, 0);
     };
@@ -579,7 +688,7 @@ fn streaks(habit: &Habit, log: &BTreeMap<Date, u32>, today: Date) -> (u32, u32) 
             if total >= habit.goal {
                 run += 1;
                 best = u32::max(best, run);
-            } else if start != current {
+            } else if start != current && !held(holds, start, end) {
                 // The current day, week or month is still open.
                 run = 0;
             }
@@ -587,6 +696,45 @@ fn streaks(habit: &Habit, log: &BTreeMap<Date, u32>, today: Date) -> (u32, u32) 
         start = period.next(start);
     }
     (run, best)
+}
+
+fn holds_of(meta: &LoroMap) -> Vec<Hold> {
+    let Some(ValueOrContainer::Container(Container::Map(map))) = meta.get(HOLDS) else {
+        return Vec::new();
+    };
+    map.keys()
+        .filter_map(|from| {
+            let until = meta_str(&map, &from)?;
+            Some(Hold {
+                from: Date::parse(&from).ok()?,
+                until: Date::parse(&until).ok(),
+            })
+        })
+        .collect()
+}
+
+/// Holds as the read model keeps them: `2026-11-08/2026-12-01,2027-01-04/`.
+fn write_holds(holds: &[Hold]) -> String {
+    let one = |h: &Hold| {
+        format!(
+            "{}/{}",
+            h.from,
+            h.until.map(|d| d.to_string()).unwrap_or_default()
+        )
+    };
+    holds.iter().map(one).collect::<Vec<_>>().join(",")
+}
+
+fn read_holds(text: &str) -> Vec<Hold> {
+    text.split(',')
+        .filter_map(|h| {
+            let (from, until) = h.split_once('/')?;
+            Some(Hold {
+                from: Date::parse(from).ok()?,
+                until: Date::parse(until).ok(),
+            })
+        })
+        .collect()
 }
 
 fn period_of(meta: &LoroMap) -> Period {
@@ -622,8 +770,9 @@ pub fn project_habits(tree: &LoroTree, db: &Connection) -> Result<()> {
     db.execute("DELETE FROM habit", [])?;
     db.execute("DELETE FROM habit_switch", [])?;
     let mut insert = db.prepare_cached(
-        "INSERT INTO habit (id, title, goal, days, period, position, timed, at_most_off, usual_on, nudge)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO habit (id, title, goal, days, period, position, timed, at_most_off, usual_on, nudge,
+                            remind_at, holds)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
     let mut insert_switch =
         db.prepare_cached("INSERT INTO habit_switch (habit_id, key, at, on_) VALUES (?1, ?2, ?3, ?4)")?;
@@ -649,6 +798,8 @@ pub fn project_habits(tree: &LoroTree, db: &Connection) -> Result<()> {
             rule.is_some_and(|r| r.at_most_off),
             rule.is_some_and(|r| r.usual_on),
             rule.map_or(0, |r| r.nudge_minutes),
+            meta_i64(&meta, REMIND_AT).filter(|m| (0..24 * 60).contains(m)),
+            write_holds(&holds_of(&meta)),
         ])?;
         for s in timed::switches_of(&meta) {
             insert_switch.execute(params![id.to_string(), s.key, s.at, s.on])?;

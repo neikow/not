@@ -203,3 +203,109 @@ fn monthly_goals_follow_the_calendar() {
     assert!(summary(&store, "2026-11-30").due);
     assert_eq!(summary(&store, "2026-12-01").streak, 0, "November was missed");
 }
+
+#[test]
+fn a_habit_on_hold_keeps_its_streak() {
+    let day = |s: &str| not_core::date::Date::parse(s).unwrap();
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_habit("Run", 1, EVERY_DAY).unwrap();
+    for d in ["2026-11-01", "2026-11-02", "2026-11-03"] {
+        s.log_habit(&id, d, 1).unwrap();
+    }
+    s.hold_habit(&id, day("2026-11-05")).unwrap();
+    s.hold_habit(&id, day("2026-11-06")).unwrap(); // Already is.
+    // The 4th was missed before the hold.
+    assert_eq!(summary(&s, "2026-11-10").streak, 0);
+    s.log_habit(&id, "2026-11-04", 1).unwrap();
+    let held = summary(&s, "2026-11-20");
+    assert!(held.on_hold && !held.due && !held.wants_reminder);
+    assert_eq!((held.streak, held.best_streak), (4, 4));
+    assert!(
+        !summary(&s, "2026-11-04").on_hold,
+        "days before it stay as they were"
+    );
+
+    s.take_up_habit(&id, day("2026-12-01")).unwrap();
+    let back = summary(&s, "2026-12-01");
+    assert!(!back.on_hold && back.due && back.wants_reminder);
+    assert_eq!(back.streak, 4);
+    s.log_habit(&id, "2026-12-01", 1).unwrap();
+    assert_eq!(summary(&s, "2026-12-01").streak, 5);
+    assert_eq!(summary(&s, "2026-12-03").streak, 0, "missed days count again");
+    assert!(summary(&s, "2026-11-20").on_hold);
+
+    // Held and taken up on the same day: as if it never was. One undo step each.
+    s.hold_habit(&id, day("2026-12-02")).unwrap();
+    s.take_up_habit(&id, day("2026-12-02")).unwrap();
+    assert!(summary(&s, "2026-12-02").due);
+    s.undo().unwrap();
+    assert!(summary(&s, "2026-12-02").on_hold);
+}
+
+#[test]
+fn a_week_touched_by_a_hold_does_not_break_the_streak() {
+    let day = |s: &str| not_core::date::Date::parse(s).unwrap();
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_habit("Swim", 2, EVERY_DAY).unwrap();
+    s.update_habit(&id, "Swim", 2, EVERY_DAY, not_core::Period::Week)
+        .unwrap();
+    s.log_habit(&id, "2026-11-03", 2).unwrap();
+    // Wednesday 11 to Wednesday 18: neither week is met, neither counts against it.
+    s.hold_habit(&id, day("2026-11-11")).unwrap();
+    s.take_up_habit(&id, day("2026-11-18")).unwrap();
+    s.log_habit(&id, "2026-11-24", 1).unwrap();
+    let now = summary(&s, "2026-11-25");
+    assert_eq!(now.streak, 1);
+    assert!(now.wants_reminder, "one more this week, none yet today");
+    assert!(!summary(&s, "2026-11-24").wants_reminder, "done for that day");
+}
+
+#[test]
+fn a_reminder_time_is_kept_and_merged() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_habit("Vitamins", 1, EVERY_DAY).unwrap();
+    assert_eq!(summary(&s, "2026-11-08").habit.remind_at, None);
+    s.set_habit_reminder(&id, Some(8 * 60)).unwrap();
+    s.update_habit(&id, "Vitamin D", 1, EVERY_DAY, not_core::Period::Day)
+        .unwrap();
+    assert_eq!(summary(&s, "2026-11-08").habit.remind_at, Some(480));
+    assert!(s.set_habit_reminder(&id, Some(24 * 60)).is_err());
+    s.set_habit_reminder(&id, None).unwrap();
+    assert_eq!(summary(&s, "2026-11-08").habit.remind_at, None);
+}
+
+#[test]
+fn habits_on_hold_come_last_and_two_devices_agree() {
+    let day = |s: &str| not_core::date::Date::parse(s).unwrap();
+    let mut log = Log::default();
+    let (a, b) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+    let run = a.create_habit("Run", 1, EVERY_DAY).unwrap();
+    a.create_habit("Read", 1, EVERY_DAY).unwrap();
+    log.sync(&a);
+    log.sync(&b);
+    // Both put it on hold, on different days; one sets a time meanwhile.
+    a.hold_habit(&run, day("2026-11-03")).unwrap();
+    b.hold_habit(&run, day("2026-11-05")).unwrap();
+    b.set_habit_reminder(&run, Some(7 * 60)).unwrap();
+    for s in [&a, &b, &a] {
+        log.sync(s);
+    }
+    for s in [&a, &b] {
+        let habits = s.habits("2026-11-08").unwrap();
+        let titles: Vec<_> = habits
+            .iter()
+            .map(|h| (h.habit.title.as_str(), h.on_hold))
+            .collect();
+        assert_eq!(titles, [("Read", false), ("Run", true)]);
+        assert_eq!(habits[1].habit.remind_at, Some(420));
+    }
+    // Taking it up ends both holds.
+    b.take_up_habit(&run, day("2026-11-09")).unwrap();
+    log.sync(&b);
+    log.sync(&a);
+    let habits = a.habits("2026-11-09").unwrap();
+    assert_eq!(
+        (habits[0].habit.title.as_str(), habits[0].on_hold),
+        ("Run", false)
+    );
+}

@@ -29,9 +29,11 @@ val HabitSummary.doneToday: Boolean get() = when {
 /**
  * Counted in the day's "2 of 5 done": every habit in the list, except a daily or timed one on a
  * day it isn't scheduled with nothing logged (or tracked) that day, so rest days can be all done.
- * Weekly and monthly ones always count, done once checked in that day or the goal is met.
+ * Weekly and monthly ones always count, done once checked in that day or the goal is met. Habits on
+ * hold never do.
  */
 val HabitSummary.inDayCount: Boolean get() = when {
+    onHold -> false
     !habit.isDaily -> true
     habit.timed != null -> due || (timed?.let { it.onMs + it.offMs > 0 } ?: false)
     else -> due || count > 0u
@@ -99,6 +101,9 @@ fun durationText(ms: Long): String {
         else -> "${h}h %02dm".format(m)
     }
 }
+
+/** "8:05": minutes after midnight. */
+fun minutesText(minutes: Int): String = "%d:%02d".format(minutes / 60, minutes % 60)
 
 /** "14:20" in the device's time zone and clock format. */
 fun clockText(ms: Long): String =

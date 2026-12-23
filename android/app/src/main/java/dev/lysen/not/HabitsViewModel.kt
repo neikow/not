@@ -38,6 +38,9 @@ data class HabitsState(
 
     val isToday: Boolean get() = day == today
 
+    /** On hold as of today, whatever day is shown. */
+    fun heldNow(id: String): Boolean = todays.any { it.habit.id == id && it.onHold }
+
     /** On today's to-do and not done yet as of [now], for badges. */
     fun pending(now: Long): Int = todays.count { it.pendingAt(now, loadedAt) }
 }
@@ -159,9 +162,26 @@ class HabitsViewModel(application: Application) : AndroidViewModel(application) 
         _undoables.trySend(Undoable("“${habit.title}” deleted"))
     }
 
-    /** Drag and drop: [id] goes to [index] in the list. */
-    fun move(id: String, index: Int) {
-        run { store.moveHabit(id, index.toUInt()) }
+    /** Reminds about the habit at [minutes] after midnight, on days it's still to do; null doesn't. */
+    fun remindAt(id: String, minutes: Int?) {
+        run { store.setHabitReminder(id, minutes?.toUInt()) }
+    }
+
+    fun hold(habit: Habit) {
+        run { store.holdHabit(habit.id, today()) } ?: return
+        app.timedAlerts.refresh()
+        _undoables.trySend(Undoable("“${habit.title}” on hold"))
+    }
+
+    fun takeUp(habit: Habit) {
+        run { store.takeUpHabit(habit.id, today()) } ?: return
+        app.timedAlerts.refresh()
+        _undoables.trySend(Undoable("“${habit.title}” taken up again"))
+    }
+
+    /** Drag and drop: [id] moved within [shown], the new order of the habits it was dragged among. */
+    fun move(id: String, shown: List<String>) {
+        run { store.placeHabit(id, shown) }
     }
 
     fun undo() {
