@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>not</string>
+	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,10 +22,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.lysen.not</string>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>not</string>
+				<string>$(NOT_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
@@ -41,12 +41,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Add to not</string>
+				<string>Add to $(PRODUCT_NAME)</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>addToNot</string>
 			<key>NSPortName</key>
-			<string>not</string>
+			<string>$(PRODUCT_NAME)</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.utf8-plain-text</string>
@@ -60,12 +60,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>New not Note</string>
+				<string>New $(PRODUCT_NAME) Note</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>newNote</string>
 			<key>NSPortName</key>
-			<string>not</string>
+			<string>$(PRODUCT_NAME)</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.utf8-plain-text</string>

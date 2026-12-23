@@ -16,11 +16,13 @@ enum CrashReports {
         guard let since = defaults.object(forKey: checkedKey) as? Date else { return nil }
         let folder = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/DiagnosticReports")
+        // Reports are named after the executable: "not", or "not dev" for debug builds.
+        let prefix = ProcessInfo.processInfo.processName + "-"
         let files = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [.contentModificationDateKey]
         )) ?? []
         let newest = files
-            .filter { $0.lastPathComponent.hasPrefix("not-") && $0.pathExtension == "ips" }
+            .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "ips" }
             .compactMap { url -> (URL, Date)? in
                 guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                       date > since else { return nil }

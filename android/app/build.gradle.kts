@@ -51,6 +51,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Its own app ("not dev", src/debug/res) beside the installed release. Classes keep the
+            // namespace: dev.lysen.not.dev/dev.lysen.not.MainActivity.
+            applicationIdSuffix = ".dev"
+        }
         release {
             // R8 would need keep rules for JNA/uniffi; the app is small enough without it.
             isMinifyEnabled = false

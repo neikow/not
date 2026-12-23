@@ -175,10 +175,13 @@ final class AppModel {
     }
 
     init() {
-        var dir = URL.applicationSupportDirectory.appending(path: "dev.lysen.not", directoryHint: .isDirectory)
         #if DEBUG
+        // Never the installed app's database: debug builds are their own app (apple/project.yml).
+        var dir = URL.applicationSupportDirectory.appending(path: "dev.lysen.not.dev", directoryHint: .isDirectory)
         // Dev runs: `-dataDir /tmp/not-demo` keeps a separate, unpaired database.
         if let path = UserDefaults.standard.string(forKey: "dataDir") { dir = URL(filePath: path, directoryHint: .isDirectory) }
+        #else
+        let dir = URL.applicationSupportDirectory.appending(path: "dev.lysen.not", directoryHint: .isDirectory)
         #endif
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1200,10 +1203,10 @@ final class AppModel {
 
     func redo() { run { _ = try store.redo() } }
 
-    /// `not://add?title=Milk[&list=Groceries]` — the smart list is matched by title, else the
-    /// Inbox; `#tags` in the title work as in quick add.
+    /// `not://add?title=Milk[&list=Groceries]` (`not-dev://` in debug builds) — the smart
+    /// list is matched by title, else the Inbox; `#tags` in the title work as in quick add.
     func handle(url: URL) {
-        guard url.scheme == "not", url.host() == "add",
+        guard url.scheme == "not" || url.scheme == "not-dev", url.host() == "add",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let title = items.first(where: { $0.name == "title" })?.value
         else { return }

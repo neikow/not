@@ -110,7 +110,7 @@ Every feature and every bug fix comes with tests; nothing merges with `make chec
   version), `NotAppUi` with real view models, and fresh data per test. Add one for every new screen
   flow: a click path and what the store holds afterwards.
 - Widgets: debug builds render one widget at every common size, from 1×1 to 4×3:
-  `adb shell am start -S -n dev.lysen.not/.widget.WidgetSetupActivity --es sizes Timed` (any
+  `adb shell am start -S -n dev.lysen.not.dev/dev.lysen.not.widget.WidgetSetupActivity --es sizes Timed` (any
   `WidgetKind` name). Glance rows and columns hold at most 10 children, and widget picker
   previews (res/layout/widget_*_preview.xml) may only use RemoteViews classes (a test checks).
 - UI changes: verify on the emulator (screenshots) and in a separate Mac instance with a scratch data
@@ -149,7 +149,7 @@ checks that the built APK and Mac app say it before publishing them.
 - The apps behave differently on a release's own version (What's new opens), so `make android-test` and
   CI run the Android tests as the newest version in `changelog.rs`.
 - Local builds are named after the last tag (`git describe`: `0.3.0-16-g1a2b3c4` in About), and keep
-  versionCode 1 and the debug key, so they don't install over a release build.
+  versionCode 1; debug builds have their own app id, so they install beside a release.
 
 ## Server deploy (ghcr, Portainer)
 
@@ -162,6 +162,10 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
 
 ## Gotchas
 
+- Debug builds are their own app, "not dev" (`dev.lysen.not.dev`, URL scheme `not-dev://` on the Mac), so
+  they sit beside an installed release with separate data. Android classes keep the `dev.lysen.not`
+  package (`adb … -n dev.lysen.not.dev/dev.lysen.not.MainActivity`). Resource XML can't use the
+  application id, so `src/debug/res/xml/shortcuts.xml` is a copy of main's: change both.
 - Two Android builds from one source: sideloaded (default; GitHub releases, Obtainium) and Play
   (`-Pstore=play`): no Support page, and `src/play/AndroidManifest.xml` swaps USE_EXACT_ALARM
   (alarm/calendar apps only on Play) for SCHEDULE_EXACT_ALARM, which the user allows in

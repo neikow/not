@@ -2,7 +2,8 @@
 
 Personal, self-hosted replacement for TickTick (tasks, habits) and Samsung Notes (markdown notes).
 Clients: native macOS app (+ Raycast), native Android app (+ widgets), light web companion.
-Single user. Bundle/package prefix: `dev.lysen.not`.
+Single user. Bundle/package prefix: `dev.lysen.not`
+(debug builds: `dev.lysen.not.dev`, a separate app with its own data).
 
 The product bet is **speed and system integration**: every action must feel instant, work offline,
 and be reachable without opening the app (hotkey panel, Raycast, widgets, notifications).

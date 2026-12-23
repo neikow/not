@@ -25,7 +25,7 @@ targets:
     info:
       path: NotMac/Info.plist
       properties:
-        CFBundleDisplayName: not
+        CFBundleDisplayName: $(PRODUCT_NAME)
         # From the build settings, so CI's release number shows in About and Finder.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -33,17 +33,17 @@ targets:
         NSCalendarsFullAccessUsageDescription: Shows your calendar events beside your tasks in Today and Upcoming, read only.
         # Services menu: send text, links and pictures from any app (see Services.swift).
         NSServices:
-          - NSMenuItem: { default: Add to not }
+          - NSMenuItem: { default: Add to $(PRODUCT_NAME) }
             NSMessage: addToNot
-            NSPortName: not
+            NSPortName: $(PRODUCT_NAME)
             NSSendTypes: [public.utf8-plain-text, public.url, public.file-url, public.image, NSStringPboardType]
-          - NSMenuItem: { default: New not Note }
+          - NSMenuItem: { default: New $(PRODUCT_NAME) Note }
             NSMessage: newNote
-            NSPortName: not
+            NSPortName: $(PRODUCT_NAME)
             NSSendTypes: [public.utf8-plain-text, public.url, public.file-url, public.image, NSStringPboardType]
         CFBundleURLTypes:
-          - CFBundleURLName: dev.lysen.not
-            CFBundleURLSchemes: [not]
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [$(NOT_URL_SCHEME)]
         # Settings → Support (Ko-fi); empty hides it. The Mac app isn't in a store, so no policy
         # stands in the way (Android keeps it out of Play builds).
         NotSupportURL: $(NOT_SUPPORT_URL)
@@ -51,9 +51,16 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.lysen.not
         PRODUCT_NAME: not
+        NOT_URL_SCHEME: not
         # Brand mint (Assets.xcassets); macOS still prefers the user's own accent if they picked one.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # Ad-hoc "sign to run locally" until there is a paid developer account (ADR 0005).
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
+      configs:
+        # Its own app beside the installed one: own data, settings, permissions and URL scheme.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.lysen.not.dev
+          PRODUCT_NAME: not dev
+          NOT_URL_SCHEME: not-dev
