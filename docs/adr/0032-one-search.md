@@ -10,7 +10,7 @@ it (issue #64).
 ## Decision
 - The core has one `search(query, limit)`: tasks, habits, notes and workouts (by title or exercise) with
   every word of the query, in any case, accented capitals included.
-- Android: a magnifier next to the gear, in the same place on every tab, opens a search page. Results are
+- Android: a magnifier next to the Settings button, in the same place on every tab, opens a search page. Results are
   grouped by kind, the current tab's first, five of each until "Show all". The searches in the lists sheet
   and in Notes are gone; pulling Notes down or tapping its tab again opens this one.
 - Web: the search in the sidebar covers everything too, the section it was asked from first.

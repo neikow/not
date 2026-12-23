@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,13 +105,13 @@ val LocalBottomBarHeight = compositionLocalOf { 0.dp }
 
 private val TopBarHeight = 56.dp
 
-/** Opens Settings; screens at the root of a tab show a gear for it in their top-right corner. */
+/** Opens Settings; screens at the root of a tab show a profile figure for it in their top-right corner. */
 val LocalOpenSettings = compositionLocalOf<(() -> Unit)?> { null }
 
-/** Opens the search over everything; its magnifier sits beside the gear, in the same place on every tab. */
+/** Opens the search over everything; its magnifier sits beside that figure, in the same place on every tab. */
 val LocalOpenSearch = compositionLocalOf<(() -> Unit)?> { null }
 
-/** What in Settings needs the user, like sync being signed out: marks the gear. */
+/** What in Settings needs the user, like sync being signed out: marks the profile figure. */
 val LocalSettingsAttention = compositionLocalOf<String?> { null }
 
 /** How far the content scrolls before what passes under the bar has fully faded. */
@@ -240,7 +241,7 @@ fun LargeTitleScreen(
                     IconButton(dev.lysen.not.R.drawable.ic_search, "Search", openSearch, tint = colors.inkMuted)
                 }
                 if (navigation == null && openSettings != null) {
-                    SettingsButton(LocalSettingsAttention.current, openSettings)
+                    ProfileButton(LocalSettingsAttention.current, openSettings)
                 }
             }
         }
@@ -304,16 +305,45 @@ private fun PageDots(position: PagePosition, modifier: Modifier = Modifier) {
     }
 }
 
-/** The way into Settings, with a red dot when something in there needs [attention]. */
+/** A profile figure: the way into Settings, with a red dot when something in there needs [attention]. */
 @Composable
-private fun SettingsButton(attention: String?, onClick: () -> Unit) {
+private fun ProfileButton(attention: String?, onClick: () -> Unit) {
     val colors = Not.colors
     Box {
-        IconButton(dev.lysen.not.R.drawable.ic_settings, if (attention == null) "Settings" else "Settings, $attention", onClick, tint = colors.inkMuted)
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .pressable(onClick, pressedScale = 0.88f, onClickLabel = "Settings"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier.semantics { contentDescription = if (attention == null) "Settings" else "Settings, $attention" },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.5.dp),
+            ) {
+                Box(Modifier.size(13.dp).clay(colors.clay.figure, CircleShape, 1.5.dp))
+                Box(Modifier.size(22.dp, 9.6.dp).clay(colors.clay.figure, Shoulders, 1.5.dp))
+            }
+        }
         if (attention != null) {
-            Box(Modifier.align(Alignment.TopEnd).offset(x = (-8).dp, y = 8.dp).size(10.dp).clip(CircleShape).background(colors.danger))
+            Box(Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 5.dp).size(10.dp).clip(CircleShape).background(colors.danger))
         }
     }
+}
+
+/** The profile figure's shoulders: a lens, blunt at both ends. */
+private val Shoulders = GenericShape { size, _ ->
+    val x = size.width / 22f
+    val y = size.height / 9.6f
+    moveTo(11f * x, 0f)
+    cubicTo(14.7f * x, 0f, 18.1f * x, 1.1f * y, 21.1f * x, 2.9f * y)
+    cubicTo(22.1f * x, 3.5f * y, 22.2f * x, 4.8f * y, 21.4f * x, 5.6f * y)
+    cubicTo(18.3f * x, 8.4f * y, 14.4f * x, 9.6f * y, 11f * x, 9.6f * y)
+    cubicTo(7.6f * x, 9.6f * y, 3.7f * x, 8.4f * y, 0.6f * x, 5.6f * y)
+    cubicTo(-0.2f * x, 4.8f * y, -0.1f * x, 3.5f * y, 0.9f * x, 2.9f * y)
+    cubicTo(3.9f * x, 1.1f * y, 7.3f * x, 0f, 11f * x, 0f)
+    close()
 }
 
 /**
