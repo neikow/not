@@ -1,6 +1,7 @@
-# Tests every push to main and every pull request. A version tag (`v0.2.0`) releases: once its
-# tests pass, it builds the signed APK and the Mac installer, publishes them as a GitHub release
-# (Obtainium picks up the APK), and pushes the server image. See AGENTS.md, "Releases".
+# Tests every push to main and every pull request; a pull request that touches the Mac app, or what
+# it is built from, builds it too. A version tag (`v0.2.0`) releases: once its tests pass, it builds
+# the signed APK and the Mac installer, publishes them as a GitHub release (Obtainium picks up the
+# APK), and pushes the server image. See AGENTS.md, "Releases".
 name: CI
 
 on:
@@ -22,8 +23,21 @@ jobs:
   rust:
     name: Rust (fmt, clippy, tests)
     runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.mac.outputs.changed }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # a pull request's merge commit and its parents, for the diff below
+      # Here rather than in a job of its own: one that tags skip would make them skip the release
+      # too (a job is skipped when any job before it was, even indirectly).
+      - name: Does this pull request touch the Mac app?
+        id: mac
+        if: github.event_name == 'pull_request'
+        run: |
+          # The merge commit against the base branch: what the pull request changes.
+          if git diff --quiet HEAD^1 HEAD -- apple crates scripts Cargo.toml Cargo.lock .github/workflows/ci.yml
+          then echo "changed=false"; else echo "changed=true"; fi | tee -a "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -127,10 +141,14 @@ jobs:
           name: apk
           path: ${{ runner.temp }}/out/not-${{ needs.version.outputs.version }}.apk
 
+  # Releases sign and pack the app; pull requests that touch it only check that it builds.
   mac:
     name: Mac app (installer)
     needs: [rust, version]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Skipped on other pull requests, which counts as passed where the check is required.
+    if: >-
+      ${{ !cancelled() && needs.rust.result == 'success'
+      && (needs.version.result == 'success' || needs.rust.outputs.mac == 'true') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -148,10 +166,11 @@ jobs:
       - name: Build the Rust core and Swift bindings
         run: ./scripts/build-apple.sh
 
-      - name: Build not.app (Release) and pack the installer
+      - name: Build not.app (Release)
         env:
-          VERSION: ${{ needs.version.outputs.version }}
-          CODE: ${{ needs.version.outputs.code }}
+          # Pull requests have no version: any will do.
+          VERSION: ${{ needs.version.outputs.version || '0.0.0' }}
+          CODE: ${{ needs.version.outputs.code || '1' }}
         run: |
           cd apple && xcodegen generate --quiet && cd ..
           xcodebuild -project apple/Not.xcodeproj -scheme NotMac -configuration Release \
@@ -160,13 +179,21 @@ jobs:
           app=build/xcode/Build/Products/Release/not.app
           built=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
           test "$built" = "$VERSION" || { echo "::error::the Mac app says $built, not $VERSION"; exit 1; }
+
+      - name: Sign and pack the installer
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          app=build/xcode/Build/Products/Release/not.app
           # Ad-hoc: no paid developer account (ADR 0005).
           codesign --force --deep --sign - "$app"
           codesign --verify --verbose "$app"
           mkdir -p "$RUNNER_TEMP/out"
           ./scripts/make-dmg.sh "$app" "$RUNNER_TEMP/out/not-mac-$VERSION.dmg"
 
-      - uses: actions/upload-artifact@v7
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
         with:
           name: dmg
           path: ${{ runner.temp }}/out/not-mac-${{ needs.version.outputs.version }}.dmg
