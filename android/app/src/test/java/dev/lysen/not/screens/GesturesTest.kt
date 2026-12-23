@@ -70,6 +70,40 @@ class GesturesTest {
         assertEquals(listOf("Check in"), row.config[SemanticsActions.CustomActions].map { it.label })
     }
 
+    /** Swipes the row right past the threshold: it's still on its way back a moment later, then home. */
+    private fun assertSlidesBack(title: String) {
+        fun left() = compose.onNodeWithText(title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+        val home = left()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText(title).performTouchInput { swipeRight(startX = 0f, endX = 300f) }
+        compose.mainClock.advanceTimeBy(64)
+        val first = left()
+        compose.mainClock.advanceTimeBy(64)
+        val later = left()
+        assertTrue("$title jumped back: $home, then $first, $later", first > later && later > home)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(home, left(), 1f)
+    }
+
+    @Test
+    fun aRowThatStaysSlidesBackAfterItsSwipe() {
+        val habit = store.createHabit("Water", 3u, everyDay())
+        val trip = store.addTask(INBOX_ID, "Trip", today())
+        val tickets = store.addTask(trip, "Tickets", today())
+        val tab = MutableStateFlow(Tab.Tasks)
+        FirstRun.done(app)
+        compose.setContent { NotTheme { NotAppUi(tasks, HabitsViewModel(app), notes, WorkoutsViewModel(app), tab, onTabShown = {}) } }
+        compose.waitUntil(5_000) { shown("Tickets") }
+        assertSlidesBack("Tickets")
+        compose.waitUntil(5_000) { store.subtasks(trip).single { it.id == tickets }.completedAt != null }
+        tab.value = Tab.Habits
+        compose.waitUntil(5_000) { shown("Water") }
+        compose.waitForIdle()
+        assertSlidesBack("Water")
+        compose.waitUntil(5_000) { store.habitsNow(today()).first { it.habit.id == habit }.count == 1u }
+    }
+
     @Test
     fun aSubtasksOptionsHaveAButton() {
         val id = store.addTask(INBOX_ID, "Trip", today())
