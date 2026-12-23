@@ -1005,8 +1005,8 @@ internal fun ListRow(
             title,
             style = if (selected) Not.type.bodyStrong else Not.type.body,
             color = if (accent) colors.accentInk else colors.ink,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
         )
         if (count > 0) Text(count.toString(), style = Not.type.label, color = colors.inkFaint)
         menu?.invoke()

@@ -1,5 +1,6 @@
 package dev.lysen.not.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.AnimatedContent
@@ -46,6 +47,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -93,6 +99,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 
 /** Room the floating tab bar takes at the bottom (0 where it's hidden); lists pad by it. */
@@ -207,25 +214,29 @@ fun LargeTitleScreen(
                         translationX = drag.value * 0.3f
                     },
             ) {
-                Row(
-                    Modifier.then(
-                        if (onTitleClick != null) Modifier.pressable(onTitleClick, pressedScale = 0.98f, onLongClick = onTitleLongClick, onLongClickLabel = onTitleLongClickLabel)
-                        else Modifier,
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedContent(
-                        title,
-                        transitionSpec = {
-                            val side = if (forward) 1 else -1
-                            (slideInHorizontally { it / 4 * side } + fadeIn()) togetherWith
-                                (slideOutHorizontally { -it / 4 * side } + fadeOut()) using SizeTransform(clip = false)
-                        },
-                        label = "title",
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) { Text(it, style = Not.type.display, maxLines = 1) }
-                    titleAccessory?.let { Box(Modifier.padding(start = 6.dp)) { it() } }
-                    if (next != null) NextPeek(next) { drag.value }
+                BoxWithConstraints {
+                    // The title comes first: what's beside it gets what it leaves.
+                    val room = maxWidth - if (titleAccessory != null) AccessoryRoom else 0.dp
+                    Row(
+                        Modifier.then(
+                            if (onTitleClick != null) Modifier.pressable(onTitleClick, pressedScale = 0.98f, onLongClick = onTitleLongClick, onLongClickLabel = onTitleLongClickLabel)
+                            else Modifier,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AnimatedContent(
+                            title,
+                            transitionSpec = {
+                                val side = if (forward) 1 else -1
+                                (slideInHorizontally { it / 4 * side } + fadeIn()) togetherWith
+                                    (slideOutHorizontally { -it / 4 * side } + fadeOut()) using SizeTransform(clip = false)
+                            },
+                            label = "title",
+                            modifier = Modifier.widthIn(max = room),
+                        ) { TitleText(it, room) }
+                        titleAccessory?.let { Box(Modifier.padding(start = 6.dp)) { it() } }
+                        if (next != null) NextPeek(next, Modifier.weight(1f, fill = false)) { drag.value }
+                    }
                 }
                 // Drawn over the bar's bottom edge, so showing or hiding them moves nothing.
                 if (position != null) {
@@ -245,6 +256,33 @@ fun LargeTitleScreen(
         }
         if (pull != null) PullHint(pull, pulling, Modifier.align(Alignment.TopCenter).padding(top = barBottom + 4.dp))
     }
+}
+
+/** What [LargeTitleScreen]'s title leaves for its accessory: a 28 dp icon and the gap before it. */
+private val AccessoryRoom = 34.dp
+
+/** A title's sizes, biggest first, and the lines each may take. */
+private val TitleSizes = listOf(34 to 1, 30 to 1, 26 to 1, 22 to 1, 20 to 2, 17 to 2, 14 to 2)
+
+/** A screen's title, whole: smaller when [room] is short for it, then on two lines, still inside the top bar. */
+@Composable
+private fun TitleText(title: String, room: Dp) {
+    val display = Not.type.display
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val (style, lines) = remember(title, room, density, display, measurer) {
+        val width = with(density) { room.roundToPx() }.coerceAtLeast(0)
+        val height = with(density) { TopBarHeight.roundToPx() }
+        val options = TitleSizes.map { (size, lines) ->
+            // One line keeps the display style's line height, so the title sits still between lists.
+            (if (lines == 1) display.copy(fontSize = size.sp) else display.copy(fontSize = size.sp, lineHeight = (size * 1.15f).sp)) to lines
+        }
+        options.firstOrNull { (style, lines) ->
+            val text = measurer.measure(title, style, constraints = Constraints(maxWidth = width))
+            text.lineCount <= lines && (lines == 1 || text.size.height <= height)
+        } ?: options.last()
+    }
+    Text(title, style = style, maxLines = lines)
 }
 
 /** Where the shown page sits among [count] of them, for [PageDots]. */
@@ -292,34 +330,28 @@ private fun SettingsButton(attention: String?, onClick: () -> Unit) {
 }
 
 /**
- * What a forward swipe shows, faint beside the title and fading out at its end; it brightens as
- * the finger drags toward it, moving with the title so it never runs into the caret.
+ * What a forward swipe shows, faint in the room the title leaves, and only if it fits there whole;
+ * it brightens as the finger drags toward it, moving with the title so it never runs into the caret.
  */
 @Composable
-private fun NextPeek(next: String, drag: () -> Float) {
-    val colors = Not.colors
+private fun NextPeek(next: String, modifier: Modifier = Modifier, drag: () -> Float) {
     val threshold = with(LocalDensity.current) { SwipeThreshold.toPx() }
-    Text(
+    var fits by remember { mutableStateOf(false) }
+    BasicText(
         next,
-        style = Not.type.heading,
-        color = colors.inkFaint,
+        style = Not.type.heading.merge(color = Not.colors.inkFaint),
         maxLines = 1,
-        modifier = Modifier
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+        onTextLayout = { fits = !it.didOverflowWidth },
+        modifier = modifier
             .padding(start = 14.dp)
-            .widthIn(max = 128.dp)
             .graphicsLayer {
                 val toward = (-drag() / threshold).coerceIn(0f, 1f)
-                alpha = 0.75f + 0.25f * toward
-                compositingStrategy = CompositingStrategy.Offscreen
+                alpha = if (fits) 0.75f + 0.25f * toward else 0f
             }
-            .drawWithContent {
-                drawContent()
-                // Fades out over its last quarter, so a cut-off name reads as more to come.
-                drawRect(
-                    Brush.horizontalGradient(0.7f to Color.Black, 1f to Color.Transparent),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
+            // Not shown, not read out either.
+            .then(if (fits) Modifier else Modifier.clearAndSetSemantics {}),
     )
 }
 
