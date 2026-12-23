@@ -23,6 +23,8 @@ pub enum Style {
     Done,
     /// Markup characters (`#`, `**`, backticks…), drawn dimmed.
     Syntax,
+    /// A web address, or the words of `[words](address)`; [`links`] says where it goes.
+    Link,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,109 @@ pub struct Span {
     pub start: u32,
     pub end: u32,
     pub style: Style,
+}
+
+/// A link in a text: where it is and where it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRef {
+    /// UTF-16 range of what reads as the link.
+    pub start: u32,
+    pub end: u32,
+    /// Always `http://…` or `https://…`.
+    pub url: String,
+    /// The site, to show for it: `example.com`.
+    pub host: String,
+}
+
+/// The web links of a text, outside code, in order: plain addresses and `[words](address)`.
+pub fn links(text: &str) -> Vec<LinkRef> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let words = |from: usize, to: usize| String::from_utf16_lossy(&units[from..to]);
+    let mut found: Vec<LinkRef> = spans(text)
+        .iter()
+        .filter(|s| s.style == Style::Link)
+        .map(|s| {
+            // `[words](address)`: the address is in the markup right after.
+            let rest = words(s.end as usize, units.len());
+            let target = rest.strip_prefix("](").and_then(|r| {
+                let chars: Vec<char> = r.chars().take_while(|&c| c != '\n').collect();
+                Some(chars[..address_end(&chars, 0)?].iter().collect::<String>())
+            });
+            let shown = target.unwrap_or_else(|| words(s.start as usize, s.end as usize));
+            let url = if has_scheme(&shown) {
+                shown
+            } else {
+                format!("https://{shown}")
+            };
+            let host = url.split_once("://").map_or("", |(_, rest)| rest);
+            let host = host.split(['/', '?', '#']).next().unwrap_or(host);
+            let host = host.strip_prefix("www.").unwrap_or(host).to_owned();
+            LinkRef {
+                start: s.start,
+                end: s.end,
+                url,
+                host,
+            }
+        })
+        .collect();
+    found.sort_by_key(|l| l.start);
+    found
+}
+
+fn has_scheme(s: &str) -> bool {
+    ["http://", "https://"].iter().any(|p| {
+        s.get(..p.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(p))
+    })
+}
+
+/// Where the web address starting at `from` ends, if there is one there. The full stop or bracket
+/// after an address isn't part of it, unless the bracket was opened inside.
+fn address_end(chars: &[char], from: usize) -> Option<usize> {
+    if from > 0 && chars[from - 1].is_alphanumeric() {
+        return None;
+    }
+    let len = chars[from..]
+        .iter()
+        .take_while(|c| !c.is_whitespace() && !matches!(c, '<' | '>' | '"' | '`' | '|' | '\\'))
+        .count();
+    let word = &chars[from..from + len];
+    let head: String = word.iter().take(8).collect::<String>().to_ascii_lowercase();
+    let host_at = ["https://", "http://", "www."]
+        .iter()
+        .find(|p| head.starts_with(**p))?
+        .len();
+    let mut end = len;
+    while let Some(&last) = word[..end].last() {
+        let count = |c: char| word[..end].iter().filter(|&&w| w == c).count();
+        let extra = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | '~' | '…' | '»' | '”' | '’' => true,
+            ')' => count(')') > count('('),
+            ']' => count(']') > count('['),
+            _ => false,
+        };
+        if !extra {
+            break;
+        }
+        end -= 1;
+    }
+    let host = word.get(host_at..end)?;
+    let named = host.first().is_some_and(|c| c.is_alphanumeric());
+    let complete = !head.starts_with("www.") || host.contains(&'.');
+    (named && complete).then_some(from + end)
+}
+
+/// `[words](address)` at `from`: where the words end, and where all of it does.
+fn worded_link(chars: &[char], from: usize) -> Option<(usize, usize)> {
+    if from > 0 && chars[from - 1] == '!' {
+        return None;
+    }
+    let close = (from + 1..chars.len()).find(|&j| chars[j] == ']')?;
+    if close == from + 1 || chars.get(close + 1) != Some(&'(') {
+        return None;
+    }
+    let end = address_end(chars, close + 2)?;
+    (chars.get(end) == Some(&')')).then_some((close, end + 1))
 }
 
 /// An image line: `![alt](not-image:<id>)` alone on its line (spaces around allowed).
@@ -220,7 +325,7 @@ fn block(chars: &[char], add: &mut impl FnMut(usize, usize, Style)) -> usize {
     0
 }
 
-/// `code`, **bold**, *italic* / _italic_, ~~strike~~ — within one line, no nesting of the same kind.
+/// `code`, **bold**, *italic* / _italic_, ~~strike~~ and links — within one line, no nesting of the same kind.
 fn inline(chars: &[char], from: usize, add: &mut impl FnMut(usize, usize, Style)) {
     let n = chars.len();
     let find = |from: usize, delim: &[char]| -> Option<usize> {
@@ -228,6 +333,23 @@ fn inline(chars: &[char], from: usize, add: &mut impl FnMut(usize, usize, Style)
     };
     let mut i = from;
     while i < n {
+        // Before emphasis: an address may have underscores and stars of its own.
+        if matches!(chars[i], 'h' | 'H' | 'w' | 'W')
+            && let Some(end) = address_end(chars, i)
+        {
+            add(i, end, Style::Link);
+            i = end;
+            continue;
+        }
+        if chars[i] == '['
+            && let Some((close, end)) = worded_link(chars, i)
+        {
+            add(i, i + 1, Style::Syntax);
+            add(i + 1, close, Style::Link);
+            add(close, end, Style::Syntax);
+            i = end;
+            continue;
+        }
         let (delim, style): (&[char], Style) = match chars[i] {
             '`' => (&['`'], Style::Code),
             '*' if chars.get(i + 1) == Some(&'*') => (&['*', '*'], Style::Bold),
@@ -262,8 +384,8 @@ fn inline(chars: &[char], from: usize, add: &mut impl FnMut(usize, usize, Style)
         add(i, open_end, Style::Syntax);
         add(open_end, close, style);
         add(close, close + delim.len(), Style::Syntax);
-        if style == Style::Bold || style == Style::Strike {
-            // Italic or code inside bold text.
+        if style != Style::Code {
+            // Italic or code inside bold text, links inside any.
             inline(&chars[..close], open_end, add);
         }
         i = close + delim.len();
@@ -324,6 +446,49 @@ mod tests {
                 ("~~".into(), Syntax),
             ]
         );
+    }
+
+    fn urls(text: &str) -> Vec<String> {
+        links(text).into_iter().map(|l| l.url).collect()
+    }
+
+    #[test]
+    fn addresses_are_links() {
+        assert_eq!(
+            styled("see https://a.example/x_y_z?q=1, ok"),
+            [("https://a.example/x_y_z?q=1".into(), Link)]
+        );
+        assert_eq!(urls("(https://a.example/b)."), ["https://a.example/b"]);
+        assert_eq!(urls("https://a.example/b_(c)"), ["https://a.example/b_(c)"]);
+        assert_eq!(
+            urls("**https://a.example** _https://b.example_"),
+            ["https://a.example", "https://b.example"]
+        );
+        assert_eq!(urls("- [x] www.a.example/b"), ["https://www.a.example/b"]);
+        assert_eq!(urls("HTTPS://A.example"), ["HTTPS://A.example"]);
+        for none in [
+            "https://",
+            "www.",
+            "www.x",
+            "xhttps://a.example",
+            "`https://a.example`",
+            "```\nhttps://a.example",
+            "javascript:alert(1)",
+        ] {
+            assert!(links(none).is_empty(), "{none}");
+        }
+    }
+
+    #[test]
+    fn words_can_be_links() {
+        let text = "😀 [the plan](https://www.a.example/p?q) and [no](javascript:x) ![](https://b.example)";
+        let found = links(text);
+        assert_eq!(found[0].url, "https://www.a.example/p?q");
+        assert_eq!(found[0].host, "a.example");
+        assert_eq!((found[0].start, found[0].end), (4, 12), "UTF-16, only the words");
+        // The address of a picture elsewhere still opens.
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].url, "https://b.example");
     }
 
     #[test]

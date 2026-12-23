@@ -217,6 +217,16 @@ fn task_html(
         notes = esc(&typed.notes),
     );
 
+    // The notes are a field to type in, so their links go under it.
+    let links = not_core::markdown::links(&typed.notes);
+    if !links.is_empty() {
+        let shown: Vec<String> = links
+            .iter()
+            .map(|l| super::note::anchor(&l.url, &esc(&l.host)))
+            .collect();
+        let _ = write!(body, r#"<p class="links">{}</p>"#, shown.join(" · "));
+    }
+
     let mut rows = Vec::new();
     subtask_rows(store, &task.id, 0, task.completed_at.is_some(), &mut rows);
     body.push_str(r#"<h2>Subtasks</h2><div data-live="subtasks">"#);

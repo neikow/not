@@ -269,6 +269,8 @@ pub enum MarkdownStyle {
     Done,
     /// Markup characters, drawn dimmed.
     Syntax,
+    /// A link: `text_links` says where it goes.
+    Link,
 }
 
 /// A range to style, in UTF-16 code units.
@@ -277,6 +279,31 @@ pub struct MarkdownSpan {
     pub start: u32,
     pub end: u32,
     pub style: MarkdownStyle,
+}
+
+/// A web link in a note or a task's notes, at a UTF-16 range.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TextLink {
+    pub start: u32,
+    pub end: u32,
+    /// Always `http://…` or `https://…`.
+    pub url: String,
+    /// The site, to show for it: `example.com`.
+    pub host: String,
+}
+
+/// The web links of a text, in order: plain addresses and `[words](address)`.
+#[uniffi::export]
+pub fn text_links(text: String) -> Vec<TextLink> {
+    not_core::markdown::links(&text)
+        .into_iter()
+        .map(|l| TextLink {
+            start: l.start,
+            end: l.end,
+            url: l.url,
+            host: l.host,
+        })
+        .collect()
 }
 
 /// Styling for live markdown editing: the text stays markdown, the editor styles it in place.
@@ -299,6 +326,7 @@ pub fn markdown_spans(text: String) -> Vec<MarkdownSpan> {
                 Style::Checkbox { checked } => MarkdownStyle::Checkbox { checked },
                 Style::Done => MarkdownStyle::Done,
                 Style::Syntax => MarkdownStyle::Syntax,
+                Style::Link => MarkdownStyle::Link,
             },
         })
         .collect()

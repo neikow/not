@@ -1,5 +1,11 @@
 package dev.lysen.not
 
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.selection.selectable
+import java.time.temporal.ChronoUnit
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.lazy.LazyRow
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.state.ToggleableState
@@ -207,7 +213,7 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
         if (it.habit.isTimed) {
             TimedSheet(it, state, viewModel, onDismiss = { viewModel.open(null) }, onEarlier = { on -> earlier = Switched(it.habit.id, on) })
         } else {
-            HabitSheet(it, state.day, state.today, viewModel, onDismiss = { viewModel.open(null) })
+            HabitSheet(it, state.day, state.today, state.loadedAt, viewModel, onDismiss = { viewModel.open(null) })
         }
     }
     earlier?.let { switched ->
@@ -227,44 +233,59 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
     }
 }
 
-/** The last [PAST_DAYS] days, oldest first: weekday over date, the shown one filled in. */
+/** Days up to today, oldest first, [PAST_DAYS] at a time: scrolling goes further back. Weekday over date, the shown one filled in. */
 @Composable
 private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) -> Unit, modifier: Modifier = Modifier) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
+    val back = ChronoUnit.DAYS.between(day, today).toInt()
+    val scroll = rememberLazyListState((back - PAST_DAYS + 1).coerceAtLeast(0))
+    // Picked elsewhere, or back to today: it comes into view.
+    LaunchedEffect(back) {
+        val first = scroll.firstVisibleItemIndex
+        if (back < first || back > first + PAST_DAYS - 1) scroll.animateScrollToItem((back - PAST_DAYS + 1).coerceAtLeast(0))
+    }
     // A week across: past this, the names of the days no longer fit.
-    MaxFontScale(1.25f) { Row(modifier.fillMaxWidth()) {
-        for (back in PAST_DAYS - 1 downTo 0) {
-            val date = today.minusDays(back.toLong())
-            val selected = date == day
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .pressable({
-                        if (!selected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        onSelect(date)
-                    }, pressedScale = 0.92f, onClickLabel = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))).picked(selected)
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    if (back == 0) "Today" else date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
-                    style = Not.type.caption,
-                    color = if (back == 0) colors.accentInk else colors.inkFaint,
-                    maxLines = 1,
-                )
-                Box(Modifier.size(36.dp).then(if (selected) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier), contentAlignment = Alignment.Center) {
+    MaxFontScale(1.25f) {
+        LazyRow(modifier.fillMaxWidth(), scroll, reverseLayout = true, flingBehavior = rememberSnapFlingBehavior(scroll, SnapPosition.Start)) {
+            items(HISTORY_DAYS.toInt() + 1) { ago ->
+                val date = today.minusDays(ago.toLong())
+                val selected = date == day
+                Column(
+                    Modifier
+                        .fillParentMaxWidth(1f / PAST_DAYS)
+                        .clip(RoundedCornerShape(16.dp))
+                        .pressable({
+                            if (!selected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onSelect(date)
+                        }, pressedScale = 0.92f, onClickLabel = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))).picked(selected)
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // A month's first day says which month, or the numbers alone would lose you.
+                    val month = date.dayOfMonth == 1 && ago > 0
                     Text(
-                        date.dayOfMonth.toString(),
-                        style = if (selected) Not.type.bodyStrong else Not.type.body,
-                        color = if (selected) colors.onAccent else colors.ink,
+                        when {
+                            ago == 0 -> "Today"
+                            month -> date.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                            else -> date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                        },
+                        style = Not.type.caption,
+                        color = if (ago == 0) colors.accentInk else if (month) colors.ink else colors.inkFaint,
+                        maxLines = 1,
                     )
+                    Box(Modifier.size(36.dp).then(if (selected) Modifier.clay(colors.clay.accent, CircleShape, 2.dp) else Modifier), contentAlignment = Alignment.Center) {
+                        Text(
+                            date.dayOfMonth.toString(),
+                            style = if (selected) Not.type.bodyStrong else Not.type.body,
+                            color = if (selected) colors.onAccent else colors.ink,
+                        )
+                    }
                 }
             }
         }
-    } }
+    }
 }
 
 @Composable
@@ -430,7 +451,7 @@ internal fun DayDot(count: UInt, goal: UInt, scheduled: Boolean, size: Dp, ringe
 
 /** Everything about one habit: today's count, schedule, streaks, history, delete. Saves as you go. */
 @Composable
-private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, viewModel: HabitsViewModel, onDismiss: () -> Unit) {
+private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, version: Long, viewModel: HabitsViewModel, onDismiss: () -> Unit) {
     val habit = summary.habit
     val colors = Not.colors
     var title by remember(habit.id) { mutableStateOf(habit.title) }
@@ -506,7 +527,7 @@ private fun HabitSheet(summary: HabitSummary, day: LocalDate, today: LocalDate, 
                 Stat("Best", streakText(summary.bestStreak, habit.period), Modifier.weight(1f))
             }
 
-            HabitSection("Last 15 weeks") { HistoryGrid(summary, today, viewModel, weeks = 15) }
+            HabitSection("Last 15 weeks") { HistoryGrid(summary, today, viewModel, weeks = 15, version) }
 
             Button("Delete habit", {
                 close()
@@ -606,27 +627,84 @@ private fun PeriodPicker(period: HabitPeriod, onChange: (HabitPeriod) -> Unit) {
     }
 }
 
-/** Weeks as columns (oldest left), Monday on top. */
+/**
+ * Weeks as columns (oldest left), Monday on top, under the months they start. Tapping a day shows
+ * its check-ins below, to correct them there; [version] changes with the store.
+ */
 @Composable
-private fun HistoryGrid(summary: HabitSummary, today: LocalDate, viewModel: HabitsViewModel, weeks: Int) {
+private fun HistoryGrid(summary: HabitSummary, today: LocalDate, viewModel: HabitsViewModel, weeks: Int, version: Long) {
+    val colors = Not.colors
+    val habit = summary.habit
     val start = today.minusDays((today.dayOfWeek.ordinal + 7L * (weeks - 1)))
-    // Keyed on today's count: past days only change through sync, which changes the summary too.
-    val history = remember(summary, today) { viewModel.history(summary.habit.id, start) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // The version too: a day before the current streak changes nothing in the summary.
+    val history = remember(summary, today, version) { viewModel.history(habit.id, start) }
+    var picked by remember(habit.id, today) { mutableStateOf(today) }
+    val full = remember { DateTimeFormatter.ofPattern("EEEE d MMMM") }
+    Row(Modifier.fillMaxWidth()) {
         repeat(weeks) { week ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val monday = start.plusDays(week * 7L)
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().height(18.dp)) {
+                    // Over the week the month's first day is in.
+                    val month = (0L..6L).map(monday::plusDays).firstOrNull { it.dayOfMonth == 1 && !it.isAfter(today) }
+                    if (month != null) {
+                        MaxFontScale(1.2f) {
+                            Text(
+                                month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                                style = Not.type.tiny,
+                                color = colors.inkFaint,
+                                maxLines = 1,
+                                modifier = Modifier.wrapContentWidth(if (week > weeks - 3) Alignment.End else Alignment.Start, unbounded = true),
+                            )
+                        }
+                    }
+                }
                 DayOfWeek.entries.forEach { weekday ->
-                    val date = start.plusDays(week * 7L + weekday.ordinal)
+                    val date = monday.plusDays(weekday.ordinal.toLong())
                     if (date.isAfter(today)) {
-                        Spacer(Modifier.size(14.dp))
+                        Spacer(Modifier.height(GridStep))
                     } else {
-                        DayDot(history[date] ?: 0u, summary.habit.dayGoal, scheduled = isScheduled(summary.habit.days, weekday), size = 14.dp, ringed = date == today)
+                        val count = history[date] ?: 0u
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(GridStep)
+                                .selectable(date == picked, remember { MutableInteractionSource() }, indication = null) { picked = date }
+                                .semantics { contentDescription = "${date.format(full)}, $count" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DayDot(count, habit.dayGoal, scheduled = isScheduled(habit.days, weekday), size = 14.dp, ringed = date == picked)
+                        }
                     }
                 }
             }
         }
     }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val legend = if (habit.dayGoal > 1u) listOf(0u to "None", 1u to "Some", habit.dayGoal to "Goal met") else listOf(0u to "None", 1u to "Done")
+        legend.forEach { (count, label) ->
+            DayDot(count, habit.dayGoal, scheduled = true, size = 10.dp)
+            Text(label, style = Not.type.caption, color = colors.inkMuted, modifier = Modifier.padding(end = 8.dp))
+        }
+    }
+    val count = history[picked] ?: 0u
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(if (picked == today) "Today" else picked.format(full), style = Not.type.bodyStrong)
+            Text(if (count == 1u) "1 check-in" else "$count check-ins", style = Not.type.caption, color = colors.inkMuted)
+        }
+        Stepper(
+            onMinus = { viewModel.logOn(habit.id, picked, -1) },
+            onPlus = { viewModel.logOn(habit.id, picked, 1) },
+            minusEnabled = count > 0u,
+            minusLabel = "One less on this day",
+            plusLabel = "One more on this day",
+        )
+    }
 }
+
+/** The history grid's rows: closer than a full touch target, so a slip only picks another day. */
+private val GridStep = 24.dp
 
 internal fun isScheduled(days: UByte, day: DayOfWeek) = days.toInt() and (1 shl day.ordinal) != 0
 

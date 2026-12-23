@@ -42,8 +42,11 @@ data class HabitsState(
     fun pending(now: Long): Int = todays.count { it.pendingAt(now, loadedAt) }
 }
 
-/** How far back the day picker goes, today included. */
+/** The days the picker shows at once, today included. */
 const val PAST_DAYS = 7
+
+/** How far back check-ins can be corrected, in days. */
+const val HISTORY_DAYS = 365L
 
 class HabitsViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as NotApp
@@ -72,10 +75,10 @@ class HabitsViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Shows [date] (today or one of the past days), so check-ins land on it. */
+    /** Shows [date] (today or a day of the past year), so check-ins land on it. */
     fun selectDay(date: LocalDate) {
         val today = _state.value.today
-        val day = date.coerceIn(today.minusDays(PAST_DAYS - 1L), today)
+        val day = date.coerceIn(today.minusDays(HISTORY_DAYS), today)
         if (day != _state.value.day) {
             _state.update { it.copy(day = day) }
             reload()
@@ -139,6 +142,11 @@ class HabitsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun log(id: String, delta: Long) {
         run { store.logHabit(id, day(), delta) }
+    }
+
+    /** Corrects [date], whatever day is shown. */
+    fun logOn(id: String, date: LocalDate, delta: Long) {
+        run { store.logHabit(id, date.toString(), delta) }
     }
 
     fun update(habit: Habit) {

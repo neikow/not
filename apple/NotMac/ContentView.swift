@@ -753,6 +753,11 @@ private struct TaskRowView: View {
                     .imageScale(.small)
                     .foregroundStyle(.tertiary)
                     .help(task.notes)
+                if let link = textLinks(text: task.notes).first, let url = URL(string: link.url) {
+                    Link(destination: url) { Image(systemName: "arrow.up.forward.square").imageScale(.small) }
+                        .help("Open \(link.host)")
+                        .accessibilityLabel("Open \(link.host)")
+                }
             }
             Spacer(minLength: 0)
         }
@@ -862,6 +867,11 @@ private struct TaskDetail: View {
                     .frame(minHeight: 120)
                     .scrollContentBackground(.hidden)
                     .focused($notesFocused)
+                ForEach(textLinks(text: notes), id: \.start) { link in
+                    if let url = URL(string: link.url) {
+                        Link(destination: url) { Label(link.host, systemImage: "arrow.up.forward.square") }.help(link.url)
+                    }
+                }
             }
 
             Section("Subtasks") {

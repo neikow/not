@@ -522,6 +522,47 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
 }
 
 #[tokio::test]
+async fn links_in_notes_and_tasks_can_be_clicked() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let note = phone
+        .create_note(
+            None,
+            "Links\nsee https://a.example/x?a=1&b=\"2 and [the <plan>](www.b.example/p).\n- **https://c.example** javascript:alert(1)",
+        )
+        .unwrap();
+    let task = phone.add_task(not_core::INBOX, "Read", today()).unwrap();
+    phone
+        .set_notes(&task, "A page\nhttps://www.d.example/post")
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+
+    let (_, _, html) = send(&state, get(&format!("/n/{note}"), Some(&cookie))).await;
+    let to = |url: &str, shown: &str| {
+        format!(r#"<a href="{url}" target="_blank" rel="noopener noreferrer">{shown}</a>"#)
+    };
+    for part in [
+        format!(
+            "see {}&quot;2 and ",
+            to("https://a.example/x?a=1&amp;b=", "https://a.example/x?a=1&amp;b=")
+        ),
+        format!(" and {}.</p>", to("https://www.b.example/p", "the &lt;plan&gt;")),
+        format!(
+            "**{}** javascript:alert(1)",
+            to("https://c.example", "https://c.example")
+        ),
+    ] {
+        assert!(html.contains(&part), "{part}\nin\n{html}");
+    }
+
+    let (_, _, html) = send(&state, get(&format!("/t/{task}"), Some(&cookie))).await;
+    assert!(
+        html.contains(&to("https://www.d.example/post", "d.example")),
+        "{html}"
+    );
+}
+
+#[tokio::test]
 async fn notes_list_by_folder_and_render_as_escaped_markdown() {
     let (state, base) = start().await;
     let (client, phone, cookie) = phone_and_browser(&state, &base).await;

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A plain-text markdown editor that styles the markdown in place (headings, emphasis, checklists),
 /// using the core's `markdownSpans` so it renders like the Android app. Click a checkbox to tick it;
-/// Return continues lists; ⌘B / ⌘I wrap the selection.
+/// ⌘-click a link to open it; Return continues lists; ⌘B / ⌘I wrap the selection.
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     /// Bumped by the owner to move keyboard focus here.
@@ -262,7 +262,32 @@ final class MarkdownTextView: NSTextView {
             replace(NSRange(location: at + 1, length: 1), with: checked ? " " : "x")
             return
         }
+        // ⌘-click: a plain one puts the caret in it, to edit it.
+        if event.modifierFlags.contains(.command), let url = link(at: point) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         super.mouseDown(with: event)
+    }
+
+    /// Where the link under `point` goes.
+    private func link(at point: NSPoint) -> URL? {
+        guard let layoutManager, let textContainer else { return nil }
+        let inside = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let hit = textLinks(text: string).first { link in
+            let characters = NSRange(location: Int(link.start), length: Int(link.end - link.start))
+            let glyphs = layoutManager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+            var found = false
+            let none = NSRange(location: NSNotFound, length: 0)
+            layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: none, in: textContainer) { rect, stop in
+                if rect.contains(inside) {
+                    found = true
+                    stop.pointee = true
+                }
+            }
+            return found
+        }
+        return hit.flatMap { URL(string: $0.url) }
     }
 
     override func drawBackground(in rect: NSRect) {
@@ -483,6 +508,12 @@ enum MarkdownStyler {
                 storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: range)
             case .bullet:
                 storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: range)
+            case .link:
+                storage.addAttributes([
+                    .foregroundColor: NSColor.controlAccentColor,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .toolTip: "⌘-click to open",
+                ], range: range)
             case .checkbox:
                 storage.addAttribute(.cursor, value: NSCursor.pointingHand, range: range)
             case .done, .strike:

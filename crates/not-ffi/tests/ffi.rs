@@ -486,3 +486,12 @@ fn catalogue_names_come_in_the_devices_language() {
         Some(french)
     );
 }
+
+#[test]
+fn links_come_with_utf16_ranges_and_their_site() {
+    let links = not_ffi::text_links("😀 https://www.a.example/x.".into());
+    assert_eq!(links.len(), 1);
+    assert_eq!((links[0].start, links[0].end), (3, 26));
+    assert_eq!(links[0].url, "https://www.a.example/x");
+    assert_eq!(links[0].host, "a.example");
+}
