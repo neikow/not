@@ -73,7 +73,8 @@ for TLS: the apps only trust publicly trusted certificates.
 ### AI agents (MCP)
 
 The server is also an [MCP](https://modelcontextprotocol.io) server, at `/mcp`: an agent can list, search, add
-and change your tasks, notes and workouts. Give it a token:
+and change your tasks, notes and workouts. In an app, Settings → Sync → Add an AI agent gives the command that connects
+Claude Code. On the server:
 
 ```sh
 docker compose exec not not-server mcp https://not.example.ts.net   # prints the token and the line below

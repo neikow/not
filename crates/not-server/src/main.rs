@@ -135,16 +135,17 @@ fn pair(db_path: &str, public_url: Option<String>) -> CliResult {
 /// server only keeps its hash.
 fn mcp(db_path: &str, public_url: Option<String>, name: &str) -> CliResult {
     let url = public_url
-        .map(|u| u.trim().trim_end_matches('/').to_owned())
+        .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| "http://localhost:8080".into());
     let added = open_state(db_path)?.add_device(name)?;
     let (id, token) = (added.device.id, added.token);
     println!(
-        "Token for {url}/mcp (device {id}, shown only now):\n\n    {token}\n\n\
+        "Token for {} (device {id}, shown only now):\n\n    {token}\n\n\
          It gives full access to your data. To take it back: not-server revoke {id}\n\n\
-         Claude Code:\n\n    claude mcp add --scope user --transport http not {url}/mcp \\\n      \
-         --header \"Authorization: Bearer {token}\""
+         Claude Code:\n\n    {}",
+        not_protocol::mcp_url(&url),
+        not_protocol::claude_code_command(&url, &token),
     );
     Ok(())
 }

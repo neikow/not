@@ -12,6 +12,7 @@ import dev.lysen.not.core.HabitSummary
 import dev.lysen.not.core.ListShare
 import dev.lysen.not.core.NotException
 import dev.lysen.not.core.Outline
+import dev.lysen.not.core.NewAgent
 import dev.lysen.not.core.PairingCode
 import dev.lysen.not.core.SyncInfo
 import dev.lysen.not.core.SyncState
@@ -56,6 +57,8 @@ data class UiState(
     val syncInfo: SyncInfo? = null,
     val devices: List<Device> = emptyList(),
     val pairingCode: PairingCode? = null,
+    /** The AI agent just let in, while its token shows. */
+    val newAgent: NewAgent? = null,
     /** A device or share call is in flight. */
     val busy: Boolean = false,
     /** Pairing with a server right now, and why the last try didn't work. */
@@ -402,7 +405,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
             store.unpair()
         } finally {
             app.clearSyncState()
-            _state.update { it.copy(syncInfo = null, devices = emptyList(), pairingCode = null) }
+            _state.update { it.copy(syncInfo = null, devices = emptyList(), pairingCode = null, newAgent = null) }
         }
     }
 
@@ -415,6 +418,17 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closePairingCode() = _state.update { it.copy(pairingCode = null) }
+
+    /** Lets an AI agent in, and shows its token. */
+    fun addAgent(name: String) = launchBusy {
+        // Else it would pass for the device waited for.
+        closePairingCode()
+        val agent = store.addAgent(name)
+        _state.update { it.copy(newAgent = agent) }
+        loadDevices()
+    }
+
+    fun closeNewAgent() = _state.update { it.copy(newAgent = null) }
 
     /** Reads the devices again, quietly: when the server is away, a sync round finds out and the page says so. */
     suspend fun refreshDevices() {

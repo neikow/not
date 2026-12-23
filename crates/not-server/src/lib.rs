@@ -16,8 +16,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use not_protocol::{
-    API_PREFIX, CreateShare, DeviceInfo, LoggedUpdate, PairRequest, PairResponse, PairingCode, Poke,
-    PullQuery, PullResponse, PushRequest, PushResponse, Seq, ShareInfo,
+    API_PREFIX, AddAgent, CreateShare, DeviceInfo, LoggedUpdate, PairRequest, PairResponse, PairingCode,
+    Poke, PullQuery, PullResponse, PushRequest, PushResponse, Seq, ShareInfo,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -480,8 +480,8 @@ impl AppState {
         Ok(Some(paired))
     }
 
-    /// Registers a device without a pairing code, for the CLI on the host: whoever runs it could
-    /// make a code as well.
+    /// Registers a device without a pairing code, for whoever could make a code as well: a paired
+    /// device or the CLI on the host.
     pub fn add_device(&self, name: &str) -> rusqlite::Result<PairResponse> {
         insert_device(&self.db.lock().unwrap(), &device_name(name), now_millis())
     }
@@ -525,6 +525,7 @@ pub fn router(state: AppState) -> Router {
         .route("/pull", get(pull))
         .route("/ws", get(ws))
         .route("/pairings", post(create_pairing))
+        .route("/agents", post(add_agent))
         .route("/devices", get(list_devices))
         .route("/devices/{id}", delete(revoke_device))
         .route("/shares", get(list_shares).post(new_share))
@@ -598,6 +599,17 @@ async fn pair(State(state): State<AppState>, Json(request): Json<PairRequest>) -
 
 async fn create_pairing(State(state): State<AppState>) -> Result<Json<PairingCode>, AppError> {
     Ok(Json(state.create_pairing_code()?))
+}
+
+/// A token for an AI agent, made in an app.
+async fn add_agent(
+    State(state): State<AppState>,
+    Extension(caller): Extension<DeviceId>,
+    Json(request): Json<AddAgent>,
+) -> Result<Json<PairResponse>, AppError> {
+    let added = state.add_device(&request.name)?;
+    tracing::info!(id = added.device.id, name = %added.device.name, by = caller.0, "agent added");
+    Ok(Json(added))
 }
 
 async fn list_devices(State(state): State<AppState>) -> Result<Json<Vec<DeviceInfo>>, AppError> {

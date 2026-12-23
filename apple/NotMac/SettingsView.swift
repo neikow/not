@@ -190,6 +190,9 @@ private struct PairedView: View {
     let info: SyncInfo
     @State private var devices: [Device] = []
     @State private var code: PairingCode?
+    @State private var agentName = "Claude Code"
+    @State private var agent: NewAgent?
+    @State private var addingAgent = false
     @State private var pendingRevoke: Device?
     @State private var confirmingUnpair = false
 
@@ -232,7 +235,7 @@ private struct PairedView: View {
                 }
             }
         } message: { device in
-            Text("\(device.name) stops syncing until it is paired again. Its local data stays on it.")
+            Text("\(device.name) can't reach your data on the server any more. What's already on it stays.")
         }
     }
 
@@ -256,6 +259,36 @@ private struct PairedView: View {
             Text("Add a device")
         } footer: {
             Text("Scan the QR code with the Android app, or enter the code there along with this server's URL.")
+                .foregroundStyle(.secondary)
+        }
+        Section {
+            if let agent {
+                LabeledContent("Address") { Text(agent.url).textSelection(.enabled) }
+                Text(agent.command).font(.caption.monospaced()).textSelection(.enabled)
+                HStack {
+                    Button("Copy Command") { copy(agent.command) }
+                    Button("Copy Token") { copy(agent.token) }
+                    Spacer()
+                    Button("Done") { self.agent = nil }
+                }
+            } else {
+                TextField("Name", text: $agentName)
+                Button("Add AI Agent") {
+                    addingAgent = true
+                    Task {
+                        agent = await model.addAgent(agentName.trimmingCharacters(in: .whitespaces))
+                        devices = await model.devices()
+                        addingAgent = false
+                    }
+                }
+                .disabled(addingAgent || agentName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: {
+            Text("Add an AI agent")
+        } footer: {
+            Text(agent == nil
+                ? "It can read and change all your tasks, notes and workouts. What it reads goes to the company running it."
+                : "For Claude Code, run the command in a terminal. Other agents take the address and the token. The token is only shown now; revoke the agent below to take it back.")
                 .foregroundStyle(.secondary)
         }
         Section("Devices") {
@@ -284,8 +317,17 @@ private struct PairedView: View {
         }
     }
 
+    /// Marked as a secret, so clipboard managers leave it out of their history.
+    private func copy(_ secret: String) {
+        let item = NSPasteboardItem()
+        item.setString(secret, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+    }
+
     private func lastSeen(_ device: Device) -> String {
-        guard let seen = device.lastSeenAt else { return "Never synced" }
+        guard let seen = device.lastSeenAt else { return "Not seen yet" }
         return "Last seen " + date(seen).formatted(.relative(presentation: .named))
     }
 }

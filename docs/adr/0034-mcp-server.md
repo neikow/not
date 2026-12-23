@@ -11,8 +11,10 @@ own that works on that Mac alone.
 ## Decision
 - **`POST /mcp` on the sync server**, on the replica the web pages use. A tool's change is appended to
   the log as theirs are, so devices have it within seconds.
-- **An agent is a device.** `not-server mcp` on the host makes a token and prints how to connect Claude
-  Code; it shows in Devices and is revoked there. No OAuth yet: clients that can't be given a header,
+- **An agent is a device.** Settings → Sync → Add an AI agent makes a token (`POST /v1/agents`) and shows, once,
+  how to connect Claude Code; `not-server mcp` does the same on the host. Any device may, since any can
+  already pair others. The agent shows in Devices and is revoked there. A server from before this answers
+  404, and the app says to update it. No OAuth yet: clients that can't be given a header,
   such as connectors on claude.ai, can't connect.
 - **Tools for tasks, notes and workouts**, with fields rather than quick-add text, so a title with "today" in it
   stays a title. A task's dates follow the same rules as the web's form. Habits, smart lists, folders,
