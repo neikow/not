@@ -1,12 +1,16 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use not_protocol::PairingLink;
 use not_server::{AppState, PAIRING_CODE_TTL};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 use tracing_subscriber::EnvFilter;
+
+/// How long open requests and WebSockets get to finish once the server is told to stop. Docker
+/// kills a container 10 seconds after asking.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 const USAGE: &str = "\
 usage: not-server [command]
@@ -102,14 +106,52 @@ async fn serve(db_path: &str) -> CliResult {
     if state.devices()?.is_empty() {
         tracing::info!("no devices paired yet: run `not-server pair` to get a pairing code");
     }
+    let stop = stop_signal()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, db = %db_path, "not-server listening");
-    axum::serve(listener, not_server::router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    let (tell_server, told) = tokio::sync::oneshot::channel::<()>();
+    let app = not_server::router(state.clone());
+    let mut server = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = told.await;
+            })
+            .await
+    });
+    tokio::select! {
+        ended = &mut server => return Ok(ended??),
+        () = stop => tracing::info!("stopping"),
+    }
+    let _ = tell_server.send(());
+    let finish = async { tokio::join!(server, state.close_sockets()) };
+    match tokio::time::timeout(STOP_TIMEOUT, finish).await {
+        Ok((ended, ())) => ended??,
+        Err(_) => tracing::warn!("some connections were still open: cut off"),
+    }
     Ok(())
+}
+
+/// Resolves on Ctrl-C, or on SIGTERM: what `docker stop` and service managers send. Listens from
+/// this call on, not from the first poll, so a signal during startup isn't missed.
+#[cfg(unix)]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+/// Resolves on Ctrl-C; there is no SIGTERM here.
+#[cfg(not(unix))]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
 
 fn pair(db_path: &str, public_url: Option<String>) -> CliResult {
