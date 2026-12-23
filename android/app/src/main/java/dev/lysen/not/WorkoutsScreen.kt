@@ -235,7 +235,7 @@ private fun WorkoutList(state: WorkoutsState, viewModel: WorkoutsViewModel, list
     ) {
         if (state.workouts.isEmpty()) {
             item(key = "empty") {
-                EmptyState(R.drawable.ic_fitness, "No workouts yet", "Tap + when you start. Logged them in another app? Import them in Settings.")
+                EmptyState(R.drawable.ic_fitness, "No workouts yet", "Tap + when you start.")
             }
         }
         items(state.workouts, key = { it.id }) { w ->
