@@ -85,6 +85,27 @@ pub struct PairingCode {
     pub expires_at: i64,
 }
 
+/// `POST /agents`: lets an AI agent in (ADR 0034). It becomes a device, and the answer is a
+/// [`PairResponse`], as if it had paired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddAgent {
+    /// Shown in the device list, e.g. "Claude Code".
+    pub name: String,
+}
+
+/// Where a server answers AI agents, from the URL a device syncs with.
+pub fn mcp_url(server_url: &str) -> String {
+    format!("{}/mcp", server_url.trim_end_matches('/'))
+}
+
+/// What to run in a terminal for Claude Code to use the server.
+pub fn claude_code_command(server_url: &str, token: &str) -> String {
+    format!(
+        "claude mcp add --scope user --transport http not {} --header \"Authorization: Bearer {token}\"",
+        mcp_url(server_url)
+    )
+}
+
 /// `GET /devices` returns all paired devices; `DELETE /devices/{id}` revokes one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
@@ -186,6 +207,14 @@ mod tests {
         let json = serde_json::to_string(&u).unwrap();
         assert_eq!(json, r#"{"doc":"workspace","data":"AAH+/w=="}"#);
         assert_eq!(serde_json::from_str::<DocUpdate>(&json).unwrap(), u);
+    }
+
+    #[test]
+    fn agents_are_told_where_to_connect() {
+        assert_eq!(
+            claude_code_command("https://not.example/", "abc"),
+            "claude mcp add --scope user --transport http not https://not.example/mcp --header \"Authorization: Bearer abc\""
+        );
     }
 
     #[test]

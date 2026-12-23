@@ -152,6 +152,39 @@ async fn revoked_devices_lose_access() {
 }
 
 #[tokio::test]
+async fn a_paired_device_lets_an_agent_in() {
+    let server = Server::start().await;
+    let phone = server.client("Phone").await;
+    let agent = phone.add_agent("  Claude Code ").await.unwrap();
+    assert_eq!(agent.device.name, "Claude Code");
+    assert!(
+        phone
+            .devices()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.id == agent.device.id)
+    );
+
+    let as_agent = SyncClient::new(&server.base, &agent.token);
+    as_agent.devices().await.unwrap();
+    phone.revoke(agent.device.id).await.unwrap();
+    assert!(matches!(as_agent.devices().await, Err(Error::Unauthorized)));
+    // Nobody without a token of their own makes one.
+    let stranger = SyncClient::new(&server.base, "nope");
+    assert!(matches!(stranger.add_agent("x").await, Err(Error::Unauthorized)));
+}
+
+#[tokio::test]
+async fn a_server_from_before_agents_says_to_update_it() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await.unwrap() });
+    let error = SyncClient::new(&base, "t").add_agent("x").await.unwrap_err();
+    assert!(error.to_string().contains("too old"), "{error}");
+}
+
+#[tokio::test]
 async fn websocket_pokes_on_push() {
     let server = Server::start().await;
     let credentials = server.pair("Mac").await;

@@ -36,7 +36,7 @@ use crate::AppState;
 mod habit;
 mod note;
 mod smart;
-mod task;
+pub(crate) mod task;
 mod ui;
 mod workout;
 
@@ -943,7 +943,7 @@ fn utc_offset_min(headers: &HeaderMap) -> i64 {
         .unwrap_or(0)
 }
 
-fn today_at(offset_min: i64) -> Date {
+pub(crate) fn today_at(offset_min: i64) -> Date {
     let now_ms = crate::now_millis() - offset_min * 60_000;
     Date::from_ymd(1970, 1, 1)
         .expect("epoch")

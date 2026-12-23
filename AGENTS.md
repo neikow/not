@@ -33,7 +33,8 @@ crates/
   not-protocol/    Wire types shared by core and server (also pairing links)
   not-server/      axum + SQLite relay: /v1 sync API, pairing, devices, blobs, shares; embeds a
                    not-core replica for the web pages (src/web.rs) and log compaction; SQLCipher at
-                   rest with NOT_DB_KEY. Binary: serve | pair | devices | revoke | compact
+                   rest with NOT_DB_KEY. Binary: serve | pair | mcp | devices | revoke | compact.
+                   src/mcp.rs + mcp/tools.rs: tools for AI agents at /mcp (ADR 0034)
   not-ffi/         uniffi surface (`NotStore`, `StoreObserver`, records) for Swift and Kotlin.
                    Strings for dates (`YYYY-MM-DD`), UTF-16 offsets for text ranges.
   uniffi-bindgen/  Bindings generator used by scripts/
@@ -63,7 +64,7 @@ deploy/            portainer-stack.yml: production server stack (ghcr image, `ng
   SharedPreferences / UserDefaults.
 - Deletes are soft (`deleted_at`) so undo and concurrent edits work (ADR 0007). Write only the fields
   that changed, so concurrent edits of different fields both survive.
-- The server never interprets synced data, except through its replica for the web pages, shares and
+- The server never interprets synced data, except through its replica for the web pages, AI agents, shares and
   log compaction. Only the server links SQLCipher (`bundled-sqlcipher-vendored-openssl`); keep it
   out of not-core/not-ffi so the apps stay on plain SQLite.
 - A decision that changes the model or a user-visible behaviour gets an ADR in docs/adr/ (next

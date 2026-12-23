@@ -525,3 +525,14 @@ fn one_search_finds_every_kind() {
     assert_eq!((found.habits.len(), found.notes.len()), (1, 1));
     assert!(found.tasks.is_empty() && found.workouts.is_empty());
 }
+
+#[test]
+fn letting_an_agent_in_needs_a_server() {
+    let db = TempDb::new("agent");
+    let store = NotStore::new(db.path()).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let error = runtime
+        .block_on(store.add_agent("Claude Code".into()))
+        .unwrap_err();
+    assert!(matches!(error, NotError::Invalid { .. }), "{error}");
+}

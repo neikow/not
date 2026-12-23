@@ -283,6 +283,26 @@ mod client {
             Ok(checked(response)?.json().await?)
         }
 
+        /// Makes a token for an AI agent, which becomes a device called `name` (ADR 0034).
+        pub async fn add_agent(&self, name: &str) -> Result<PairResponse> {
+            let response = self
+                .http
+                .post(format!("{}/agents", self.base))
+                .bearer_auth(&self.token)
+                .json(&not_protocol::AddAgent {
+                    name: name.to_owned(),
+                })
+                .send()
+                .await?;
+            // Apps update by themselves, servers by hand: an older one doesn't know agents.
+            if response.status() == StatusCode::NOT_FOUND {
+                return Err(Error::Invalid(
+                    "Your sync server is too old for AI agents. Update it, then try again.".into(),
+                ));
+            }
+            Ok(checked(response)?.json().await?)
+        }
+
         pub async fn devices(&self) -> Result<Vec<DeviceInfo>> {
             let response = self
                 .http

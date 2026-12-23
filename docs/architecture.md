@@ -119,6 +119,7 @@ The server is an append-only log of opaque updates with a global sequence number
 | `GET /v1/ws` | Server sends `{"seq": n}` after every push so clients pull immediately. |
 | `POST /v1/pair` | No token. Trades a one-time pairing code and a device name for a device token. |
 | `POST /v1/pairings` | Mints a pairing code for another device. |
+| `POST /v1/agents` | Makes a device token for an AI agent, `{name}` ([ADR 0034](adr/0034-mcp-server.md)). |
 | `GET /v1/devices`, `DELETE /v1/devices/{id}` | List paired devices; revoke one. |
 
 Client sync loop (`LiveSync` in `not-core`): push (export updates since the server-known version vector)
@@ -150,6 +151,7 @@ without changing the model.
   per-device tokens (stored hashed). The first code comes from the CLI on the host
   (`not-server pair`); paired devices mint more. See [ADR 0006](adr/0006-device-pairing.md).
 - CLI: `not-server [serve]`, `pair [public URL]` (prints a QR code when the URL is known),
+  `mcp [public URL [name]]` (a token for an AI agent),
   `devices`, `revoke <id>`, `compact`.
 - Runs behind the user's reverse proxy or Tailscale; TLS is terminated there.
 
@@ -198,6 +200,13 @@ deleted with undo. Workouts are started (empty, from a pin, or like an earlier o
 ticked and edited as text (`web/workout.rs`); the rest timer, muscle statistics and exercise catalogue are
 only in the apps. Guests of a shared list never reach these pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
 everything works without it.
+
+## AI agents (MCP)
+
+`POST /mcp` gives an agent tools to read and change tasks, notes and workouts, through the replica like the
+web pages ([ADR 0034](adr/0034-mcp-server.md)). `crates/not-server/src/mcp.rs` is the protocol (stateless, no
+SDK) and `mcp/tools.rs` the tools. An agent signs in with a device token, made in
+the apps (Settings → Sync → Add an AI agent) or by `not-server mcp`.
 
 ## Roadmap
 

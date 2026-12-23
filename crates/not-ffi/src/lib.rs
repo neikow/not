@@ -1039,6 +1039,19 @@ pub struct PairingCode {
     pub expires_at: i64,
 }
 
+/// An AI agent just let in. Its token can't be shown again.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NewAgent {
+    /// Its id among the devices.
+    pub device_id: i64,
+    pub name: String,
+    /// The MCP endpoint it connects to.
+    pub url: String,
+    pub token: String,
+    /// To run in a terminal, for Claude Code.
+    pub command: String,
+}
+
 /// A link that shows one list in a browser, to anyone who has it.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ListShare {
@@ -2214,6 +2227,22 @@ impl NotStore {
         Ok(PairingCode {
             code: code.code,
             expires_at: code.expires_at,
+        })
+    }
+
+    /// Lets an AI agent in, as a device called `name` that can be revoked like any other.
+    pub async fn add_agent(&self, name: String) -> Result<NewAgent, NotError> {
+        let credentials = self.paired()?;
+        let client = SyncClient::from_credentials(&credentials);
+        let added = self
+            .on_runtime(async move { client.add_agent(&name).await })
+            .await?;
+        Ok(NewAgent {
+            device_id: added.device.id,
+            name: added.device.name,
+            url: not_core::mcp_url(&credentials.server_url),
+            command: not_core::claude_code_command(&credentials.server_url, &added.token),
+            token: added.token,
         })
     }
 

@@ -3,6 +3,10 @@ package dev.lysen.not
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardOptions
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.PersistableBundle
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -364,7 +368,7 @@ private fun Paired(info: SyncInfo, state: UiState, viewModel: TasksViewModel, to
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(device.name, style = Not.type.body, maxLines = 1)
                         Text(
-                            if (device.isCurrent) "This phone" else device.lastSeenAt?.let { "Seen ${ago(it, now)}" } ?: "Never synced",
+                            if (device.isCurrent) "This phone" else device.lastSeenAt?.let { "Seen ${ago(it, now)}" } ?: "Not seen yet",
                             style = Not.type.caption,
                             color = colors.inkMuted,
                         )
@@ -375,6 +379,8 @@ private fun Paired(info: SyncInfo, state: UiState, viewModel: TasksViewModel, to
             }
         }
         AddDevice(info, state, viewModel, now) { joined -> toasts.show("${joined.name} joined") }
+        RowDivider()
+        AddAgent(state, viewModel)
     }
     Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
         // Here and not in the device list, which can't load while the server is away.
@@ -406,7 +412,7 @@ private fun Paired(info: SyncInfo, state: UiState, viewModel: TasksViewModel, to
                     removing = null
                 }, kind = ButtonKind.Danger)
             },
-        ) { Text("It stops syncing until it's paired again. Everything on it stays.", color = colors.inkMuted) }
+        ) { Text("It can't reach your data on the server any more. What's already on it stays.", color = colors.inkMuted) }
     }
 }
 
@@ -452,6 +458,55 @@ private fun ColumnScope.AddDevice(info: SyncInfo, state: UiState, viewModel: Tas
             }
         }
     }
+}
+
+/** Lets an AI agent in: asks what to call it, then shows how to connect it, once. */
+@Composable
+private fun AddAgent(state: UiState, viewModel: TasksViewModel) {
+    val colors = Not.colors
+    val context = LocalContext.current
+    var naming by remember { mutableStateOf(false) }
+    SettingRow("Add an AI agent", R.drawable.ic_add, detail = "Such as Claude Code") { if (!state.busy) naming = true }
+    if (naming) {
+        var name by rememberSaveable { mutableStateOf("Claude Code") }
+        val add = {
+            if (name.isNotBlank()) {
+                viewModel.addAgent(name.trim())
+                naming = false
+            }
+        }
+        CardDialog(
+            title = "Add an AI agent",
+            onDismiss = { naming = false },
+            buttons = {
+                Button("Cancel", { naming = false }, kind = ButtonKind.Quiet)
+                Button("Add", add, enabled = name.isNotBlank())
+            },
+        ) {
+            Text("It can read and change all your tasks, notes and workouts. What it reads goes to the company running it.", color = colors.inkMuted)
+            Field(name, { name = it }, "Its name", filled = true, onDone = add, modifier = Modifier.fillMaxWidth())
+        }
+    }
+    state.newAgent?.let { agent ->
+        CardDialog(
+            title = "${agent.name} can connect",
+            onDismiss = viewModel::closeNewAgent,
+            buttons = { Button("Done", viewModel::closeNewAgent) },
+        ) {
+            Text("For Claude Code, run the command on your computer. Other agents take the address and the token.", color = colors.inkMuted)
+            Text(agent.url, style = Not.type.caption.merge(fontFamily = FontFamily.Monospace))
+            Text("The token is only shown now. Remove the agent from Devices to take it back.", style = Not.type.caption, color = colors.inkMuted)
+            Button("Copy command", { copySecret(context, agent.command) }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = R.drawable.ic_copy)
+            Button("Copy token", { copySecret(context, agent.token) }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = R.drawable.ic_copy)
+        }
+    }
+}
+
+/** To the clipboard, marked so that Android doesn't show it in its preview. */
+private fun copySecret(context: Context, text: String) {
+    val clip = ClipData.newPlainText("not", text)
+    clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
 
 private const val DEVICES_EVERY_MS = 20_000L

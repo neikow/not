@@ -432,6 +432,12 @@ final class AppModel {
         return await runAsync { try await store.createPairingCode() }
     }
 
+    /// Lets an AI agent in; its token is only known now.
+    func addAgent(_ name: String) async -> NewAgent? {
+        let store = store
+        return await runAsync { try await store.addAgent(name: name) }
+    }
+
     func devices() async -> [Device] {
         let store = store
         return await runAsync { try await store.devices() } ?? []
