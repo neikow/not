@@ -184,7 +184,7 @@ never moves backwards, so a worker and live sync running at once are harmless.
 ## Web companion
 
 Plain HTML pages rendered by the server from its replica (ADR 0009); online only. Tasks can be added
-(quick add), ticked and searched, and each has a page to edit all of it, with its subtasks and a
+(quick add), ticked and searched (with everything else), and each has a page to edit all of it, with its subtasks and a
 delete that can be undone. Saving writes only the fields edited on that page, so what another device
 changed meanwhile stays; notes changed in both places are shown before anything is replaced. Notes
 can be written, moved between folders, pinned and deleted with undo (`web/note.rs`); a note edited on
@@ -204,7 +204,7 @@ everything works without it.
 |---|---|
 | P0–P0.5 ✅ | Core, relay server, live sync, uniffi, Mac + Android apps; Inbox, device pairing, revocation |
 | P1 ✅ | Quick add (English + French), start dates and deadlines, repeats, Today / Upcoming / Someday, tags and smart lists (ADR 0014), reminders, Android widgets and Quick Settings tile, Mac menu bar extra, undo, `done` views (ADR 0018), trash, share target, first run, import from Todoist and TickTick (ADR 0019) |
-| P2 ✅ | Notes: folders, pinning, search, live-styled markdown, checklists, pictures, links that open ([ADR 0027](adr/0027-links-in-notes.md)) |
+| P2 ✅ | Notes: folders, pinning, search (over everything, [ADR 0032](adr/0032-one-search.md)), live-styled markdown, checklists, pictures, links that open ([ADR 0027](adr/0027-links-in-notes.md)) |
 | P3 ✅ | Habits: check-ins, goals per day / week / month, streaks, history that can be corrected a year back ([ADR 0028](adr/0028-correcting-past-check-ins.md)); timed habits (ADR 0015) with widget, live notification and reminders |
 | P4 ✅ | Workouts; web companion and shared lists (ADR 0009); log compaction and encryption at rest (ADR 0016); signed APK releases for Obtainium; Mac app build on demand |
 | Next | Mac global hotkey panel, Raycast extension, Shortcuts / Spotlight, end-to-end encryption (ADR 0016), instant push on Android (ntfy) |

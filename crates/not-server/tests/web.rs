@@ -786,7 +786,23 @@ async fn the_web_has_habits_workouts_search_and_upcoming_by_day() {
     assert!(html.contains(">Pack<") && !html.contains(">Trip<"), "{html}");
     assert!(html.contains(r#"value="/search?q=pack""#), "{html}");
     let (_, _, html) = send(&state, get("/search?q=%3Cnope%3E", Some(&cookie))).await;
-    assert!(html.contains("No task matches “&lt;nope&gt;”"), "{html}");
+    assert!(html.contains("Nothing matches “&lt;nope&gt;”"), "{html}");
+
+    // It finds every kind, those of the section it was asked from first.
+    phone.create_note(None, "Squat <form>").unwrap();
+    phone
+        .create_habit("Squat mobility", 1, not_core::EVERY_DAY)
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let (_, _, html) = send(&state, get("/notes", Some(&cookie))).await;
+    assert!(html.contains(r#"name="in" value="notes""#) && html.contains(r#"placeholder="Search""#));
+    let (_, _, html) = send(&state, get("/search?q=squat&in=notes", Some(&cookie))).await;
+    let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s}\n{html}"));
+    let heading = |s: &str| at(&format!(r#"<h2 class="day">{s}</h2>"#));
+    assert!(heading("Notes") < heading("Habits") && heading("Habits") < heading("Workouts"));
+    assert!(html.contains("Squat &lt;form&gt;</a>"), "{html}");
+    assert!(html.contains(&format!("/w/{gym}")), "{gym}: {html}");
+    assert!(!html.contains(r#"<h2 class="day">Tasks</h2>"#), "{html}");
 
     // Signed out, none of it.
     for path in ["/habits", "/workouts", "/search?q=a"] {

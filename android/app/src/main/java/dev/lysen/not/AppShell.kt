@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.LocalOpenSearch
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
@@ -69,7 +70,10 @@ enum class Tab(val label: String, val icon: Int, val holdLabel: String? = null) 
     Workouts("Workouts", R.drawable.ic_fitness, "Start a workout"),
 }
 
-/** Tasks, Habits, Notes and Workouts under a floating tab bar; Settings opens over them from the gear at each one's top right. */
+/** What covers the tabs, opened from the buttons at the top right of each. */
+private enum class OverTabs { Nothing, Settings, Search }
+
+/** Tasks, Habits, Notes and Workouts under a floating tab bar; Search and Settings open over them from the top right of each. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotAppUi(
@@ -83,13 +87,13 @@ fun NotAppUi(
     val memory = (LocalContext.current.applicationContext as NotApp).screenMemory
     var tab by rememberSaveable { mutableStateOf(memory.tab) }
     LaunchedEffect(tab) { memory.tab = tab }
-    var showsSettings by rememberSaveable { mutableStateOf(false) }
+    var over by rememberSaveable { mutableStateOf(OverTabs.Nothing) }
     // Links from widgets and shortcuts switch tabs.
     val requested by requestedTab.collectAsStateWithLifecycle()
     LaunchedEffect(requested) {
         requested?.let {
             tab = it
-            showsSettings = false
+            over = OverTabs.Nothing
             onTabShown()
         }
     }
@@ -130,12 +134,27 @@ fun NotAppUi(
     }
     // Clear of the camera and of a system bar at the side, when the phone lies on its side.
     Box(Modifier.fillMaxSize().page(Not.colors).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        Pages(showsSettings, transition = { slidePages(forward = targetState) }) { settings ->
-            if (settings) {
-                BackHandler(LocalPageShown.current) { showsSettings = false }
-                ReadableColumn { SettingsScreen(tasks, workouts, onBack = { showsSettings = false }) }
-            } else {
-                Tabs(tasks, habits, notes, workouts, tab, onTab = { tab = it }, onSettings = { showsSettings = true })
+        Pages(over, transition = { slidePages(forward = targetState != OverTabs.Nothing) }) { page ->
+            if (page != OverTabs.Nothing) BackHandler(LocalPageShown.current) { over = OverTabs.Nothing }
+            when (page) {
+                OverTabs.Settings -> ReadableColumn { SettingsScreen(tasks, workouts, onBack = { over = OverTabs.Nothing }) }
+                OverTabs.Search -> ReadableColumn {
+                    SearchScreen(first = tab, onBack = { over = OverTabs.Nothing }) { kind, id ->
+                        when (kind) {
+                            Tab.Tasks -> tasks.openTask(id)
+                            Tab.Habits -> {
+                                habits.selectDay(java.time.LocalDate.now())
+                                habits.open(id)
+                            }
+                            Tab.Notes -> notes.open(id)
+                            Tab.Workouts -> workouts.open(id)
+                        }
+                        tab = kind
+                        over = OverTabs.Nothing
+                    }
+                }
+                OverTabs.Nothing ->
+                    Tabs(tasks, habits, notes, workouts, tab, onTab = { tab = it }, onSettings = { over = OverTabs.Settings }, onSearch = { over = OverTabs.Search })
             }
         }
     }
@@ -152,6 +171,7 @@ private fun Tabs(
     tab: Tab,
     onTab: (Tab) -> Unit,
     onSettings: () -> Unit,
+    onSearch: () -> Unit,
 ) {
     // Timed habits can meet their goal between reloads: recount every half minute.
     val pendingHabits = habits.state.collectAsStateWithLifecycle().value.pending(rememberNow(30_000L))
@@ -175,6 +195,7 @@ private fun Tabs(
     val aboveBar = remember { AboveBarHolder() }
     val gestures = remember { TabGestures() }
     val openSettings by rememberUpdatedState(onSettings)
+    val openSearch by rememberUpdatedState(onSearch)
     // Being offline passes by itself; the server not knowing this phone doesn't.
     val attention = "signed out of sync".takeIf { tasks.state.collectAsStateWithLifecycle().value.sync == SyncState.Unauthorized }
     val items = Tab.entries.map { TabItem(it.label, it.icon, badge = if (it == Tab.Habits) pendingHabits else 0, holdLabel = it.holdLabel) }
@@ -189,7 +210,7 @@ private fun Tabs(
             onTab(Tab.entries[index])
         }
     }
-    CompositionLocalProvider(LocalAddAction provides addAction, LocalAboveBar provides aboveBar, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalSettingsAttention provides attention, LocalSideRail provides flat) {
+    CompositionLocalProvider(LocalAddAction provides addAction, LocalAboveBar provides aboveBar, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalOpenSearch provides { openSearch() }, LocalSettingsAttention provides attention, LocalSideRail provides flat) {
     Row(Modifier.fillMaxSize()) {
     androidx.compose.animation.AnimatedVisibility(flat && showsTabs) { SideRail(items, tab.ordinal, ::select, ::hold) }
     Box(Modifier.weight(1f).fillMaxHeight()) {

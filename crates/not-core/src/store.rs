@@ -796,21 +796,23 @@ impl Store {
     /// Tasks whose title or notes contain each word of `query` (ignoring case): open ones first,
     /// then completed ones latest first. At most `limit`.
     pub fn search_tasks(&self, query: &str, limit: u32) -> Result<Vec<Task>> {
-        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
-        if words.is_empty() {
+        let Some(words) = crate::search::Words::of(query) else {
             return Ok(Vec::new());
-        }
+        };
         let inner = self.lock();
         let mut stmt = inner.db.prepare_cached(&format!(
             "SELECT {TASK_COLUMNS} FROM task t
              ORDER BY t.completed_at IS NOT NULL, t.completed_at DESC, t.start IS NULL, t.start, t.position, t.id"
         ))?;
-        // Filtered here rather than with LIKE, which only folds ASCII case ("Été" vs "été").
         let mut found = Vec::new();
         for task in stmt.query_map([], task_row)? {
             let task = task?;
-            let haystack = format!("{}\n{}\n{}", task.title, task.notes, task.tags.join(" ")).to_lowercase();
-            if words.iter().all(|w| haystack.contains(w.trim_start_matches('#'))) {
+            if words.match_all(&format!(
+                "{}\n{}\n{}",
+                task.title,
+                task.notes,
+                task.tags.join(" ")
+            )) {
                 found.push(task);
                 if found.len() as u32 >= limit {
                     break;

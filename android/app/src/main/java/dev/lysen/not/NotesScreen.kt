@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.LocalOpenSearch
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -124,7 +125,7 @@ import dev.lysen.not.ui.ToastState
 import dev.lysen.not.ui.pressable
 import kotlinx.coroutines.delay
 
-/** Notes of a folder (or all), with search; opening a note shows the editor. */
+/** Notes of a folder (or all); opening a note shows the editor. */
 @Composable
 fun NotesScreen(viewModel: NotesViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -139,10 +140,11 @@ fun NotesScreen(viewModel: NotesViewModel) {
 
     val open = state.openNote
     var showsFolders by remember { mutableStateOf(false) }
-    // Tapping Notes again searches (or stops); holding it shows the folders.
+    val openSearch = LocalOpenSearch.current
+    // Tapping Notes again searches; holding it shows the folders.
     OnTabGesture { gesture ->
         when (gesture) {
-            TabGesture.Reselect -> if (open == null) viewModel.search(if (state.query == null) "" else null)
+            TabGesture.Reselect -> if (open == null) openSearch?.invoke()
             TabGesture.Hold -> {
                 viewModel.open(null)
                 showsFolders = true
@@ -183,38 +185,26 @@ private fun NoteList(state: NotesState, viewModel: NotesViewModel, listState: La
     var newFolder by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Folder?>(null) }
     var moving by remember { mutableStateOf<NoteSummary?>(null) }
-    val searching = state.query != null
-    BackHandler(searching && LocalPageShown.current) { viewModel.search(null) }
+    val openSearch = LocalOpenSearch.current
     val reorder = rememberReorderState(listState, state.notes) { it.id }
-    // Only a folder has an order of its own; All mixes folders and search ranks by match.
-    val canReorder = state.folder != null && !searching
+    // Only a folder has an order of its own; All mixes folders.
+    val canReorder = state.folder != null
 
     AddAction("New note", holdLabel = "New folder", onHold = { newFolder = true }, onClick = viewModel::newNote)
     LargeTitleScreen(
         title = state.folder?.title ?: "Notes",
         state = listState,
         actions = {
-            if (!searching) {
-                NoteSortMenu(state.folder?.sort ?: state.allSort, byHand = state.folder != null) { viewModel.setSort(it) }
-                IconButton(R.drawable.ic_search, "Search", { viewModel.search("") })
-            }
+            NoteSortMenu(state.folder?.sort ?: state.allSort, byHand = state.folder != null) { viewModel.setSort(it) }
         },
         header = {
-            if (searching) {
-                SearchField(state.query.orEmpty(), viewModel::search, onClose = { viewModel.search(null) })
-            } else {
-                FolderChips(state, viewModel, onNewFolder = { newFolder = true }, onRename = { renaming = it })
-            }
+            FolderChips(state, viewModel, onNewFolder = { newFolder = true }, onRename = { renaming = it })
         },
-        pull = if (searching) null else PullAction("Search", R.drawable.ic_search) { viewModel.search("") },
+        pull = openSearch?.let { PullAction("Search", R.drawable.ic_search, it) },
     ) {
         if (state.notes.isEmpty()) {
             item(key = "empty") {
-                if (searching) {
-                    EmptyState(R.drawable.ic_search, "No results", "Try other words.")
-                } else {
-                    EmptyState(R.drawable.ic_note, "No notes yet", "Tap + to write one. The first line becomes its title.")
-                }
+                EmptyState(R.drawable.ic_note, "No notes yet", "Tap + to write one. The first line becomes its title.")
             }
         }
         items(reorder.items, key = { it.id }) { note ->
@@ -362,26 +352,6 @@ private fun FolderRow(
         )
         menu?.invoke()
     }
-}
-
-@Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Field(
-        query,
-        onQuery,
-        "Search notes",
-        filled = true,
-        shape = CircleShape,
-        leading = { Icon(R.drawable.ic_search, null, tint = Not.colors.inkMuted, size = 20.dp) },
-        trailing = {
-            Box(Modifier.clip(CircleShape).pressable(onClose, onClickLabel = "Close search").padding(2.dp)) {
-                Icon(R.drawable.ic_close, "Close search", tint = Not.colors.inkMuted, size = 20.dp)
-            }
-        },
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).focusRequester(focus),
-    )
 }
 
 /** All, each folder, and + Folder, as a scrolling row of pills. */

@@ -41,6 +41,20 @@ fn workout_href(id: &str) -> String {
     format!("/w/{}", urlencode(id))
 }
 
+/// A workout found by a search.
+pub(super) fn hit(w: &not_core::WorkoutSummary, today: Date) -> super::Hit {
+    super::Hit {
+        href: workout_href(&w.id),
+        title: if w.title.is_empty() {
+            "Workout".to_owned()
+        } else {
+            w.title.clone()
+        },
+        when: day(&w.date, today),
+        meta: w.exercise_names.join(", "),
+    }
+}
+
 fn exercise_href(id: &str) -> String {
     format!("/e/{}", urlencode(id))
 }

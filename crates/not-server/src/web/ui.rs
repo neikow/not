@@ -76,9 +76,14 @@ pub fn owner_page(
     let mut side = String::from(
         r#"<aside class="side"><a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">not</a>"#,
     );
+    // Results of the section searched from come first.
+    let from = match place.section {
+        "" | "tasks" => String::new(),
+        section => format!(r#"<input type="hidden" name="in" value="{}">"#, esc(section)),
+    };
     let _ = write!(
         side,
-        r#"<form action="/search" class="search" role="search">{}<input name="q" type="search" value="{}" placeholder="Search tasks" aria-label="Search tasks" aria-keyshortcuts="/"{}></form>"#,
+        r#"<form action="/search" class="search" role="search">{}<input name="q" type="search" value="{}" placeholder="Search" aria-label="Search everything" aria-keyshortcuts="/"{}>{from}</form>"#,
         icon("search"),
         esc(place.search.unwrap_or_default()),
         if place.search == Some("") {

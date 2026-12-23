@@ -512,3 +512,16 @@ fn a_habit_goes_on_hold_and_keeps_its_reminder_time() {
     assert!(store.habits(TODAY.into(), 0, 0).unwrap()[0].wants_reminder);
     assert!(store.hold_habit(id, "tomorrow".into()).is_err());
 }
+
+#[test]
+fn one_search_finds_every_kind() {
+    let db = TempDb::new("search");
+    let store = NotStore::new(db.path()).unwrap();
+    store
+        .create_habit("Squat mobility".into(), 1, not_ffi::every_day())
+        .unwrap();
+    store.create_note(None, "Squat form".into()).unwrap();
+    let found = store.search("squat".into(), 10).unwrap();
+    assert_eq!((found.habits.len(), found.notes.len()), (1, 1));
+    assert!(found.tasks.is_empty() && found.workouts.is_empty());
+}

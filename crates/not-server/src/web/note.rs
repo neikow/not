@@ -95,6 +95,16 @@ fn find(store: &Store, id: &str) -> Option<NoteSummary> {
     store.notes(None).ok()?.into_iter().find(|n| n.id == id)
 }
 
+/// A note found by a search.
+pub(super) fn hit(note: &NoteSummary) -> super::Hit {
+    super::Hit {
+        href: note_href(&note.id),
+        title: title_of(note).to_owned(),
+        when: String::new(),
+        meta: note.preview.lines().next().unwrap_or_default().to_owned(),
+    }
+}
+
 fn note_href(id: &str) -> String {
     format!("/n/{}", urlencode(id))
 }

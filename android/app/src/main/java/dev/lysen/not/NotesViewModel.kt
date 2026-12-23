@@ -23,12 +23,10 @@ data class NotesState(
     val folders: List<Folder> = emptyList(),
     /** Null for all notes. */
     val folderId: String? = null,
-    /** Notes of the folder, or search results. */
+    /** Notes of the folder. */
     val notes: List<NoteSummary> = emptyList(),
-    /** Every note, so the open one stays open when it stops matching a search. */
+    /** Every note, so the open one stays open whatever folder is shown. */
     val all: List<NoteSummary> = emptyList(),
-    /** Null when not searching. */
-    val query: String? = null,
     /** The note open in the editor. */
     val openNoteId: String? = null,
     /** How All Notes sorts (folders carry their own). */
@@ -66,15 +64,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         reload()
     }
 
-    /** Null ends the search. */
-    fun search(query: String?) {
-        _state.update { it.copy(query = query) }
-        reload()
-    }
-
     fun newNote() {
         val id = run { store.createNote(_state.value.folderId, "") } ?: return
-        _state.update { it.copy(query = null) }
         reload()
         open(id)
     }
@@ -185,10 +176,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         // The folder may have been deleted on another device.
         val folderId = s.folderId?.takeIf { id -> folders.any { it.id == id } }
-        val query = s.query?.trim().orEmpty()
         val all = run { store.notes(null) } ?: return
         val notes = when {
-            query.isNotEmpty() -> run { store.searchNotes(query) } ?: return
             folderId == null -> all
             // The folder's own order (by hand, or latest edit).
             else -> run { store.notes(folderId) } ?: return
