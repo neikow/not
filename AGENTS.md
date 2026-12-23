@@ -48,6 +48,7 @@ docs/              architecture.md, words-and-icons.md, adr/NNNN-*.md
 deploy/            portainer-stack.yml: production server stack (ghcr image, `nginx` network)
 .github/workflows/ ci.yml: tests on every push/PR, and the Mac app's build on a PR that touches it;
                    a version tag releases (APK, Mac installer, server image);
+                   audit.yml: cargo audit, weekly and when Cargo.lock changes;
                    mac.yml: rebuild a release's Mac installer (.dmg), run by hand
 ```
 
@@ -128,7 +129,8 @@ core build and unit tests). A pull request that touches `apple/`, `crates/`, `sc
 Cargo files or `ci.yml` also builds the Mac app, without packing it; the Swift code has no tests.
 A `vMAJOR.MINOR.PATCH` tag, once its tests pass, runs:
 
-- **android**: the release APK signed with the release key, `versionName` = the tag's version,
+- **android**, then **sign**: the release APK, built unsigned, then signed with the release key in a job of
+  its own, so no third-party action runs near the key; `versionName` = the tag's version,
   `versionCode` = MAJOR·10000 + MINOR·100 + PATCH (so minor and patch stay under 100, and each
   release installs over the last);
 - **mac**: the Release app, ad-hoc signed, packed as the drag-and-drop installer
