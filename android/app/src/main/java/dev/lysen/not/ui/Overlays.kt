@@ -106,6 +106,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -549,7 +550,9 @@ fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
 
 /**
  * A row with swipe actions, meaning the same in every list: right ([start]) does the row's thing
- * (complete, check in, repeat), left ([end]) deletes it. A null one leaves that side still. Past the threshold the action's icon pops and the phone ticks; letting go there runs it.
+ * (complete, check in, repeat), left ([end]) deletes it. A null one leaves that side still. Past the
+ * threshold the action's icon pops and the phone ticks; letting go there runs it, and the row slides back,
+ * or away if the action [SwipeAction.dismisses] it.
  */
 @Composable
 fun SwipeRow(
@@ -565,9 +568,19 @@ fun SwipeRow(
     var offset by remember { mutableFloatStateOf(0f) }
     val threshold = with(LocalDensity.current) { 88.dp.toPx() }
     var armed by remember { mutableStateOf(false) }
+    // Sliding back, and the action it shows meanwhile: having run, it may already offer another (Reopen).
+    var settling by remember { mutableStateOf<Job?>(null) }
+    var ran by remember { mutableStateOf<SwipeAction?>(null) }
+    fun settle() {
+        settling = scope.launch {
+            // No bounce: past 0 the other side's action would flash.
+            animate(offset, 0f, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) { v, _ -> offset = v }
+            ran = null
+        }
+    }
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth.toFloat()
-        val action = if (offset >= 0) start else end
+        val action = ran ?: if (offset >= 0) start else end
         val nowArmed = abs(offset) > threshold
         LaunchedEffect(nowArmed) {
             if (nowArmed != armed) {
@@ -602,15 +615,26 @@ fun SwipeRow(
                         offset = (offset + delta).coerceIn(if (end == null) 0f else -width, if (start == null) 0f else width)
                     },
                     Orientation.Horizontal,
+                    onDragStarted = {
+                        // Caught on its way back: the finger has it now.
+                        settling?.cancel()
+                        ran = null
+                    },
                     onDragStopped = {
                         val value = offset
                         if (abs(value) > threshold) {
                             val run = (if (value > 0) start else end) ?: return@draggable
-                            if (run.dismisses) animate(value, if (value > 0) width else -width, animationSpec = tween(160)) { v, _ -> offset = v }
-                            run.onSwipe()
-                            offset = 0f
+                            if (run.dismisses) {
+                                animate(value, if (value > 0) width else -width, animationSpec = tween(160)) { v, _ -> offset = v }
+                                run.onSwipe()
+                                offset = 0f
+                            } else {
+                                ran = run
+                                run.onSwipe()
+                                settle()
+                            }
                         } else {
-                            animate(value, 0f, animationSpec = spring(0.7f, Spring.StiffnessMedium)) { v, _ -> offset = v }
+                            settle()
                         }
                     },
                 ),
