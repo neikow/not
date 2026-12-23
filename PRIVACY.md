@@ -21,8 +21,11 @@ before sending. Nothing is sent otherwise, and there is no crash-reporting servi
 - **On your devices.** Tasks, notes, habits, workouts and settings are stored in the app's private
   storage on each device.
 - **On your sync server, if you pair one.** Sync is optional. When you pair a device with a
-  server, your data is sent to that server over HTTPS and kept there (encrypted at rest when the
-  server is set up with a key), so your other devices can fetch it. The server is one you (or someone you trust) run; the developer has
+  server, your data is sent to that server and kept there (encrypted at rest when the server is set
+  up with a key), so your other devices can fetch it. It travels encrypted when the server's address
+  starts with `https://`. The apps also accept `http://` addresses, for a server on your own machine or
+  network: then nothing is encrypted on the way, and anyone on that network could read your data and
+  the device's token. The server is one you (or someone you trust) run; the developer has
   no access to it.
 - **With an AI agent, if you add one.** See below.
 - **In files you export.** Exports and backups go wherever you save them.

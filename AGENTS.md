@@ -147,8 +147,7 @@ checks that the built APK and Mac app say it before publishing them.
 - Signing secrets (repo settings → Secrets → Actions): `NOT_KEYSTORE_BASE64`, `NOT_KEYSTORE_PASSWORD`,
   `NOT_KEY_ALIAS`, `NOT_KEY_PASSWORD`. The keystore itself lives outside the repo
   (`~/.android/not-release.jks` + `not-release.env`). Losing it means users must uninstall to update.
-- Obtainium: add the GitHub repo URL as the source; the repo is private, so give Obtainium a GitHub
-  token with read access to it (Obtainium settings → GitHub personal access token).
+- Obtainium: add the GitHub repo URL as the source. The repo is public, so it needs no token.
 - Versions only go up: never reuse or lower a tag (the last push-based release was v0.1.11). v0.2.1 and
   v0.4.0 failed in CI and were never published.
 - The apps behave differently on a release's own version (What's new opens), so `make android-test` and

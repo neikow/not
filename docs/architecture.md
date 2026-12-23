@@ -1,7 +1,7 @@
 # not — architecture
 
 Personal, self-hosted replacement for TickTick (tasks, habits) and Samsung Notes (markdown notes).
-Clients: native macOS app (+ Raycast), native Android app (+ widgets), light web companion.
+Clients: native macOS app (Raycast extension planned), native Android app (+ widgets), light web companion.
 Single user. Bundle/package prefix: `dev.lysen.not`
 (debug builds: `dev.lysen.not.dev`, a separate app with its own data).
 
@@ -16,8 +16,11 @@ and be reachable without opening the app (hotkey panel, Raycast, widgets, notifi
    and deterministic; there is no conflict UI and no server-side merge logic.
 3. **One core, native shells.** Domain logic, storage, sync, parsing and recurrence live in one Rust
    crate. UIs are fully native (SwiftUI, Jetpack Compose) and stay thin.
-4. **Dumb server.** The server relays and stores opaque CRDT update blobs. It never interprets data,
-   which keeps it tiny and leaves end-to-end encryption open.
+4. **Sync is a dumb relay.** The server stores and relays opaque CRDT update blobs, and devices never
+   depend on it understanding them. Beside the log it keeps a readable replica of the workspace
+   ([ADR 0009](adr/0009-server-replica-for-web-and-sharing.md)), only for the web pages, shared lists, AI
+   agents and log compaction. So the server can read your data: end-to-end encryption would mean
+   dropping or reworking those ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
 
 ## Components
 
@@ -25,30 +28,32 @@ and be reachable without opening the app (hotkey panel, Raycast, widgets, notifi
 crates/
   not-core       Rust: Loro docs, SQLite read model, commands, quick-add parser, rrule, sync client
   not-protocol   Rust: wire types shared by core and server
-  not-server     Rust (axum): sync relay, device auth, serves the web app
+  not-server     Rust (axum): sync relay, device auth, web pages, shared lists and MCP from its replica
   not-ffi        uniffi bindings → Swift / Kotlin (`NotStore`, `StoreObserver` callback)
   uniffi-bindgen bindings generator used by scripts/
-apple/           SwiftUI macOS app (xcodegen `project.yml`) + `NotCore` SwiftPM wrapper; later widgets
-android/         Compose app; later Glance widgets, QS tile, share target
+apple/           SwiftUI macOS app (xcodegen `project.yml`) + `NotCore` SwiftPM wrapper
+android/         Compose app, with Glance widgets, Quick Settings tile and share target
 scripts/         build-apple.sh (xcframework + Swift bindings), build-android.sh (cargo-ndk + Kotlin bindings)
-raycast/         (planned) Raycast extension (TypeScript)
 ```
 
 ```
            ┌────────────── Docker host ──────────────┐
-           │ not-server  ── SQLite (updates log)      │
-           │   ├ /v1/push, /v1/pull, /v1/ws           │
-           │   └ static web app                       │
-           │ ntfy (optional, UnifiedPush for Android) │
+           │ not-server ─┬ SQLite: updates log       │
+           │             └ replica (not-core)        │
+           │   ├ /v1: push, pull, ws (from the log)  │
+           │   └ web pages, /s, /mcp (from replica)  │
            └───────────────────▲─────────────────────┘
                                │ HTTPS + WebSocket pokes
         ┌──────────────────────┼──────────────────────┐
-   macOS app              Android app              web
-   not-core (Swift)       not-core (Kotlin)        not-core (wasm)
-   ├ menubar, hotkey panel ├ Glance widgets
-   ├ notifications         ├ QS tile, share target
-   └ unix socket ◄─ Raycast└ notification actions
+   macOS app              Android app            browser, AI agent
+   not-core (Swift)       not-core (Kotlin)      no core, no local data
+   ├ menu bar extra       ├ Glance widgets
+   ├ notifications        ├ QS tile, share target
+   └ Services, not://     └ notification actions
 ```
+
+Planned, not built: a global hotkey panel and a Raycast extension on the Mac, instant push on Android
+through ntfy (see the [roadmap](#roadmap)).
 
 ## Data model
 
@@ -78,8 +83,8 @@ never duplicate or orphan a node and never create cycles.
 Each client keeps one SQLite file containing:
 
 - **Doc storage** — Loro snapshot + appended update blobs per doc, compacted periodically.
-- **Read model** — plain tables (`list`, `task`, later `note_meta`, `habit`, FTS5 indexes) projected from
-  the docs. UI queries, widgets and Raycast read only these tables.
+- **Read model** — plain tables (`task`, `note`, `folder`, `habit`, `workout`, …) projected from the docs.
+  UI queries and widgets read only these tables.
 - **Sync state** — pull cursor, the last position seen in the server's log ([ADR 0035](adr/0035-noticing-a-restored-server.md)),
   per-doc version vector the server is known to have, and this device's
   credentials (server URL, device id, token; see [ADR 0006](adr/0006-device-pairing.md)).
