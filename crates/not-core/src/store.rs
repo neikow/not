@@ -1041,9 +1041,28 @@ pub(crate) fn read_schedule(meta: &LoroMap) -> Schedule {
     }
 }
 
+/// Writes a schedule given from outside, with the day of the month its repeat means (ADR 0036):
+/// that of its date, or on the date the task already has, the one its repeat remembers.
+pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
+    let mut schedule = *schedule;
+    if let (Some(anchor), Some(repeat)) = (schedule.anchor(), &mut schedule.repeat) {
+        let before = read_schedule(meta);
+        if before.anchor().is_some_and(|b| b != anchor) {
+            repeat.month_day = 0;
+        } else if let Some(kept) = before
+            .repeat
+            .filter(|b| b.freq == repeat.freq && b.month_day != 0)
+        {
+            repeat.month_day = kept.month_day;
+        }
+        *repeat = repeat.anchored_on(anchor);
+    }
+    put_schedule(meta, &schedule)
+}
+
 /// A time only means something with a start date, a repeat with a start date or deadline;
 /// Someday only without a start date.
-pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
+fn put_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
     let set_date = |key, date: Option<Date>| match date {
         Some(d) => meta.insert(key, d.to_string()),
         None => meta.delete(key),
@@ -1121,7 +1140,7 @@ pub(crate) fn complete_in(tree: &LoroTree, id: TreeID, completed: bool, today: D
         meta.delete(COMPLETED_AT)?;
         return Ok(());
     }
-    let schedule = read_schedule(&meta);
+    let mut schedule = read_schedule(&meta);
     let (Some(anchor), Some(repeat), None) = (schedule.anchor(), schedule.repeat, meta.get(COMPLETED_AT))
     else {
         meta.insert(COMPLETED_AT, now_millis())?;
@@ -1138,7 +1157,8 @@ pub(crate) fn complete_in(tree: &LoroTree, id: TreeID, completed: bool, today: D
     // move with them.
     let next = repeat.next_for_completion(anchor, today);
     let shift = next.days_since(anchor);
-    write_schedule(&meta, &shifted(schedule, shift))?;
+    schedule.repeat = Some(repeat.anchored_on(anchor));
+    put_schedule(&meta, &shifted(schedule, shift))?;
     start_over(tree, id, copy, shift)?;
     Ok(())
 }
