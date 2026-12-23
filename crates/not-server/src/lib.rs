@@ -4,7 +4,8 @@
 //! `docs/adr/0009-server-replica-for-web-and-sharing.md`. AI agents reach it too: `mcp`,
 //! `docs/adr/0034-mcp-server.md`.
 
-use std::path::Path;
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -119,15 +120,12 @@ impl AppState {
             "{}-replica",
             path.file_name().map_or("not.db".into(), |n| n.to_string_lossy())
         ));
-        let db = match key {
-            Some(key) => open_encrypted(path, key)?,
-            None => Connection::open(path)?,
-        };
+        let db = open_log(path, key, true)?;
         let replica = match key {
             Some(key) => not_core::Store::open_with_key(&replica_path, key).or_else(|_| {
                 // Plain (from before the key) or unreadable: it's only a copy, start it over.
                 tracing::info!(path = %replica_path.display(), "rebuilding the web replica, encrypted");
-                remove_db_files(&replica_path);
+                let _ = remove_db_files(&replica_path);
                 not_core::Store::open_with_key(&replica_path, key)
             }),
             None => not_core::Store::open(&replica_path),
@@ -141,14 +139,10 @@ impl AppState {
 
     /// The log alone, for the commands that run beside a server (`pair`, `devices`, `compact`…).
     /// The replica belongs to the server, which has it in memory: another process that pulls into
-    /// its file, or starts it over, would make the server lose changes.
+    /// its file, or starts it over, would make the server lose changes. A plain log isn't encrypted
+    /// here either, but refused when there's a key: a server may be writing to it.
     pub fn open_for_command(db_path: impl AsRef<Path>, key: Option<&str>) -> rusqlite::Result<Self> {
-        let path = db_path.as_ref();
-        let db = match key {
-            Some(key) => open_encrypted(path, key)?,
-            None => Connection::open(path)?,
-        };
-        Self::new(db, None)
+        Self::new(open_log(db_path.as_ref(), key, false)?, None)
     }
 
     pub fn in_memory() -> rusqlite::Result<Self> {
@@ -967,53 +961,197 @@ impl IntoResponse for AppError {
     }
 }
 
-/// Opens the log encrypted with `key`; a log that is still plain SQLite is encrypted in place
-/// first (into a new file that then takes its place, so a crash halfway leaves the old one).
-fn open_encrypted(path: &Path, key: &str) -> rusqlite::Result<Connection> {
-    let readable = |db: &Connection| db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()));
+/// Opens the log, encrypted with `key` when one is given. With `prepare` (the server, not a command
+/// that may run beside it) a log that is still plain SQLite is encrypted first, and an encryption
+/// that was cut short is finished.
+fn open_log(path: &Path, key: Option<&str>, prepare: bool) -> rusqlite::Result<Connection> {
+    let encrypting = path.with_extension("encrypting");
+    let missing = std::fs::metadata(path).map_or(true, |m| m.len() == 0);
+    if missing && encrypting.exists() {
+        // Versions up to 0.6.1 removed the plain log before the encrypted one took its name.
+        // Whatever this file is, don't start an empty log beside it.
+        match key {
+            Some(key) if prepare => recover_encrypted(path, &encrypting, key)?,
+            _ => {
+                return Err(log_error(format!(
+                    "{} is missing, but {} may hold its data: start the server with NOT_DB_KEY set",
+                    path.display(),
+                    encrypting.display()
+                )));
+            }
+        }
+    }
+    let Some(key) = key else {
+        return Connection::open(path);
+    };
+    if is_plain(path)? {
+        if !prepare {
+            return Err(log_error(format!(
+                "{} isn't encrypted yet: start the server once with this key",
+                path.display()
+            )));
+        }
+        encrypt(path, &encrypting, key)?;
+    } else if prepare && encrypting.exists() {
+        tracing::warn!(path = %encrypting.display(), "left over from encrypting the database, not used");
+    }
+    open_keyed(path, key)
+}
+
+fn open_keyed(path: &Path, key: &str) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
     db.pragma_update(None, "key", key)?;
-    if readable(&db).is_ok() {
-        return Ok(db);
-    }
-    drop(db);
-    // Plain? Then it opens without a key.
-    let plain = Connection::open(path)?;
-    if readable(&plain).is_err() {
-        return Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
-            Some(format!("{} doesn't open with this key", path.display())),
-        ));
-    }
-    tracing::info!(path = %path.display(), "encrypting the database");
-    plain.pragma_update(None, "wal_checkpoint", "TRUNCATE")?;
-    let encrypted = path.with_extension("encrypting");
-    remove_db_files(&encrypted);
-    plain.execute(
-        "ATTACH DATABASE ?1 AS encrypted KEY ?2",
-        rusqlite::params![encrypted.to_string_lossy(), key],
-    )?;
-    plain.query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(()))?;
-    plain.execute("DETACH DATABASE encrypted", [])?;
-    drop(plain);
-    remove_db_files(path);
-    std::fs::rename(&encrypted, path).map_err(|e| {
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
-            Some(e.to_string()),
-        )
-    })?;
-    let db = Connection::open(path)?;
-    db.pragma_update(None, "key", key)?;
-    readable(&db)?;
+    // A wrong key only shows on the first read.
+    db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+        .map_err(|_| log_error(format!("{} doesn't open with this key", path.display())))?;
     Ok(db)
 }
 
-/// A database file and its WAL companions.
-fn remove_db_files(path: &Path) {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+/// Whether the file is an unencrypted SQLite database.
+fn is_plain(path: &Path) -> rusqlite::Result<bool> {
+    const MAGIC: &[u8] = b"SQLite format 3\0";
+    let mut start = Vec::new();
+    match std::fs::File::open(path) {
+        Ok(file) => file.take(MAGIC.len() as u64).read_to_end(&mut start),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => Err(e),
     }
+    .map_err(|e| file_error(path, &e))?;
+    Ok(start == MAGIC)
+}
+
+/// Encrypts the plain log at `path`, by way of a copy at `encrypting` that then takes its name.
+/// Until that rename the plain log is the one that counts, whole and in one file; from then on the
+/// encrypted one is.
+fn encrypt(path: &Path, encrypting: &Path, key: &str) -> rusqlite::Result<()> {
+    tracing::info!(path = %path.display(), "encrypting the database");
+    let plain = Connection::open(path)?;
+    // Folds the WAL in and does away with it: beside the new file, an old one would be applied to
+    // it. Fails while another process has the log open.
+    let journal_mode = |db: &Connection, sql| db.query_row(sql, [], |r| r.get::<_, String>(0));
+    journal_mode(&plain, "PRAGMA main.journal_mode = DELETE").map_err(|e| {
+        log_error(format!(
+            "can't encrypt {} ({e}): is another process using it?",
+            path.display()
+        ))
+    })?;
+    // What an earlier attempt left. The plain log is still here, so it never got to count.
+    remove_db_files(encrypting)?;
+    plain.execute(
+        "ATTACH DATABASE ?1 AS encrypted KEY ?2",
+        params![encrypting.to_string_lossy(), key],
+    )?;
+    // The lock outlives the transaction: nobody writes to the plain log before it's replaced.
+    plain.pragma_update(Some("main"), "locking_mode", "EXCLUSIVE")?;
+    // In one transaction, so the copy is there as a whole or not at all.
+    plain.execute_batch("BEGIN EXCLUSIVE")?;
+    if journal_mode(&plain, "PRAGMA main.journal_mode")? != "delete" {
+        return Err(log_error(format!(
+            "can't encrypt {}: another process opened it",
+            path.display()
+        )));
+    }
+    plain.query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(()))?;
+    plain.execute_batch("COMMIT; DETACH DATABASE encrypted")?;
+    take_place(encrypting, path)?;
+    drop(plain);
+    Ok(())
+}
+
+/// Finishes an encryption that stopped after the plain log was gone and before the encrypted one
+/// took its name; fails, touching nothing, if the encrypted one isn't whole.
+fn recover_encrypted(path: &Path, encrypting: &Path, key: &str) -> rusqlite::Result<()> {
+    let db = open_keyed(encrypting, key)?;
+    if !is_whole(&db).unwrap_or(false) {
+        return Err(log_error(format!(
+            "{} is missing, and {} isn't a whole copy of it: restore a backup, or delete that file to start \
+             empty and pair the devices again",
+            path.display(),
+            encrypting.display()
+        )));
+    }
+    db.close().map_err(|(_, e)| e)?;
+    tracing::warn!(path = %path.display(), "finishing an encryption of the database that was cut short");
+    take_place(encrypting, path)
+}
+
+/// Whether an encrypted copy was written to its end. `sqlcipher_export` copies `sqlite_sequence`
+/// (last ids: a row for each table that ever had one) after every other table's rows.
+fn is_whole(db: &Connection) -> rusqlite::Result<bool> {
+    let sequences: i64 = db.query_row("SELECT count(*) FROM sqlite_sequence", [], |r| r.get(0))?;
+    let check: String = db.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+    Ok(sequences > 0 && check == "ok")
+}
+
+/// Renames the closed database `new` over `path`, on disk by the time it returns.
+fn take_place(new: &Path, path: &Path) -> rusqlite::Result<()> {
+    let sync = |file: &Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(file)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| file_error(file, &e))
+    };
+    sync(new)?;
+    // None of these belong to the new file, and SQLite would apply them to it.
+    for suffix in COMPANIONS {
+        remove_file(&with_suffix(path, suffix))?;
+    }
+    sync_dir(path)?;
+    std::fs::rename(new, path).map_err(|e| file_error(path, &e))?;
+    sync_dir(path)
+}
+
+/// Makes the names in `path`'s directory (removals, renames) last through a power cut.
+fn sync_dir(path: &Path) -> rusqlite::Result<()> {
+    // Elsewhere a directory can't be opened as a file.
+    if cfg!(unix) {
+        let dir = path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| file_error(dir, &e))?;
+    }
+    Ok(())
+}
+
+/// What SQLite may keep beside a database file.
+const COMPANIONS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// A database file and its companions; those that aren't there are fine.
+fn remove_db_files(path: &Path) -> rusqlite::Result<()> {
+    remove_file(path)?;
+    COMPANIONS
+        .iter()
+        .try_for_each(|suffix| remove_file(&with_suffix(path, suffix)))
+}
+
+fn remove_file(path: &Path) -> rusqlite::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(file_error(path, &e)),
+        _ => Ok(()),
+    }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+fn file_error(path: &Path, e: &std::io::Error) -> rusqlite::Error {
+    log_error(format!("{}: {e}", path.display()))
+}
+
+/// The log can't be opened, and why.
+fn log_error(message: String) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+        Some(message),
+    )
 }
 
 #[cfg(test)]

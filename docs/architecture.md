@@ -148,7 +148,8 @@ without changing the model.
 
 - One container: `not-server` binary + SQLite volume. Litestream optional for continuous backup.
 - At rest, the log and the replica are encrypted with SQLCipher when `NOT_DB_KEY` is set; the apps'
-  databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
+  databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)). Encrypting a
+  plain log is safe to interrupt: the encrypted copy (`not.encrypting`) replaces it in one rename.
 - Single user, no secrets in the environment. Devices pair with one-time codes and get revocable
   per-device tokens (stored hashed). The first code comes from the CLI on the host
   (`not-server pair`); paired devices mint more. See [ADR 0006](adr/0006-device-pairing.md).

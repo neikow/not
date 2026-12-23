@@ -65,7 +65,8 @@ Set `NOT_PUBLIC_URL` in the environment to skip the URL argument. Further device
 from `not-server pair` again. `not-server devices` and `not-server revoke <id>` manage them from the host.
 
 Data lives in the `not-data` volume (`/data/not.db`). Set `NOT_DB_KEY` (e.g. in `.env`) to encrypt it at
-rest; an existing plain database is encrypted on the next start. Keep the key safe: without it the
+rest; an existing plain database is encrypted on the next start of the server (other commands wait for that, and
+nothing else may have it open). Keep the key safe: without it the
 server's copy can't be read (devices still hold everything and can re-upload to a fresh server).
 The sync log is compacted into a snapshot as it grows (`not-server compact` does it on
 demand, also while the server runs). Put the server behind your reverse proxy or Tailscale
