@@ -1,6 +1,6 @@
 # Privacy
 
-Last updated: 21 November 2026.
+Last updated: 23 December 2026.
 
 not is a tasks, notes, habits and workouts app for Android and macOS. It's built so that your data
 stays yours: it lives on your devices, and only goes where you send it.
@@ -24,7 +24,20 @@ before sending. Nothing is sent otherwise, and there is no crash-reporting servi
   server, your data is sent to that server over HTTPS and kept there (encrypted at rest when the
   server is set up with a key), so your other devices can fetch it. The server is one you (or someone you trust) run; the developer has
   no access to it.
+- **With an AI agent, if you add one.** See below.
 - **In files you export.** Exports and backups go wherever you save them.
+
+## AI agents
+
+not has no AI of its own and sends nothing to one by itself. You can let an AI agent, such as Claude
+Code, use your sync server: you make it a token in Settings → Sync or on the server.
+
+- The tools an agent gets read and change your tasks, notes and workouts. Its token gives the same access
+  as a paired device, to everything on the server, habits included, so only add agents you trust.
+- What it reads goes to whoever runs the agent and its AI model, under their privacy policy, not this
+  one. The developer of not receives none of it.
+- To stop its access, remove it from the devices in Settings → Sync. That doesn't delete what it has
+  already read: for that, ask the company that runs it.
 
 ## Permissions
 
