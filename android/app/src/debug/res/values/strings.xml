@@ -1,0 +1,5 @@
+<!-- Debug builds sit beside the installed app (applicationIdSuffix), so they say which one they are. -->
+<resources>
+    <string name="app_name">not dev</string>
+    <string name="share_label">Save to not dev</string>
+</resources>

@@ -40,14 +40,16 @@ cd android && ./gradlew installDebug
 ```
 
 Pair each app with the server (below) in its sync settings: macOS Settings (⌘,), Android "Sync". For
-local testing the emulator reaches the host at `http://10.0.2.2:8080`. Dev shortcuts:
+local testing the emulator reaches the host at `http://10.0.2.2:8080`. Debug builds
+are a separate app, **not dev** (`dev.lysen.not.dev`), with their own data, so they install beside a release.
+Dev shortcuts:
 
 ```sh
-open "not://add?title=Milk"                                       # macOS: quick add to the Inbox
-open not.app --args -serverURL http://127.0.0.1:8080 -pairingCode CODE   # macOS: pair on launch
-adb shell am start -n dev.lysen.not/.MainActivity --es server http://10.0.2.2:8080 --es code CODE  # debug builds only
-adb shell am start -n dev.lysen.not/.MainActivity --ez pinWidget true   # debug: ask the launcher to place the widget
-adb shell am start -n dev.lysen.not/.MainActivity --ez addTile true     # debug: offer the Quick Settings tile
+open "not://add?title=Milk"                                       # macOS: quick add to the Inbox (not-dev:// for a debug build)
+open "not dev.app" --args -serverURL http://127.0.0.1:8080 -pairingCode CODE   # macOS: pair on launch
+adb shell am start -n dev.lysen.not.dev/dev.lysen.not.MainActivity --es server http://10.0.2.2:8080 --es code CODE  # debug builds only
+adb shell am start -n dev.lysen.not.dev/dev.lysen.not.MainActivity --ez pinWidget true   # debug: ask the launcher to place the widget
+adb shell am start -n dev.lysen.not.dev/dev.lysen.not.MainActivity --ez addTile true     # debug: offer the Quick Settings tile
 ```
 
 ## Run the server

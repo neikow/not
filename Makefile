@@ -19,7 +19,9 @@ RUST_SRC := $(shell find crates -name '*.rs' -o -name Cargo.toml) Cargo.toml Car
 LOCAL_VERSION = $(or $(patsubst v%,%,$(shell git describe --tags --match "v[0-9]*" 2>/dev/null)),dev)
 APPLE_CORE := apple/NotCore/Sources/NotCore/Generated.swift
 ANDROID_CORE := android/app/src/main/jniLibs/arm64-v8a/libnot_ffi.so
-MAC_APP := build/xcode/Build/Products/Debug/not.app
+# Debug builds are their own apps, beside the installed ones.
+ANDROID_DEV_APP := dev.lysen.not.dev
+MAC_APP := build/xcode/Build/Products/Debug/not dev.app
 
 .PHONY: help server server-down server-logs pair devices serve serve-pair \
 	mac mac-run dmg android android-test release-apk play-bundle phone emu test lint fmt coverage check clean
@@ -69,8 +71,8 @@ dmg: $(APPLE_CORE) ## Release build of the Mac app as a drag-and-drop installer,
 	./scripts/make-dmg.sh build/xcode/Build/Products/Release/not.app build/not.dmg
 
 mac-run: mac ## Build, then (re)start the Mac app
-	-pkill -x not && sleep 0.5
-	open $(MAC_APP)
+	-pkill -x "not dev" && sleep 0.5
+	open "$(MAC_APP)"
 
 # ---- Android ----
 
@@ -99,11 +101,11 @@ play-bundle: $(ANDROID_CORE) ## Signed Play bundle (.aab: no Ko-fi, Play's alarm
 phone: $(ANDROID_CORE) ## Install on the phone and launch (PHONE=<serial> to pick one)
 	@test -n "$(PHONE)" || { echo "no phone attached: adb pair/connect it first"; exit 1; }
 	cd android && ANDROID_SERIAL=$(PHONE) ./gradlew -q installDebug
-	adb -s $(PHONE) shell am start -n dev.lysen.not/.MainActivity
+	adb -s $(PHONE) shell am start -n $(ANDROID_DEV_APP)/dev.lysen.not.MainActivity
 
 emu: $(ANDROID_CORE) ## Install on the emulator and launch
 	cd android && ANDROID_SERIAL=$(EMULATOR) ./gradlew -q installDebug
-	adb -s $(EMULATOR) shell am start -n dev.lysen.not/.MainActivity
+	adb -s $(EMULATOR) shell am start -n $(ANDROID_DEV_APP)/dev.lysen.not.MainActivity
 
 # ---- Rust ----
 
