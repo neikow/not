@@ -247,7 +247,7 @@ private struct Sidebar: View {
 
 func builtInSymbol(_ id: String, _ model: AppModel) -> String {
     switch id {
-    case model.todayID: "star"
+    case model.todayID: "sun.max"
     case model.upcomingID: "calendar"
     case model.somedayID: "cloud"
     default: "tray"
@@ -405,7 +405,7 @@ private struct TaskListView: View {
                 } else if model.isToday {
                     ContentUnavailableView(
                         "Nothing for today",
-                        systemImage: "star",
+                        systemImage: "sun.max",
                         description: Text("Add “today”, “fri 9am”, “by mon” or “every mon” to a task to see it here on the day.")
                     )
                     .frame(maxHeight: .infinity)
@@ -727,7 +727,7 @@ private struct TaskRowView: View {
                 get: { task.completedAt != nil },
                 set: { _ in withAnimation(.snappy) { model.toggle(task) } }
             ))
-            .toggleStyle(.checkbox)
+            .toggleStyle(.check)
             .labelsHidden()
 
             if isEditing {
@@ -1053,7 +1053,7 @@ private struct SubtaskRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Toggle("", isOn: Binding(get: { done }, set: { _ in model.toggle(subtask) }))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.check)
                 .labelsHidden()
             TextField("Subtask", text: $title)
                 .labelsHidden()

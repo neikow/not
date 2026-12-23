@@ -200,7 +200,7 @@ pub fn empty(kind: &str, title: &str, hint: &str) -> String {
     )
 }
 
-/// A 24 × 24 line icon in the text's colour.
+/// A 24 × 24 line icon in the text's colour. What each stands for is in docs/words-and-icons.md.
 pub fn icon(name: &str) -> String {
     let paths = match name {
         "tasks" => r#"<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/>"#,
@@ -220,9 +220,7 @@ pub fn icon(name: &str) -> String {
         "upcoming" => {
             r#"<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>"#
         }
-        "someday" => {
-            r#"<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>"#
-        }
+        "someday" => r#"<path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.6 4.5 4.5 0 0 0 7 18.5Z"/>"#,
         "filter" => r#"<path d="M4 6h16M7 12h10M10 18h4"/>"#,
         "tag" => r#"<path d="M9.5 4 7.5 20M16.5 4l-2 16M4.5 9h16M3.5 15h16"/>"#,
         "search" => r#"<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>"#,

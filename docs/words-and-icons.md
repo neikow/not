@@ -1,0 +1,30 @@
+# Words and icons
+
+One word and one picture for each thing, on every platform. Each draws them in its own style: SF
+Symbols on the Mac, `res/drawable` on Android, `icon()` in `crates/not-server/src/web/ui.rs`.
+Look here before naming or drawing something, and add what's new.
+
+## Icons
+
+| What | Picture | Mac | Android | Web |
+| --- | --- | --- | --- | --- |
+| Inbox | Tray | `tray` | `ic_inbox` | `inbox` |
+| Today | Sun | `sun.max` | `ic_today` | `today` |
+| Upcoming | Calendar | `calendar` | `ic_calendar` | `upcoming` |
+| Someday | Cloud | `cloud` | `ic_someday` | `someday` |
+
+- **Checks are round**: tasks, subtasks, sets, exercises (`CheckStyle` on the Mac, `RoundCheck` on
+  Android). Only a checklist's box in a note's text is square: it's text (`- [ ]`), not a task.
+
+## Words
+
+| Say | For | Not |
+| --- | --- | --- |
+| Same again | Planning last time's sets for an exercise | Copy, Same as last time |
+| Repeat | A new workout from an earlier one | Copy, Do again |
+| Check in | Counting a habit once | Log, Tick |
+| On hold | A habit resting without breaking its streak | Paused (a timed habit's state) |
+| Trash | Where deleted things wait 30 days | Bin, Deleted |
+
+The Mac writes buttons and menus in title case ("Same Again"), as Mac apps do; the others in sentence
+case.
