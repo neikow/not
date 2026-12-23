@@ -126,21 +126,25 @@ struct HabitsView: View {
     }
 }
 
-/// The last 7 days, oldest first, the shown one filled in: pick one to catch up on check-ins.
-/// ⌘← and ⌘→ step through them.
+/// Seven days, oldest first, the shown one filled in: pick one to catch up on check-ins. The
+/// arrows go a week back or forward; ⌘← and ⌘→ a day.
 private struct DayBar: View {
     let model: AppModel
 
     var body: some View {
         let days = model.habitDays
         HStack(spacing: 4) {
+            Button { model.stepHabitDay(by: -7) } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(.borderless)
+                .help("A week back")
             ForEach(days, id: \.self) { day in
                 let date = AppModel.dayFormatter.date(from: day) ?? .now
                 let selected = day == model.habitDay
                 let isToday = day == model.today
                 Button { model.habitDay = day } label: {
                     VStack(spacing: 1) {
-                        Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
+                        // A month's first day says which month, for when the days go far back.
+                        Text(isToday ? "Today" : day.hasSuffix("-01") ? date.formatted(.dateTime.month(.abbreviated)) : date.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption2)
                             .foregroundStyle(selected ? AnyShapeStyle(.white) : isToday ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                         Text(date.formatted(.dateTime.day()))
@@ -155,6 +159,10 @@ private struct DayBar: View {
                 .buttonStyle(.plain)
                 .help(isToday ? "Today" : "Check in on \(date.formatted(date: .complete, time: .omitted))")
             }
+            Button { model.stepHabitDay(by: 7) } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(.borderless)
+                .disabled(days.last == model.today)
+                .help("A week forward")
         }
         .frame(maxWidth: 520)
         .padding(.horizontal, 14)
@@ -163,17 +171,12 @@ private struct DayBar: View {
         .background {
             // Keyboard: step a day back or forward.
             Group {
-                Button("") { step(-1, days) }.keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("") { step(1, days) }.keyboardShortcut(.rightArrow, modifiers: .command)
+                Button("") { model.stepHabitDay(by: -1) }.keyboardShortcut(.leftArrow, modifiers: .command)
+                Button("") { model.stepHabitDay(by: 1) }.keyboardShortcut(.rightArrow, modifiers: .command)
             }
             .opacity(0)
             .allowsHitTesting(false)
         }
-    }
-
-    private func step(_ by: Int, _ days: [String]) {
-        guard let at = days.firstIndex(of: model.habitDay), days.indices.contains(at + by) else { return }
-        model.habitDay = days[at + by]
     }
 }
 
@@ -215,7 +218,7 @@ private struct HabitRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            WeekStrip(summary: summary)
+            WeekStrip(summary: summary, day: model.habitDay)
         }
         .padding(.vertical, 4)
     }
@@ -281,15 +284,17 @@ struct CheckRing: View {
     }
 }
 
-/// The last 7 days, oldest first; today is outlined.
+/// The 7 days up to `day`, the one shown, oldest first; that one is outlined.
 private struct WeekStrip: View {
     let summary: HabitSummary
+    let day: String
 
     var body: some View {
+        let shown = Calendar.current.component(.weekday, from: AppModel.dayFormatter.date(from: day) ?? .now) + 5
         HStack(spacing: 5) {
             ForEach(Array(summary.week.enumerated()), id: \.offset) { index, count in
                 let back = 6 - index
-                let weekday = (todayWeekday() - back + 7) % 7
+                let weekday = (shown - back + 7) % 7
                 VStack(spacing: 3) {
                     DayDot(count: count, goal: summary.habit.dayGoal,
                            scheduled: isScheduled(summary.habit.days, weekday))
@@ -457,7 +462,8 @@ struct WeekdayPicker: View {
     }
 }
 
-/// Weeks as columns (oldest left), Monday on top; today is the last filled cell.
+/// Weeks as columns (oldest left), Monday on top, under the months they start; today is the last
+/// filled cell. Clicking a day shows it, to correct its check-ins.
 private struct HistoryGrid: View {
     let model: AppModel
     let summary: HabitSummary
@@ -467,12 +473,22 @@ private struct HistoryGrid: View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         let start = calendar.date(byAdding: .day, value: -(todayWeekday() + 7 * (weeks - 1)), to: today)!
-        // Re-read when today's count changes; past days only change through sync, which also
-        // changes the summary.
+        // Read again with every reload: a day before the current streak changes nothing in the summary.
+        let _ = model.habitsLoadedAt
         let history = model.habitHistory(summary.habit.id, from: start)
-        let _ = summary.count
 
         Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+            GridRow {
+                ForEach(0..<weeks, id: \.self) { week in
+                    let days = (0..<7).map { calendar.date(byAdding: .day, value: week * 7 + $0, to: start)! }
+                    let first = days.first { calendar.component(.day, from: $0) == 1 && $0 <= today }
+                    Text(first?.formatted(.dateTime.month(.abbreviated)) ?? "")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .frame(width: 11, height: 12, alignment: week > weeks - 3 ? .trailing : .leading)
+                }
+            }
             ForEach(0..<7, id: \.self) { weekday in
                 GridRow {
                     ForEach(0..<weeks, id: \.self) { week in
@@ -481,6 +497,10 @@ private struct HistoryGrid: View {
                             let key = AppModel.dayString(date)
                             DayDot(count: history[key] ?? 0, goal: summary.habit.dayGoal,
                                    scheduled: isScheduled(summary.habit.days, weekday), size: 11)
+                                .overlay { if key == model.habitDay { Circle().stroke(.primary, lineWidth: 1.5) } }
+                                .contentShape(.rect)
+                                .onTapGesture { model.habitDay = key }
+                                .accessibilityAddTraits(.isButton)
                                 .help("\(date.formatted(date: .abbreviated, time: .omitted)): \(history[key] ?? 0)")
                         } else {
                             Color.clear.frame(width: 11, height: 11)

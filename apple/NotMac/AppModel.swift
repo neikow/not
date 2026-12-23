@@ -260,7 +260,7 @@ final class AppModel {
             selection = .habits
             // `-daysBack 2` shows the day before yesterday.
             let back = defaults.integer(forKey: "daysBack")
-            if back > 0, back < habitDays.count { habitDay = habitDays[habitDays.count - 1 - back] }
+            if back > 0 { stepHabitDay(by: -back) }
             // `-habit <title>` opens that habit's inspector.
             let all = run { try store.habits(date: today, nowMs: Self.nowMs(), utcOffsetMinutes: Self.utcOffsetMinutes()) } ?? []
             if let title = defaults.string(forKey: "habit"), let h = all.first(where: { $0.habit.title == title }) {
@@ -738,12 +738,26 @@ final class AppModel {
         run { _ = try store.logHabit(id: id, date: day ?? today, delta: delta) }
     }
 
-    /// The last days Habits can show, oldest first, today last.
+    /// The seven days Habits shows, oldest first: the last ones up to today, or the week before those
+    /// (and so on) that `habitDay` is in.
     var habitDays: [String] {
         let now = Self.dayFormatter.date(from: today) ?? .now
-        return (0..<7).reversed().compactMap { back in
+        let weeks = daysBack(habitDay) / 7
+        return (weeks * 7..<weeks * 7 + 7).reversed().compactMap { back in
             Calendar.current.date(byAdding: .day, value: -back, to: now).map(Self.dayString)
         }
+    }
+
+    private func daysBack(_ day: String) -> Int {
+        guard let from = Self.dayFormatter.date(from: day), let now = Self.dayFormatter.date(from: today) else { return 0 }
+        return max(Calendar.current.dateComponents([.day], from: from, to: now).day ?? 0, 0)
+    }
+
+    /// Shows the day `days` after the one shown (before, when negative), never past today.
+    func stepHabitDay(by days: Int) {
+        let now = Self.dayFormatter.date(from: today) ?? .now
+        let back = max(daysBack(habitDay) - days, 0)
+        habitDay = Calendar.current.date(byAdding: .day, value: -back, to: now).map(Self.dayString) ?? today
     }
 
     func deleteHabit(_ id: String) {
@@ -769,8 +783,8 @@ final class AppModel {
         guard now != today else { return }
         let wasToday = isHabitToday
         today = now
-        // Showing today carries on to the new one; a past day stays put while it's in the strip.
-        if wasToday || !habitDays.contains(habitDay) { habitDay = now }
+        // Showing today carries on to the new one; a past day stays put for a week.
+        if wasToday || daysBack(habitDay) >= 7 { habitDay = now }
         calendar.reload()
         reloadHabits()
         reloadTasks()
