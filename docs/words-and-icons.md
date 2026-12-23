@@ -13,6 +13,8 @@ Look here before naming or drawing something, and add what's new.
 | Upcoming | Calendar | `calendar` | `ic_calendar` | `upcoming` |
 | Someday | Cloud | `cloud` | `ic_someday` | `someday` |
 
+- **Settings on Android opens from a profile figure**, not a gear, at the top right of each tab, with a red dot
+  when sync is signed out. There is no account behind it; it's how the owner likes it.
 - **Checks are round**: tasks, subtasks, sets, exercises (`CheckStyle` on the Mac, `RoundCheck` on
   Android). Only a checklist's box in a note's text is square: it's text (`- [ ]`), not a task.
 

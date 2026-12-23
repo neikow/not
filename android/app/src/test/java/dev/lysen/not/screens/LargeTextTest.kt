@@ -96,7 +96,7 @@ class LargeTextTest {
     }
 
     @Test
-    fun theGearSaysWhenSettingsNeedsYou() {
+    fun theProfileFigureSaysWhenSettingsNeedsYou() {
         val attention = MutableStateFlow<String?>(null)
         compose.setContent {
             NotTheme {

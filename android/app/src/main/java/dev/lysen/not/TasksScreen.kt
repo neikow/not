@@ -1164,7 +1164,7 @@ private fun SyncStatus(state: SyncState?, onClick: () -> Unit) {
     val (icon, label, tint) = when (state) {
         is SyncState.Offline -> Triple(R.drawable.ic_cloud_off, "Offline", Not.colors.inkMuted)
         SyncState.Syncing -> if (slow) Triple(R.drawable.ic_sync, "Syncing", Not.colors.inkMuted) else return
-        // Signed out: the gear beside it says so, on every tab.
+        // Signed out: the profile figure beside it says so, on every tab.
         null, SyncState.Synced, SyncState.Unauthorized -> return
     }
     IconButton(icon, label, onClick, tint = tint)
