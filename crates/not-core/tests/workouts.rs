@@ -302,3 +302,68 @@ fn a_discarded_workout_skips_the_trash_and_undo_brings_it_back() {
     );
     assert_eq!(s.workout(&back.id).unwrap().exercises[0].name, "Row");
 }
+
+#[test]
+fn the_next_set_starts_from_the_one_before() {
+    let s = Store::open_in_memory().unwrap();
+    let next = |id: &str| s.next_set(id).unwrap().map(|n| (n.weight, n.unit, n.reps));
+    let kg = |w: f64, reps| Some((Some(w), "kg".to_owned(), reps));
+
+    let old = s.create_workout("2026-11-01", "").unwrap();
+    s.add_exercise(&old, "Row", "E 40lb x 12\n60lb x 8 x 2\n55lb x 6")
+        .unwrap();
+    let new = s.create_workout("2026-11-08", "").unwrap();
+    let row = s.add_exercise(&new, "row", "").unwrap();
+    assert_eq!(
+        next(&row),
+        Some((Some(60.0), "lb".into(), 8)),
+        "last time's first"
+    );
+    s.log_sets(&row, "E 20kg x 5").unwrap();
+    assert_eq!(next(&row).unwrap().0, Some(60.0), "a warm-up says nothing");
+    s.log_sets(&row, "26kg x (10 + 8)").unwrap();
+    assert_eq!(next(&row), kg(26.0, 8), "then today's last");
+
+    let curl = s.add_exercise(&new, "Curl", "").unwrap();
+    assert_eq!(
+        next(&curl),
+        Some((None, "kg".into(), 10)),
+        "never done: in the unit last used"
+    );
+    let run = s.add_exercise(&new, "Run", "5km 25:30").unwrap();
+    assert_eq!(next(&run), None);
+}
+
+#[test]
+fn a_set_is_written_by_its_numbers() {
+    use not_core::{parse_sets, set_line, step_weight};
+    assert_eq!(set_line("", Some(22.5), "kg", 8), "22.5kg x 8");
+    assert_eq!(set_line("", None, "kg", 12), "bw x 12");
+    let kept = set_line("✓ E 20kg x 5 \" easy", Some(24.0), "lb", 6);
+    let line = &parse_sets(&kept)[0];
+    assert!(line.done && line.warmup && line.parsed);
+    assert_eq!(
+        (line.weight, line.unit.as_str(), &line.reps[..]),
+        (Some(24.0), "lb", &[6][..])
+    );
+    assert_eq!(line.note.as_deref(), Some("easy"));
+
+    let up = |w| step_weight(w, "kg", true);
+    let down = |w| step_weight(w, "kg", false);
+    assert_eq!(
+        (up(None), up(Some(24.0)), up(Some(22.5))),
+        (Some(1.0), Some(25.0), Some(23.0))
+    );
+    assert_eq!((up(Some(30.0)), up(Some(61.0))), (Some(32.5), Some(62.5)));
+    assert_eq!(
+        (down(Some(32.5)), down(Some(30.0)), down(Some(1.0)), down(None)),
+        (Some(30.0), Some(29.0), None, None)
+    );
+    assert_eq!(
+        (
+            step_weight(Some(45.0), "lb", true),
+            step_weight(Some(47.0), "lb", false)
+        ),
+        (Some(50.0), Some(45.0))
+    );
+}

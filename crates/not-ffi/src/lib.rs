@@ -936,6 +936,29 @@ pub fn parse_sets(text: String) -> Vec<SetLine> {
         .collect()
 }
 
+/// A set to start from when logging one by its numbers.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NextSet {
+    /// `None` for bodyweight.
+    pub weight: Option<f64>,
+    /// `kg` or `lb`, even for bodyweight: what a weight would be in.
+    pub unit: String,
+    pub reps: u32,
+}
+
+/// The line for one set by its numbers. `raw` is the line it replaces, whose done mark, warm-up and
+/// note are kept; empty for a new one.
+#[uniffi::export]
+pub fn set_line(raw: String, weight: Option<f64>, unit: String, reps: u32) -> String {
+    not_core::set_line(&raw, weight, &unit, reps)
+}
+
+/// The next heavier or lighter weight to offer; `None` is bodyweight.
+#[uniffi::export]
+pub fn step_weight(weight: Option<f64>, unit: String, up: bool) -> Option<f64> {
+    not_core::step_weight(weight, &unit, up)
+}
+
 /// A note without its body.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct NoteSummary {
@@ -1664,6 +1687,16 @@ impl NotStore {
     /// Ticks an exercise off for this session (or back on).
     pub fn set_exercise_done(&self, id: String, done: bool) -> Result<(), NotError> {
         Ok(self.store.set_exercise_done(&id, done)?)
+    }
+
+    /// What the next set probably is: today's last, or the first of last time. `None` when the
+    /// exercise is logged by distance or time.
+    pub fn next_set(&self, exercise_id: String) -> Result<Option<NextSet>, NotError> {
+        Ok(self.store.next_set(&exercise_id)?.map(|n| NextSet {
+            weight: n.weight,
+            unit: n.unit,
+            reps: n.reps,
+        }))
     }
 
     pub fn delete_exercise(&self, id: String) -> Result<(), NotError> {

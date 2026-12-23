@@ -57,6 +57,16 @@ pub struct SetLine {
 /// reorders, and reads fine anywhere the text is shown.
 pub const DONE_MARK: &str = "✓ ";
 
+/// A set to start from when logging one by its numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NextSet {
+    /// `None` for bodyweight.
+    pub weight: Option<f64>,
+    /// `kg` or `lb`, even for bodyweight: what a weight would be in.
+    pub unit: String,
+    pub reps: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkoutSummary {
     pub id: String,
@@ -276,6 +286,64 @@ impl Store {
         };
         let bare: Vec<String> = previous.lines.iter().map(|l| marked(&l.raw, false)).collect();
         self.update_exercise(id, &exercise.name, &expand_sets(&bare.join("\n")))
+    }
+
+    /// What the next set of an exercise probably is: the last working set of today, or the first of
+    /// last time. `None` when it's logged by distance or time instead.
+    pub fn next_set(&self, id: &str) -> Result<Option<NextSet>> {
+        let workout = self.workout(&self.workout_of(id)?)?;
+        let Some(exercise) = workout.exercises.into_iter().find(|e| e.id == id) else {
+            return Err(Error::NotFound(id.to_owned()));
+        };
+        let previous = exercise.previous.map(|p| p.lines).unwrap_or_default();
+        let working = |l: &&SetLine| l.parsed && !l.warmup && !l.reps.is_empty();
+        let today = exercise.lines.iter().rfind(working);
+        let set = today.and_then(|l| Some((l, *l.reps.last()?))).or_else(|| {
+            previous
+                .iter()
+                .find(working)
+                .and_then(|l| Some((l, *l.reps.first()?)))
+        });
+        if let Some((line, reps)) = set {
+            let unit = if line.weight.is_some() {
+                line.unit.clone()
+            } else {
+                self.usual_unit()?
+            };
+            return Ok(Some(NextSet {
+                weight: line.weight,
+                unit,
+                reps,
+            }));
+        }
+        if exercise
+            .lines
+            .iter()
+            .chain(&previous)
+            .any(|l| l.parsed && l.reps.is_empty())
+        {
+            return Ok(None);
+        }
+        Ok(Some(NextSet {
+            weight: None,
+            unit: self.usual_unit()?,
+            reps: 10,
+        }))
+    }
+
+    /// The unit weights were last written in, `kg` before there are any.
+    fn usual_unit(&self) -> Result<String> {
+        let inner = self.lock();
+        let mut stmt = inner.db.prepare_cached(
+            "SELECT e.sets FROM workout_exercise e JOIN workout w ON w.id = e.workout_id
+             WHERE e.sets != '' ORDER BY w.date DESC, w.position DESC LIMIT 20",
+        )?;
+        for sets in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            if let Some(line) = parse_sets(&sets?).into_iter().find(|l| l.weight.is_some()) {
+                return Ok(line.unit);
+            }
+        }
+        Ok("kg".to_owned())
     }
 
     /// The session an exercise is in.
@@ -693,6 +761,43 @@ pub fn parse_sets(text: &str) -> Vec<SetLine> {
 fn marked(raw: &str, done: bool) -> String {
     let bare = raw.trim().trim_start_matches(['✓', '✔']).trim_start();
     format!("{}{bare}", if done { DONE_MARK } else { "" })
+}
+
+/// The line for one set by its numbers. `raw` is the line it replaces, whose done mark, warm-up and
+/// note are kept; empty for a new one.
+pub fn set_line(raw: &str, weight: Option<f64>, unit: &str, reps: u32) -> String {
+    let old = parse_line(raw.trim());
+    let mut line = format!(
+        "{}{}{} x {}",
+        if old.done { DONE_MARK } else { "" },
+        if old.warmup { "E " } else { "" },
+        match weight.filter(|w| *w > 0.0) {
+            Some(w) => format!("{}{}", number(w), if unit == "lb" { "lb" } else { "kg" }),
+            None => "bw".to_owned(),
+        },
+        reps.clamp(1, 10_000)
+    );
+    if let Some(note) = old.note {
+        line.push_str(&format!(" \" {note}"));
+    }
+    line
+}
+
+/// The next heavier or lighter weight to offer: by 1 kg up to 30 and 2.5 kg above, or by 5 lb,
+/// landing on round ones. Nothing below the lightest is bodyweight, `None`.
+pub fn step_weight(weight: Option<f64>, unit: &str, up: bool) -> Option<f64> {
+    let now = weight.unwrap_or(0.0);
+    let step = match unit {
+        "lb" => 5.0,
+        _ if now < 30.0 || (now == 30.0 && !up) => 1.0,
+        _ => 2.5,
+    };
+    let next = if up {
+        ((now / step).floor() + 1.0) * step
+    } else {
+        ((now / step).ceil() - 1.0) * step
+    };
+    (next > 0.0).then_some(next)
 }
 
 /// The same sets with each repeated set on a line of its own: `24kg x 10 x 3` becomes three

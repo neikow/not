@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.core.NextSet
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.app.Application
@@ -54,6 +55,15 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
     private val memory = app.screenMemory
     private val _state = MutableStateFlow(WorkoutsState(openId = memory.workout))
     val state: StateFlow<WorkoutsState> = _state.asStateFlow()
+
+    /** Whether sets are typed as shorthand rather than entered by their numbers. */
+    private val _typesSets = MutableStateFlow(memory.typesSets)
+    val typesSets: StateFlow<Boolean> = _typesSets.asStateFlow()
+
+    fun typeSets(on: Boolean) {
+        memory.typesSets = on
+        _typesSets.value = on
+    }
 
     private val _undoables = Channel<Undoable>(Channel.CONFLATED)
     val undoables: Flow<Undoable> = _undoables.receiveAsFlow()
@@ -204,6 +214,9 @@ class WorkoutsViewModel(application: Application) : AndroidViewModel(application
         // Sets only: a swim or a run isn't followed by a rest.
         if (parsed != null && parsed.parsed && !parsed.warmup && parsed.reps.isNotEmpty() && timer.startsAfterSet.value) timer.start()
     }
+
+    /** The numbers a new set starts from; null for what's logged by distance or time. */
+    fun nextSet(exercise: WorkoutExercise): NextSet? = run { store.nextSet(exercise.id) }
 
     fun setDone(exercise: WorkoutExercise, done: Boolean) {
         run { store.setExerciseDone(exercise.id, done) } ?: return

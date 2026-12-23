@@ -27,6 +27,11 @@ class ScreenMemory(context: Context) {
     /** What was being typed in quick add: its text, then each word kept as text, a line each. */
     var draft: String? by string(DRAFT)
 
+    /** Sets are typed as shorthand ("24kg x 10") instead of by their numbers. */
+    var typesSets: Boolean
+        get() = prefs.getBoolean(TYPES_SETS, false)
+        set(value) = prefs.edit { putBoolean(TYPES_SETS, value) }
+
     private fun string(key: String) = object : kotlin.properties.ReadWriteProperty<Any?, String?> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getString(key, null)
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String?) =
@@ -42,5 +47,6 @@ class ScreenMemory(context: Context) {
         const val LAST_WORKOUT = "last_workout"
         const val DRAFT = "draft"
         const val ONE_MORE_IN = "one_more_in"
+        const val TYPES_SETS = "types_sets"
     }
 }
