@@ -486,6 +486,29 @@ fn today_spans_tags_and_skips_done_parents() {
 }
 
 #[test]
+fn tasks_anywhere_under_a_completed_one_do_not_ring() {
+    let s = Store::open_in_memory().unwrap();
+    let timed =
+        |s: &Store| -> Vec<String> { s.timed_tasks().unwrap().into_iter().map(|t| t.title).collect() };
+    let under = |parent: &str, input: &str| s.quick_add(parent, input, today(), &[]).unwrap();
+    add(&s, INBOX, "other tomorrow 8am");
+    let top = add(&s, INBOX, "top");
+    let child = under(&top, "child tomorrow 11am");
+    let grandchild = under(&child, "grandchild tomorrow 9am");
+    under(&grandchild, "deepest tomorrow 10am");
+    let all = ["other", "grandchild", "deepest", "child"];
+    assert_eq!(timed(&s), all, "soonest first");
+
+    s.set_completed(&top, true, today()).unwrap();
+    assert_eq!(timed(&s), ["other"]);
+    s.set_completed(&top, false, today()).unwrap();
+    assert_eq!(timed(&s), all);
+    // Done in the middle: only what's below it is silent.
+    s.set_completed(&grandchild, true, today()).unwrap();
+    assert_eq!(timed(&s), ["other", "child"]);
+}
+
+#[test]
 fn concurrent_schedule_edits_merge() {
     let mut log = Log::default();
     let mac = Store::open_in_memory().unwrap();
