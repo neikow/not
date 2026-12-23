@@ -87,6 +87,9 @@ The read model is a disposable cache: it can always be rebuilt from the docs. `S
 it for display (open tasks with their subtrees, then completed ones, latest first) so both apps, the
 widget and the menu bar panel share one implementation.
 
+A backup file is the workspace's Loro snapshot plus the pictures its notes point at; restoring merges
+it in like a sync ([ADR 0037](adr/0037-pictures-in-backups.md)).
+
 Undo/redo is a per-session `UndoManager` in the core covering this device's own changes only.
 `Store::edits` counts those changes, so an "Undo" offered for one goes away once another is made
 ([ADR 0024](adr/0024-undo-only-its-own-change.md)).

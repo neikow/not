@@ -5,12 +5,35 @@
 
 use std::collections::BTreeSet;
 
+use loro::{LoroTree, TreeID};
 use not_protocol::{image_id, is_image_id};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::markdown;
+use crate::notes::BODY;
+use crate::projection::meta_text;
 use crate::store::{ChangeOrigin, Store};
 use crate::{Error, Result};
+
+/// The images that belong in a backup.
+pub(crate) struct BackupImages {
+    /// Those on this device: id and size.
+    pub here: Vec<(String, u32)>,
+    /// How many aren't.
+    pub missing: u32,
+}
+
+/// Keeps images from a backup, already checked against their ids. New ones count as not uploaded,
+/// so sync sends them to the server; ones already here stay as they are. Returns whether any was new.
+pub(crate) fn keep_restored(db: &Connection, images: &[(&str, &[u8])]) -> Result<bool> {
+    let mut insert =
+        db.prepare_cached("INSERT OR IGNORE INTO blob (id, data, uploaded) VALUES (?1, ?2, 0)")?;
+    let mut added = 0;
+    for (id, data) in images {
+        added += insert.execute(params![id, data])?;
+    }
+    Ok(added > 0)
+}
 
 #[cfg_attr(not(feature = "net"), allow(dead_code))]
 impl Store {
@@ -86,4 +109,37 @@ impl Store {
         self.notify(ChangeOrigin::Remote);
         Ok(())
     }
+
+    /// The images notes point at, notes in the trash included since they can come back. Read from
+    /// the doc, as the read model leaves the trash out. Images no note points at any more stay out:
+    /// nothing could show them.
+    pub(crate) fn backup_images(&self, db: &Connection) -> Result<BackupImages> {
+        let mut wanted = BTreeSet::new();
+        for node in self.notes.get_nodes(false) {
+            let Some(body) = node_body(&self.notes, node.id) else {
+                continue;
+            };
+            wanted.extend(markdown::images(&body).into_iter().map(|i| i.id));
+        }
+        let mut size = db.prepare_cached("SELECT length(data) FROM blob WHERE id = ?1")?;
+        let mut images = BackupImages {
+            here: Vec::new(),
+            missing: 0,
+        };
+        for id in wanted {
+            match size.query_row([&id], |r| r.get(0)).optional()? {
+                Some(len) => images.here.push((id, len)),
+                None => images.missing += 1,
+            }
+        }
+        Ok(images)
+    }
+}
+
+/// A note's text, unless it was deleted for good.
+fn node_body(notes: &LoroTree, id: TreeID) -> Option<String> {
+    if notes.is_node_deleted(&id).unwrap_or(true) {
+        return None;
+    }
+    meta_text(&notes.get_meta(id).ok()?, BODY)
 }
