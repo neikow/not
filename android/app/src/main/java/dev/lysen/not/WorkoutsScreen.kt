@@ -97,6 +97,11 @@ import dev.lysen.not.core.WorkoutExercise
 import dev.lysen.not.core.WorkoutSummary
 import dev.lysen.not.core.expandSets
 import dev.lysen.not.core.parseSets
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import dev.lysen.not.ui.AboveBar
 import androidx.compose.foundation.layout.widthIn
 import dev.lysen.not.ui.ReadableWidth
@@ -421,6 +426,8 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
     LaunchedEffect(workout.id) { if (workout.exercises.isEmpty()) addFocus.requestFocus() }
 
     val restAtTop by viewModel.timer.atTop.collectAsStateWithLifecycle()
+    val density = LocalDensity.current
+    var restHeight by remember { mutableStateOf(56.dp) }
     Box(Modifier.fillMaxSize().morphs(workout.id, page = true).page(colors)) {
         Column(Modifier.fillMaxSize().onFocusChanged { editing = it.hasFocus }) {
             Row(
@@ -474,7 +481,10 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
             LazyColumn(
                 Modifier.weight(1f).imePadding(),
                 state = listState,
-                contentPadding = PaddingValues(bottom = if (restAtTop) 24.dp else 120.dp),
+                // Room to scroll the last of it clear of the Rest pill, however big its text makes it.
+                contentPadding = PaddingValues(
+                    bottom = 24.dp + if (restAtTop) 0.dp else restHeight + 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "title") {
@@ -549,7 +559,7 @@ private fun WorkoutEditor(workout: Workout, state: WorkoutsState, viewModel: Wor
             }
         }
         if (!restAtTop) {
-            RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp))
+            RestBar(viewModel, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 12.dp).onSizeChanged { restHeight = with(density) { it.height.toDp() } })
         }
         FinishedScreen(
             state.finished?.takeIf { it.workoutId == workout.id },
@@ -932,6 +942,7 @@ private fun ExerciseCard(
             { draft = it },
             // Says what it's for, so it never reads as a set already logged.
             "Add set, e.g. ${exercise.previous?.lines?.lastOrNull { it.parsed && !it.warmup }?.raw ?: "24kg x 10 x 3"}",
+            placeholderLines = 2,
             leading = { Icon(R.drawable.ic_add, null, tint = colors.inkFaint, size = 18.dp) },
             trailing = {
                 if (preview != null) {

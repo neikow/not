@@ -534,7 +534,8 @@ private fun TabSlot(tab: TabItem, isSelected: Boolean, onSelect: () -> Unit, onH
                 Badge(tab.badge, Modifier.align(Alignment.TopEnd).offset(x = 11.dp, y = (-6).dp))
             }
         }
-        Text(tab.label, style = Not.type.tiny, color = tint, maxLines = 1)
+        // The slots are fixed, and the longest name just fits one: text can only grow a little here.
+        MaxFontScale(1.1f) { Text(tab.label, style = Not.type.tiny, color = tint, maxLines = 1) }
     }
 }
 

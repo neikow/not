@@ -72,6 +72,7 @@ import dev.lysen.not.core.HabitSummary
 import dev.lysen.not.core.HabitPeriod
 import dev.lysen.not.core.everyDay
 import dev.lysen.not.ui.AddAction
+import dev.lysen.not.ui.MaxFontScale
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.CardDialog
@@ -231,7 +232,8 @@ fun HabitsScreen(viewModel: HabitsViewModel) {
 private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) -> Unit, modifier: Modifier = Modifier) {
     val colors = Not.colors
     val haptics = LocalHapticFeedback.current
-    Row(modifier.fillMaxWidth()) {
+    // A week across: past this, the names of the days no longer fit.
+    MaxFontScale(1.25f) { Row(modifier.fillMaxWidth()) {
         for (back in PAST_DAYS - 1 downTo 0) {
             val date = today.minusDays(back.toLong())
             val selected = date == day
@@ -262,7 +264,7 @@ private fun DayPicker(day: LocalDate, today: LocalDate, onSelect: (LocalDate) ->
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable
@@ -304,7 +306,7 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
             // Weekly and monthly habits can be done any day, so they never read as off today.
             Text(habit.title, style = Not.type.body, color = if (summary.due || !habit.isDaily) colors.ink else colors.inkMuted, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(scheduleText(habit, summary), style = Not.type.caption, color = colors.inkMuted, maxLines = 1)
+                Text(scheduleText(habit, summary), style = Not.type.caption, color = colors.inkMuted, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
                 if (summary.streak > 0u) Streak(summary.streak, habit.period)
             }
         }

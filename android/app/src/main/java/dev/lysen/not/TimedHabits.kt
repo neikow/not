@@ -250,7 +250,8 @@ fun TimedRow(summary: HabitSummary, state: HabitsState, viewModel: HabitsViewMod
                             unusual && live.on && state.isToday -> colors.accentInk
                             else -> colors.inkMuted
                         },
-                        maxLines = 1,
+                        // With large text the time left, the half that matters, goes on a second line.
+                        maxLines = 2,
                     )
                     if (summary.streak > 0u) Streak(summary.streak, habit.period)
                 }

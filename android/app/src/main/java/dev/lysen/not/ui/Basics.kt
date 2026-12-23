@@ -378,7 +378,16 @@ fun Field(
             ) {
                 leading?.invoke(this)
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(placeholder, style = style, color = placeholderColor ?: colors.inkFaint, maxLines = if (singleLine) 1 else Int.MAX_VALUE)
+                    val hint = value.isEmpty()
+                    if (hint || placeholderLines > 1) {
+                        Text(
+                            placeholder,
+                            style = style,
+                            color = if (hint) placeholderColor ?: colors.inkFaint else Color.Transparent,
+                            maxLines = if (singleLine) placeholderLines else Int.MAX_VALUE,
+                            modifier = if (hint) Modifier else Modifier.clearAndSetSemantics {},
+                        )
+                    }
                     inner()
                 }
                 trailing?.invoke(this)
@@ -430,4 +439,12 @@ fun Spinner(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Color = Not.
             style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
         )
     }
+}
+
+/** Text in [content] follows the system's font size up to [max] times, for places that can't grow. */
+@Composable
+fun MaxFontScale(max: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    if (density.fontScale <= max) content()
+    else CompositionLocalProvider(LocalDensity provides Density(density.density, max), content = content)
 }
