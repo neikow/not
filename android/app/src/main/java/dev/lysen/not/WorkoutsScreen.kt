@@ -1306,14 +1306,14 @@ private fun LastTime(previous: ExerciseLog, today: LocalDate, onCopy: () -> Unit
         }
         Row(
             Modifier
-                .pressable(onCopy, pressedScale = 0.94f, onClickLabel = "Same as last time")
+                .pressable(onCopy, pressedScale = 0.94f, onClickLabel = "Plan last time's sets")
                 .clay(colors.clay.soft, CircleShape, 2.dp)
                 .padding(start = 11.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(R.drawable.ic_copy, null, tint = colors.accentInk, size = 16.dp)
-            Text("Copy", style = Not.type.label, color = colors.accentInk)
+            Text("Same again", style = Not.type.label, color = colors.accentInk)
         }
     }
 }

@@ -23,7 +23,7 @@ struct NotMacApp: App {
         MenuBarExtra(isInserted: $showsMenuBarExtra) {
             MenuBarPanel(model: appDelegate.model)
         } label: {
-            Image(systemName: "checkmark.square")
+            Image(systemName: "checkmark.circle")
         }
         .menuBarExtraStyle(.window)
 

@@ -105,7 +105,7 @@ struct OnboardingSheet: View {
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
                 tip("text.cursor", "Type tasks the way you'd say them: “call mum fri 6pm #home !1”.")
-                tip("star", "Today gathers what's due, your habits and calendar.")
+                tip("sun.max", "Today gathers what's due, your habits and calendar.")
                 tip("arrow.uturn.backward", "Nothing asks “are you sure?”: ⌘Z takes anything back.")
             }
             .padding(.top, 4)
@@ -172,7 +172,7 @@ struct OnboardingSheet: View {
             .scrollDisabled(true)
             .frame(height: 64)
             VStack(alignment: .leading, spacing: 8) {
-                tip("checkmark.square", "The menu bar: add a task or tick one off without switching apps.")
+                tip("checkmark.circle", "The menu bar: add a task or tick one off without switching apps.")
                 tip("square.and.arrow.down", "Services → Add to not: send selected text, a link or a picture from any app.")
                 tip("keyboard", "⌘1–4 jump to Inbox, Today, Upcoming, Someday; ⌥⌘↑↓ step through lists.")
                 tip("link", "Scripts, Shortcuts and Raycast can add tasks with not://add?title=…")

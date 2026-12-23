@@ -974,10 +974,10 @@ class ScreensTest {
     @Config(qualifiers = "w411dp-h891dp")
     fun lastTimeIsCopiedAsAPlan() {
         val id = openRowDoneTwiceBefore()
-        compose.onNodeWithText("Copy").performClick()
+        compose.onNodeWithText("Same again").performClick()
         compose.waitUntil(5_000) { app.store.workout(id).exercises.single().lines.size == 3 }
         assertTrue(app.store.workout(id).exercises.single().lines.none { it.done })
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Copy").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Same again").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

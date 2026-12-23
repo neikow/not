@@ -282,7 +282,7 @@ struct ProcessInboxSheet: View {
     @ViewBuilder private func actions(_ task: TaskItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                key("Today", "T", "star") { model.moveToToday([task.id]) }
+                key("Today", "T", "sun.max") { model.moveToToday([task.id]) }
                 key("Tomorrow", "M", "sunrise") { model.snooze([task.id], .tomorrow) }
                 key("Weekend", "W", "sofa") { model.snooze([task.id], .weekend) }
                 key("Someday", "S", "cloud") { model.setSomeday(task) }
@@ -413,4 +413,25 @@ struct LogbookSheet: View {
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(date: .abbreviated, time: .omitted)
     }
+}
+
+/// A task's check: round, as on Android and the web (docs/words-and-icons.md). Boxes in a note's text stay square.
+struct CheckStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+                .imageScale(.large)
+                .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        // VoiceOver still finds a checkbox that is on or off.
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
+        }
+    }
+}
+
+extension ToggleStyle where Self == CheckStyle {
+    static var check: CheckStyle { CheckStyle() }
 }

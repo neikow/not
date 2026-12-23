@@ -126,7 +126,7 @@ private struct PanelTaskRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Toggle("", isOn: Binding(get: { ticked }, set: { if $0 { tick() } }))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.check)
                 .labelsHidden()
                 .disabled(ticked)
             Text(row.task.title)

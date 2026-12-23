@@ -43,7 +43,7 @@ android/           Compose app. Own design system in ui/ (no Material 3). widget
                    (one setup activity for all, looks and options, layouts by size).
                    core/ (generated Kotlin bindings) and jniLibs/ are build outputs, not sources
 scripts/           build-apple.sh, build-android.sh (core + bindings), fetch-exercises.sh
-docs/              architecture.md, adr/NNNN-*.md
+docs/              architecture.md, words-and-icons.md, adr/NNNN-*.md
 deploy/            portainer-stack.yml: production server stack (ghcr image, `nginx` network)
 .github/workflows/ ci.yml: tests on every push/PR; a version tag releases (APK, Mac installer,
                    server image);
@@ -198,6 +198,7 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   in plain words.
 - Kotlin/Swift: follow the surrounding code; Android UI uses `ui/` components and `Not.colors` /
   `Not.type`, never Material 3.
+- One word and one icon per thing on every platform: [docs/words-and-icons.md](docs/words-and-icons.md).
 - UX: undo instead of confirmation dialogs; no layout shift; offline first, the network never sits
   on the interaction path.
 - Commits: imperative summary line describing the user-visible change, body for the why.
