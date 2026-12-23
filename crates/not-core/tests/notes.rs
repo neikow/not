@@ -160,6 +160,7 @@ fn notes_from_before_fractional_indexes_can_be_reordered() {
             }],
             seq: 1,
             more: false,
+            ..Default::default()
         })
         .unwrap();
     let folder = folder.to_string();

@@ -80,7 +80,8 @@ Each client keeps one SQLite file containing:
 - **Doc storage** — Loro snapshot + appended update blobs per doc, compacted periodically.
 - **Read model** — plain tables (`list`, `task`, later `note_meta`, `habit`, FTS5 indexes) projected from
   the docs. UI queries, widgets and Raycast read only these tables.
-- **Sync state** — pull cursor, per-doc version vector the server is known to have, and this device's
+- **Sync state** — pull cursor, the last position seen in the server's log ([ADR 0035](adr/0035-noticing-a-restored-server.md)),
+  per-doc version vector the server is known to have, and this device's
   credentials (server URL, device id, token; see [ADR 0006](adr/0006-device-pairing.md)).
 
 The read model is a disposable cache: it can always be rebuilt from the docs. `Store::outline(list)` shapes
@@ -128,6 +129,13 @@ pokes, app foreground (`sync_now`), and every 60 s as a safety net. Failures bac
 a 401 (device revoked) pauses sync until the user pairs again. The server sends its head on WebSocket
 connect, so a reconnect always catches up. Pairing (again) resets the cursor and server version vector,
 so a new or reset server receives the full history.
+
+Restored servers: each start of the server is a *run*, with a random id and the log's head at that moment.
+Push and pull answers carry the log's position (`log: {run, seq}`), and devices send the last one they saw
+(`log` in a push; `run` and `seen` in a pull's query). If that run isn't in the log, or ended before that seq,
+the files were put back from an older copy: the server answers `reset: true` and appends nothing, and the
+device starts over as after pairing. The fields are optional, so older apps and servers sync as before
+([ADR 0035](adr/0035-noticing-a-restored-server.md)).
 
 Client transport: `reqwest` + `tokio-tungstenite` over rustls with the ring provider and Mozilla's root
 store (`webpki-roots`). No platform verifier means no JNI setup on Android and no aws-lc cross-compile;

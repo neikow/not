@@ -46,7 +46,7 @@ pub use store::{
     ARCHIVE_AFTER_MS, ChangeOrigin, INBOX, ListenerId, Outline, OutlineRow, SOMEDAY_VIEW, Snooze, Store,
     TODAY, Task, TaskSort, UPCOMING, WORKSPACE,
 };
-pub use sync::{Credentials, Outgoing, Snapshot};
+pub use sync::{Credentials, NextPull, Outgoing, Snapshot, SyncRound};
 #[cfg(feature = "net")]
 pub use sync::{DeviceInfo, LiveSync, PairingCode, SyncClient, SyncReport, SyncStatus};
 pub use timed::{Clock, Segment, TimedRule, TimedState};

@@ -18,6 +18,7 @@ use crate::projection::{
     Roots, SOMEDAY, TAGS, TITLE, meta_bool, meta_i64, meta_str, meta_text,
 };
 use crate::schedule::{Repeat, Schedule};
+use crate::sync::SyncRound;
 use crate::{Error, Result, habits, notes, storage, sync, workouts};
 
 pub const WORKSPACE: &str = "workspace";
@@ -197,6 +198,8 @@ pub(crate) struct Inner {
     /// How far into the server's log `doc` has pulled. Kept here, not read back from the file:
     /// another process on the same file may move the stored one past what `doc` holds.
     pub(crate) pull_seq: Seq,
+    /// Goes up each time what the server has is forgotten; see [`crate::sync::SyncRound`].
+    pub(crate) sync_round: SyncRound,
 }
 
 impl Store {
@@ -294,6 +297,7 @@ impl Store {
                 saved_vv: doc.oplog_vv(),
                 server_vv,
                 pull_seq,
+                sync_round: SyncRound::default(),
             }),
             doc,
             tasks,

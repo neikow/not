@@ -9,6 +9,10 @@ use not_protocol::{LoggedUpdate, PullResponse};
 pub struct Log(Vec<LoggedUpdate>);
 
 impl Log {
+    pub fn updates(&self) -> &[LoggedUpdate] {
+        &self.0
+    }
+
     pub fn push(&mut self, store: &Store) {
         if let Some(out) = store.outgoing().unwrap() {
             for u in &out.request.updates {
@@ -19,7 +23,7 @@ impl Log {
                     data: u.data.clone(),
                 });
             }
-            store.ack_push(out).unwrap();
+            store.ack_push(out, None).unwrap();
         }
     }
 
@@ -31,6 +35,7 @@ impl Log {
                 updates,
                 seq: self.0.len() as u64,
                 more: false,
+                ..Default::default()
             })
             .unwrap();
     }

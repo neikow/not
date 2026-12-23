@@ -238,6 +238,114 @@ fn new_pairing_resends_everything() {
     assert_eq!(mac.credentials().unwrap(), None);
 }
 
+fn at(run: &str, seq: u64) -> not_protocol::LogPosition {
+    not_protocol::LogPosition {
+        run: Some(run.into()),
+        seq,
+    }
+}
+
+/// Android's worker and live sync can overlap: what one asked before the other started over must not
+/// bring back what the store forgot (ADR 0035).
+#[test]
+fn answers_from_before_starting_over_change_nothing() {
+    let mac = Store::open_in_memory().unwrap();
+    let phone = Store::open_in_memory().unwrap();
+    phone.add_task(INBOX, "from phone", today()).unwrap();
+    let theirs = phone.outgoing().unwrap().unwrap().request.updates.remove(0);
+    let pulled = not_protocol::PullResponse {
+        updates: vec![not_protocol::LoggedUpdate {
+            seq: 9,
+            doc: theirs.doc,
+            data: theirs.data,
+        }],
+        seq: 9,
+        log: Some(at("old", 9)),
+        ..Default::default()
+    };
+
+    mac.add_task(INBOX, "from mac", today()).unwrap();
+    let push = mac.outgoing().unwrap().unwrap();
+    let pull = mac.next_pull().unwrap();
+    assert!(mac.forget_server(push.round).unwrap());
+    assert!(
+        !mac.forget_server(push.round).unwrap(),
+        "both rounds were told to: once is enough"
+    );
+    mac.ack_push(push, Some(&at("old", 9))).unwrap();
+    mac.apply_pull_in(pull.round, &pulled).unwrap();
+
+    assert_eq!(all(&mac).len(), 2, "the update itself is welcome");
+    let next = mac.next_pull().unwrap();
+    assert_eq!((next.query.since, next.query.position()), (0, None));
+    let fresh = Store::open_in_memory().unwrap();
+    let mut log = Log::default();
+    log.push(&mac);
+    log.pull(&fresh);
+    assert_eq!(all(&fresh).len(), 2, "with what came from the phone");
+}
+
+#[test]
+fn an_answer_that_was_overtaken_does_not_move_the_position_back() {
+    let mac = Store::open_in_memory().unwrap();
+    let answer = |run, seq| not_protocol::PullResponse {
+        seq,
+        log: Some(at(run, seq)),
+        ..Default::default()
+    };
+    let round = mac.next_pull().unwrap().round;
+    mac.apply_pull_in(round, &answer("new", 12)).unwrap();
+    mac.apply_pull_in(round, &answer("old", 10)).unwrap();
+    assert_eq!(mac.next_pull().unwrap().query.position(), Some(at("new", 12)));
+
+    // A server put back to a version that doesn't tell: the cursor still counts.
+    let untold = not_protocol::PullResponse {
+        seq: 20,
+        ..Default::default()
+    };
+    mac.apply_pull(&untold).unwrap();
+    assert_eq!(mac.next_pull().unwrap().query.position(), Some(at("new", 20)));
+}
+
+/// A push can be the last thing a device heard of the server: it counts as seen.
+#[test]
+fn an_acknowledged_push_is_a_seen_position() {
+    let mac = Store::open_in_memory().unwrap();
+    mac.add_task(INBOX, "milk", today()).unwrap();
+    let push = mac.outgoing().unwrap().unwrap();
+    mac.ack_push(push, Some(&at("a", 5))).unwrap();
+    let next = mac.next_pull().unwrap();
+    assert_eq!((next.query.since, next.query.position()), (0, Some(at("a", 5))));
+}
+
+/// What a restored log can hold: an update from an old app, then the history it builds on.
+#[test]
+fn an_update_may_come_before_the_history_it_needs() {
+    let mac = Store::open_in_memory().unwrap();
+    let mut lost = Log::default();
+    mac.add_task(INBOX, "lost", today()).unwrap();
+    lost.push(&mac);
+    let mut log = Log::default();
+    mac.add_task(INBOX, "gap", today()).unwrap();
+    log.push(&mac);
+    let early = Store::open_in_memory().unwrap();
+    let only_gap = not_protocol::PullResponse {
+        updates: log.updates().to_vec(),
+        seq: 1,
+        ..Default::default()
+    };
+    assert!(early.apply_pull(&only_gap).is_err(), "still never skipped");
+    assert_eq!(early.pull_cursor().unwrap(), 0);
+
+    mac.set_credentials(&credentials("https://a.example")).unwrap();
+    log.push(&mac);
+    let fresh = Store::open_in_memory().unwrap();
+    log.pull(&fresh);
+    log.pull(&early);
+    assert_eq!(all(&fresh).len(), 2);
+    assert_eq!(all(&early).len(), 2);
+}
+
 #[test]
 fn listeners_see_change_origin() {
     use std::sync::{Arc, Mutex};
@@ -460,7 +568,7 @@ fn move_before_anchors_on_a_sibling() {
 fn logged(store: &Store, seq: u64) -> LoggedUpdate {
     let out = store.outgoing().unwrap().unwrap();
     let data = out.request.updates[0].data.clone();
-    store.ack_push(out).unwrap();
+    store.ack_push(out, None).unwrap();
     LoggedUpdate {
         seq,
         doc: not_core::WORKSPACE.into(),
@@ -472,7 +580,7 @@ fn pulled(updates: &[&LoggedUpdate], seq: u64) -> PullResponse {
     PullResponse {
         updates: updates.iter().map(|&u| u.clone()).collect(),
         seq,
-        more: false,
+        ..Default::default()
     }
 }
 

@@ -10,6 +10,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::markdown;
 use crate::store::{ChangeOrigin, Store};
+use crate::sync::SyncRound;
 use crate::{Error, Result};
 
 #[cfg_attr(not(feature = "net"), allow(dead_code))]
@@ -46,10 +47,15 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(crate) fn image_uploaded(&self, id: &str) -> Result<()> {
-        self.lock()
-            .db
-            .execute("UPDATE blob SET uploaded = 1 WHERE id = ?1", [id])?;
+    /// The server took the image, in `round`: if what the server has was forgotten since, it may
+    /// not be there any more, and is sent again.
+    pub(crate) fn image_uploaded(&self, round: SyncRound, id: &str) -> Result<()> {
+        let inner = self.lock();
+        if inner.sync_round == round {
+            inner
+                .db
+                .execute("UPDATE blob SET uploaded = 1 WHERE id = ?1", [id])?;
+        }
         Ok(())
     }
 
@@ -75,14 +81,16 @@ impl Store {
 
     /// Keeps an image downloaded from the server, after checking it is what its id says, and
     /// tells listeners so notes showing a placeholder redraw.
-    pub(crate) fn image_downloaded(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn image_downloaded(&self, round: SyncRound, id: &str, bytes: &[u8]) -> Result<()> {
         if !is_image_id(id) || image_id(bytes).as_deref() != Some(id) {
             return Err(Error::Invalid(format!("image {id} doesn't match its contents")));
         }
-        self.lock().db.execute(
-            "INSERT OR IGNORE INTO blob (id, data, uploaded) VALUES (?1, ?2, 1)",
-            params![id, bytes],
+        let inner = self.lock();
+        inner.db.execute(
+            "INSERT OR IGNORE INTO blob (id, data, uploaded) VALUES (?1, ?2, ?3)",
+            params![id, bytes, inner.sync_round == round],
         )?;
+        drop(inner);
         self.notify(ChangeOrigin::Remote);
         Ok(())
     }
