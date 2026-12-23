@@ -17,6 +17,14 @@ re-published readable, for the server to be truly blind.
 - The server compacts the workspace log into a snapshot from its replica as it grows: the last
   compacted row keeps its seq, so devices behind it import the snapshot (a merge) and the sync
   protocol is unchanged.
+- The replica's file belongs to the running server, which holds the same doc in memory. Commands
+  (`pair`, `mcp`, `devices`, `revoke`, `compact`) open only the log; `compact` folds the log's own
+  rows. (Until 0.6.1 it used the replica file, and could make a running server lose changes.)
+- Before a snapshot replaces rows, in the same transaction, each row is checked to hold nothing the
+  snapshot lacks. If another process compacted in between, the compaction starts over; if a row
+  can't be applied, nothing is replaced.
+- The pull cursor a store goes by is the one in memory, next to the doc it describes; the saved one
+  is only read when opening.
 
 ## Consequences
 - A stolen disk or backup of the server volume is unreadable without the key; the running server

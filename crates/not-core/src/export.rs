@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::date::Date;
 use crate::store::Store;
-use crate::{Error, Period, Result};
+use crate::{Error, Period, Result, Snapshot};
 
 /// Marks a backup file, so a random file isn't fed to Loro.
 const BACKUP_MAGIC: &[u8] = b"not-backup-1\n";
@@ -146,9 +146,9 @@ impl Store {
 
     /// The whole workspace with its history as a Loro snapshot: what the server compacts its log
     /// to. Importing it anywhere is a merge, like any update.
-    pub fn snapshot(&self) -> Result<Vec<u8>> {
+    pub fn snapshot(&self) -> Result<Snapshot> {
         let _inner = self.lock();
-        Ok(self.doc.export(ExportMode::Snapshot)?)
+        Snapshot::of(&self.doc)
     }
 
     /// The whole workspace, history included, as one file. [`Store::restore_backup`] merges it into

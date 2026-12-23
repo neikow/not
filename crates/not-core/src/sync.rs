@@ -2,11 +2,12 @@
 
 use std::fmt;
 
-use loro::{ExportMode, VersionVector};
-use not_protocol::{DocUpdate, PullResponse, PushRequest, Seq};
+use loro::{ExportMode, LoroDoc, VersionVector};
+use not_protocol::{DocUpdate, LoggedUpdate, PullResponse, PushRequest, Seq};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{ChangeOrigin, Inner, SERVER_VV_KEY, WORKSPACE};
+use crate::store::{ChangeOrigin, Inner, SERVER_VV_KEY, WORKSPACE, new_doc};
 use crate::{Error, Result, Store, storage};
 
 const PULL_SEQ_KEY: &str = "pull_seq";
@@ -62,6 +63,7 @@ impl Store {
         storage::kv_delete(&tx, PULL_SEQ_KEY)?;
         tx.commit()?;
         inner.server_vv = VersionVector::default();
+        inner.pull_seq = 0;
         Ok(())
     }
 
@@ -94,8 +96,9 @@ impl Store {
         storage::kv_set(&inner.db, SERVER_VV_KEY, &inner.server_vv.encode())
     }
 
+    /// How far into the server's log this store has pulled.
     pub fn pull_cursor(&self) -> Result<Seq> {
-        read_cursor(&self.lock())
+        Ok(self.lock().pull_seq)
     }
 
     /// Imports pulled updates, refreshes the read model and advances the cursor.
@@ -107,8 +110,12 @@ impl Store {
         if result.is_ok() {
             storage::kv_set(&inner.db, SERVER_VV_KEY, &inner.server_vv.encode())?;
             // A concurrent sync round (e.g. a background worker) may already have moved it further.
-            if response.seq > read_cursor(&inner)? {
-                storage::kv_set(&inner.db, PULL_SEQ_KEY, &response.seq.to_le_bytes())?;
+            if response.seq > inner.pull_seq {
+                // Another process may have moved the stored one further, along with what it pulled.
+                if response.seq > stored_cursor(&inner.db)? {
+                    storage::kv_set(&inner.db, PULL_SEQ_KEY, &response.seq.to_le_bytes())?;
+                }
+                inner.pull_seq = response.seq;
             }
         }
         drop(inner);
@@ -145,8 +152,50 @@ impl Store {
     }
 }
 
-fn read_cursor(inner: &Inner) -> Result<Seq> {
-    Ok(storage::kv_get(&inner.db, PULL_SEQ_KEY)?
+/// The workspace as one Loro snapshot, and which changes are in it.
+#[derive(Debug)]
+pub struct Snapshot {
+    pub data: Vec<u8>,
+    version: VersionVector,
+}
+
+impl Snapshot {
+    pub(crate) fn of(doc: &LoroDoc) -> Result<Self> {
+        Ok(Self {
+            data: doc.export(ExportMode::Snapshot)?,
+            version: doc.oplog_vv(),
+        })
+    }
+
+    /// Folds workspace updates into a snapshot of them and nothing else (a [`Store`] could add
+    /// changes of its own while migrating). Fails if one of them can't be applied.
+    pub fn of_updates(updates: &[LoggedUpdate]) -> Result<Self> {
+        let doc = new_doc();
+        for update in updates {
+            doc.import(&update.data)?;
+        }
+        let snapshot = Self::of(&doc)?;
+        for update in updates {
+            if !snapshot.holds(&update.data)? {
+                return Err(Error::Invalid(format!(
+                    "update {} depends on history that is missing",
+                    update.seq
+                )));
+            }
+        }
+        Ok(snapshot)
+    }
+
+    /// Whether every change in `update` is in this snapshot too.
+    pub fn holds(&self, update: &[u8]) -> Result<bool> {
+        let meta = LoroDoc::decode_import_blob_meta(update, true)?;
+        Ok(covers(&self.version, &meta.partial_end_vv))
+    }
+}
+
+/// The cursor as last saved in the file.
+pub(crate) fn stored_cursor(db: &Connection) -> Result<Seq> {
+    Ok(storage::kv_get(db, PULL_SEQ_KEY)?
         .and_then(|b| b.try_into().ok().map(u64::from_le_bytes))
         .unwrap_or(0))
 }

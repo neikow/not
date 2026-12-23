@@ -67,9 +67,9 @@ async fn main() -> ExitCode {
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
 
-/// The databases, encrypted at rest when `NOT_DB_KEY` (or a file named by `NOT_DB_KEY_FILE`) gives
-/// a key. Losing the key loses the data: keep it with your backups.
-fn open_state(db_path: &str) -> Result<AppState, Box<dyn std::error::Error>> {
+/// What encrypts the databases at rest: `NOT_DB_KEY`, or the file named by `NOT_DB_KEY_FILE`.
+/// Losing the key loses the data: keep it with your backups.
+fn db_key() -> Result<Option<String>, Box<dyn std::error::Error>> {
     let key = match (std::env::var("NOT_DB_KEY"), std::env::var("NOT_DB_KEY_FILE")) {
         (Ok(key), _) => Some(key),
         (_, Ok(file)) => Some(
@@ -81,7 +81,12 @@ fn open_state(db_path: &str) -> Result<AppState, Box<dyn std::error::Error>> {
         _ => None,
     }
     .filter(|k| !k.is_empty());
-    Ok(AppState::open_with_key(db_path, key.as_deref())?)
+    Ok(key)
+}
+
+/// The log, for a command that may run beside the server.
+fn open_log(db_path: &str) -> Result<AppState, Box<dyn std::error::Error>> {
+    Ok(AppState::open_for_command(db_path, db_key()?.as_deref())?)
 }
 
 async fn serve(db_path: &str) -> CliResult {
@@ -93,7 +98,7 @@ async fn serve(db_path: &str) -> CliResult {
         .parse()
         .map_err(|e| format!("NOT_ADDR must be host:port: {e}"))?;
 
-    let state = open_state(db_path)?;
+    let state = AppState::open_with_key(db_path, db_key()?.as_deref())?;
     if state.devices()?.is_empty() {
         tracing::info!("no devices paired yet: run `not-server pair` to get a pairing code");
     }
@@ -108,7 +113,7 @@ async fn serve(db_path: &str) -> CliResult {
 }
 
 fn pair(db_path: &str, public_url: Option<String>) -> CliResult {
-    let code = open_state(db_path)?.create_pairing_code()?;
+    let code = open_log(db_path)?.create_pairing_code()?;
     println!("Pairing code: {}", code.code);
     println!(
         "Valid for {} minutes, for one device. In the app: Settings → Sync → Pair.",
@@ -138,7 +143,7 @@ fn mcp(db_path: &str, public_url: Option<String>, name: &str) -> CliResult {
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| "http://localhost:8080".into());
-    let added = open_state(db_path)?.add_device(name)?;
+    let added = open_log(db_path)?.add_device(name)?;
     let (id, token) = (added.device.id, added.token);
     println!(
         "Token for {} (device {id}, shown only now):\n\n    {token}\n\n\
@@ -152,7 +157,7 @@ fn mcp(db_path: &str, public_url: Option<String>, name: &str) -> CliResult {
 
 /// Folds the log into a snapshot now (the server also does it by itself as the log grows).
 fn compact(db_path: &str) -> CliResult {
-    match open_state(db_path)?.compact()? {
+    match open_log(db_path)?.compact()? {
         Some(c) => println!(
             "Compacted {} log rows ({} KB) into one snapshot ({} KB).",
             c.rows,
@@ -165,7 +170,7 @@ fn compact(db_path: &str) -> CliResult {
 }
 
 fn devices(db_path: &str) -> CliResult {
-    let devices = open_state(db_path)?.devices()?;
+    let devices = open_log(db_path)?.devices()?;
     if devices.is_empty() {
         println!("No devices paired. Run `not-server pair`.");
         return Ok(());
@@ -191,7 +196,7 @@ fn devices(db_path: &str) -> CliResult {
 
 fn revoke(db_path: &str, id: &str) -> CliResult {
     let id: i64 = id.parse().map_err(|_| format!("not a device id: {id}"))?;
-    if !open_state(db_path)?.revoke(id)? {
+    if !open_log(db_path)?.revoke(id)? {
         return Err(format!("no device {id}").into());
     }
     println!("Revoked device {id}.");

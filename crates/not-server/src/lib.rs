@@ -19,7 +19,7 @@ use not_protocol::{
     API_PREFIX, AddAgent, CreateShare, DeviceInfo, LoggedUpdate, PairRequest, PairResponse, PairingCode,
     Poke, PullQuery, PullResponse, PushRequest, PushResponse, Seq, ShareInfo,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 
@@ -32,6 +32,8 @@ const REPLICA_PUSHER: &str = "web";
 const COMPACTED_PUSHER: &str = "compacted";
 /// Workspace log rows past which a push sets off a compaction.
 pub const COMPACT_AFTER_ROWS: i64 = 2_000;
+/// How often a compaction starts over when another process changed the log under it.
+const COMPACT_TRIES: usize = 3;
 
 const DEFAULT_PULL_LIMIT: u32 = 500;
 const MAX_PULL_LIMIT: u32 = 5_000;
@@ -83,12 +85,21 @@ pub struct Compacted {
     pub seq: Seq,
 }
 
+/// What [`AppState::replace_log`] did.
+enum Replaced {
+    Done(Compacted),
+    /// At most one row to replace.
+    Nothing,
+    /// The row with this seq has changes the snapshot lacks, so the log was left alone.
+    Lacks(Seq),
+}
+
 #[derive(Clone)]
 pub struct AppState {
     db: Arc<Mutex<Connection>>,
     pokes: broadcast::Sender<Seq>,
     /// The server's own copy of the workspace, for the web pages and shared lists (ADR 0009).
-    /// `None` if it couldn't be opened; syncing still works without it.
+    /// `None` if it couldn't be opened (syncing still works without it) and in commands.
     replica: Option<Arc<not_core::Store>>,
     throttle: Arc<Mutex<PairThrottle>>,
 }
@@ -126,6 +137,18 @@ impl AppState {
         )
         .ok();
         Self::new(db, replica)
+    }
+
+    /// The log alone, for the commands that run beside a server (`pair`, `devices`, `compact`…).
+    /// The replica belongs to the server, which has it in memory: another process that pulls into
+    /// its file, or starts it over, would make the server lose changes.
+    pub fn open_for_command(db_path: impl AsRef<Path>, key: Option<&str>) -> rusqlite::Result<Self> {
+        let path = db_path.as_ref();
+        let db = match key {
+            Some(key) => open_encrypted(path, key)?,
+            None => Connection::open(path)?,
+        };
+        Self::new(db, None)
     }
 
     pub fn in_memory() -> rusqlite::Result<Self> {
@@ -226,43 +249,100 @@ impl AppState {
         }
     }
 
-    /// Replaces the workspace's log, up to what the replica has merged, with one snapshot row
-    /// taking the last of those rows' place (and seq). Devices behind it import the snapshot,
-    /// which merges like any update; devices past it never see it. Returns `None` when there's
-    /// nothing to compact or no replica.
+    /// Replaces the workspace's log with one snapshot row taking the last replaced row's place (and
+    /// seq). Devices behind it import the snapshot, which merges like any update; devices past it
+    /// never see it. The snapshot comes from the replica, up to what it has merged, or from the
+    /// log itself without one (the `compact` command, which may run beside the server). Returns
+    /// `None` when there's nothing to compact.
     pub fn compact(&self) -> Result<Option<Compacted>, Box<dyn std::error::Error>> {
-        let Some(store) = self.replica(true) else {
+        for _ in 0..COMPACT_TRIES {
+            let (snapshot, upto) = match self.replica(true) {
+                Some(store) => {
+                    // The cursor first: what is merged after it is only extra in the snapshot.
+                    let cursor = store.pull_cursor()?;
+                    (store.snapshot()?, cursor)
+                }
+                None => match self.fold_log()? {
+                    Some(folded) => folded,
+                    None => return Ok(None),
+                },
+            };
+            match self.replace_log(&snapshot, upto)? {
+                Replaced::Done(report) => {
+                    tracing::info!(?report, "compacted the log");
+                    return Ok(Some(report));
+                }
+                Replaced::Nothing => return Ok(None),
+                // Another process compacted in between: start again from what the log is now.
+                Replaced::Lacks(seq) => tracing::warn!(seq, "the log has changes the snapshot lacks"),
+            }
+        }
+        Err("the log has changes the snapshot lacks; nothing was compacted".into())
+    }
+
+    /// A snapshot of the workspace rows in the log, and the last one's seq. `None` when there's
+    /// at most one row; fails if one of them can't be applied.
+    fn fold_log(&self) -> Result<Option<(not_core::Snapshot, Seq)>, Box<dyn std::error::Error>> {
+        let rows = {
+            let db = self.db.lock().unwrap();
+            let mut stmt = db.prepare("SELECT seq, doc, data FROM update_log WHERE doc = ?1 ORDER BY seq")?;
+            stmt.query_map([not_core::WORKSPACE], |r| {
+                Ok(LoggedUpdate {
+                    seq: r.get(0)?,
+                    doc: r.get(1)?,
+                    data: r.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        let Some(last) = rows.last().filter(|_| rows.len() > 1).map(|u| u.seq) else {
             return Ok(None);
         };
-        let cursor = store.pull_cursor()?;
-        let snapshot = store.snapshot()?;
+        Ok(Some((not_core::Snapshot::of_updates(&rows)?, last)))
+    }
+
+    /// Puts `snapshot` in the place of the workspace rows up to `upto`, unless one of them has a
+    /// change it lacks: whatever another process did to the log or the replica, nothing is lost.
+    fn replace_log(
+        &self,
+        snapshot: &not_core::Snapshot,
+        upto: Seq,
+    ) -> Result<Replaced, Box<dyn std::error::Error>> {
         let mut db = self.db.lock().unwrap();
-        let tx = db.transaction()?;
-        let (rows, bytes, last): (u64, u64, Option<Seq>) = tx.query_row(
+        // Locks other processes out from the check to the commit.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (rows, bytes_before, last): (u64, u64, Option<Seq>) = tx.query_row(
             "SELECT count(*), coalesce(sum(length(data)), 0), max(seq) FROM update_log WHERE doc = ?1 AND seq <= ?2",
-            params![not_core::WORKSPACE, cursor],
+            params![not_core::WORKSPACE, upto],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let Some(last) = last.filter(|_| rows > 1) else {
-            return Ok(None);
+            return Ok(Replaced::Nothing);
         };
+        {
+            let mut stmt = tx.prepare("SELECT seq, data FROM update_log WHERE doc = ?1 AND seq <= ?2")?;
+            let mut rows = stmt.query(params![not_core::WORKSPACE, last])?;
+            while let Some(row) = rows.next()? {
+                if !snapshot.holds(&row.get::<_, Vec<u8>>(1)?)? {
+                    return Ok(Replaced::Lacks(row.get(0)?));
+                }
+            }
+        }
         tx.execute(
             "DELETE FROM update_log WHERE doc = ?1 AND seq < ?2",
             params![not_core::WORKSPACE, last],
         )?;
         tx.execute(
             "UPDATE update_log SET data = ?1, device = ?2 WHERE seq = ?3",
-            params![snapshot, COMPACTED_PUSHER, last],
+            params![snapshot.data, COMPACTED_PUSHER, last],
         )?;
         tx.commit()?;
-        let report = Compacted {
+        Ok(Replaced::Done(Compacted {
             rows,
-            bytes_before: bytes,
-            bytes_after: snapshot.len() as u64,
+            bytes_before,
+            bytes_after: snapshot.data.len() as u64,
             seq: last,
-        };
-        tracing::info!(?report, "compacted the log");
-        Ok(Some(report))
+        }))
     }
 
     /// Compacts in the background once the workspace log has grown past [COMPACT_AFTER_ROWS].
@@ -954,5 +1034,119 @@ mod tests {
         let code = random_code();
         assert_eq!(code.len(), CODE_LEN);
         assert_eq!(normalize_code(&code), Some(code));
+    }
+
+    /// A file-backed server whose log has one row per title, and the same log as a command sees it.
+    struct Beside {
+        dir: std::path::PathBuf,
+        phone: not_core::Store,
+        server: AppState,
+        command: AppState,
+    }
+
+    impl Beside {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("not-beside-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self {
+                server: AppState::open(dir.join("not.db")).unwrap(),
+                command: AppState::open_for_command(dir.join("not.db"), None).unwrap(),
+                phone: not_core::Store::open_in_memory().unwrap(),
+                dir,
+            }
+        }
+
+        fn push(&self, title: &str) {
+            add(&self.phone, title);
+            let out = self.phone.outgoing().unwrap().unwrap();
+            self.server
+                .db
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO update_log (doc, device, data, created_at) VALUES ('workspace', '1', ?1, 0)",
+                    [&out.request.updates[0].data],
+                )
+                .unwrap();
+            self.phone.ack_push(out).unwrap();
+        }
+
+        /// How many tasks someone new to the log ends up with.
+        fn tasks(&self) -> usize {
+            let fresh = not_core::Store::open_in_memory().unwrap();
+            self.server.catch_up(&fresh).unwrap();
+            fresh.all_tasks().unwrap().len()
+        }
+    }
+
+    impl Drop for Beside {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn add(store: &not_core::Store, title: &str) {
+        let day = not_core::date::Date::parse("2026-11-16").unwrap();
+        store.add_task(not_core::INBOX, title, day).unwrap();
+    }
+
+    #[test]
+    fn a_push_during_the_command_stays_in_the_log() {
+        let b = Beside::new("push");
+        b.push("one");
+        b.push("two");
+        let (snapshot, upto) = b.command.fold_log().unwrap().unwrap();
+        b.push("three");
+        assert!(matches!(
+            b.command.replace_log(&snapshot, upto).unwrap(),
+            Replaced::Done(Compacted { rows: 2, seq: 2, .. })
+        ));
+        assert_eq!(b.server.head().unwrap(), 3);
+        assert_eq!(b.tasks(), 3);
+    }
+
+    #[test]
+    fn a_compaction_by_the_server_during_the_command_wins() {
+        let b = Beside::new("compaction");
+        b.push("one");
+        b.push("two");
+        let (snapshot, upto) = b.command.fold_log().unwrap().unwrap();
+        b.push("three");
+        b.server.compact().unwrap().unwrap();
+        // Everything the command read is in a row it hasn't: nothing left for it to replace.
+        assert!(matches!(
+            b.command.replace_log(&snapshot, upto).unwrap(),
+            Replaced::Nothing
+        ));
+        assert_eq!(b.tasks(), 3);
+    }
+
+    #[test]
+    fn a_snapshot_never_replaces_a_row_with_changes_it_lacks() {
+        let b = Beside::new("lacks");
+        b.push("one");
+        b.push("two");
+        // The server is about to compact, with a web edit it hasn't logged yet in its snapshot…
+        let replica = b.server.replica(true).unwrap();
+        add(&replica, "from the web");
+        let cursor = replica.pull_cursor().unwrap();
+        // …as the command reads the log, with one more push.
+        b.push("three");
+        let (snapshot, upto) = b.command.fold_log().unwrap().unwrap();
+        assert!(matches!(
+            b.server
+                .replace_log(&replica.snapshot().unwrap(), cursor)
+                .unwrap(),
+            Replaced::Done(_)
+        ));
+        assert!(matches!(
+            b.command.replace_log(&snapshot, upto).unwrap(),
+            Replaced::Lacks(2)
+        ));
+        assert_eq!(b.tasks(), 4, "left as it was");
+        // Starting over from the log as it is now works.
+        assert_eq!(b.command.compact().unwrap().map(|c| c.rows), Some(2));
+        assert_eq!(b.tasks(), 4);
     }
 }
