@@ -73,6 +73,7 @@ final class AppModel {
     var showsInspector = false
     /// The Inbox, one task at a time (see `ProcessInboxSheet`).
     var processingInbox = false
+    var showsLogbook = false
     /// Bumped to move keyboard focus to the add-task field (⌘N).
     private(set) var addFieldFocusRequests = 0
 
