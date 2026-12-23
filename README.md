@@ -70,6 +70,19 @@ server's copy can't be read (devices still hold everything and can re-upload to 
 The sync log is compacted into a snapshot as it grows (`not-server compact` does it on demand). Put the server behind your reverse proxy or Tailscale
 for TLS: the apps only trust publicly trusted certificates.
 
+### AI agents (MCP)
+
+The server is also an [MCP](https://modelcontextprotocol.io) server, at `/mcp`: an agent can list, search, add
+and change your tasks, notes and workouts. Give it a token:
+
+```sh
+docker compose exec not not-server mcp https://not.example.ts.net   # prints the token and the line below
+claude mcp add --scope user --transport http not https://not.example.ts.net/mcp --header "Authorization: Bearer TOKEN"
+```
+
+The token gives full access to your data, and what the agent reads goes to whoever runs its model. It's listed among your
+devices: revoke it there, or with `not-server revoke <id>`. What an agent deletes waits in the trash for 30 days.
+
 ## License
 
 not is free software under the [GNU Affero General Public License v3.0 or later](LICENSE): you can

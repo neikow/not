@@ -1,7 +1,8 @@
 //! Sync relay: an append-only log of opaque Loro updates with a global sequence number.
 //! See `docs/adr/0003-server-as-relay.md`; device pairing: `docs/adr/0006-device-pairing.md`.
 //! It also keeps a replica of the workspace for the web companion and shared lists: `web`,
-//! `docs/adr/0009-server-replica-for-web-and-sharing.md`.
+//! `docs/adr/0009-server-replica-for-web-and-sharing.md`. AI agents reach it too: `mcp`,
+//! `docs/adr/0034-mcp-server.md`.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 
+mod mcp;
 mod web;
 
 /// What the server's own replica pushes as: never a paired device's id, so every device pulls it.
@@ -473,22 +475,15 @@ impl AppState {
         if consumed == 0 {
             return Ok(None);
         }
-        let token = random_token();
-        tx.execute(
-            "INSERT INTO device (name, token_hash, created_at) VALUES (?1, ?2, ?3)",
-            params![name, hash(&token), now],
-        )?;
-        let id = tx.last_insert_rowid();
+        let paired = insert_device(&tx, &name, now)?;
         tx.commit()?;
-        Ok(Some(PairResponse {
-            device: DeviceInfo {
-                id,
-                name,
-                created_at: now,
-                last_seen_at: None,
-            },
-            token,
-        }))
+        Ok(Some(paired))
+    }
+
+    /// Registers a device without a pairing code, for the CLI on the host: whoever runs it could
+    /// make a code as well.
+    pub fn add_device(&self, name: &str) -> rusqlite::Result<PairResponse> {
+        insert_device(&self.db.lock().unwrap(), &device_name(name), now_millis())
     }
 
     fn authenticate(&self, token: &str) -> rusqlite::Result<Option<DeviceId>> {
@@ -543,6 +538,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest(API_PREFIX, api)
         .merge(web::routes())
+        .merge(mcp::routes(state.clone()))
         .route("/healthz", get(|| async { "ok" }))
         .layer(middleware::map_response(security_headers))
         .with_state(state)
@@ -796,6 +792,23 @@ async fn pokes(mut socket: WebSocket, state: AppState, device: DeviceId) {
 async fn send_poke(socket: &mut WebSocket, seq: Seq) -> Result<(), axum::Error> {
     let text = serde_json::to_string(&Poke { seq }).expect("poke serializes");
     socket.send(Message::Text(text.into())).await
+}
+
+fn insert_device(db: &Connection, name: &str, now: i64) -> rusqlite::Result<PairResponse> {
+    let token = random_token();
+    db.execute(
+        "INSERT INTO device (name, token_hash, created_at) VALUES (?1, ?2, ?3)",
+        params![name, hash(&token), now],
+    )?;
+    Ok(PairResponse {
+        device: DeviceInfo {
+            id: db.last_insert_rowid(),
+            name: name.to_owned(),
+            created_at: now,
+            last_seen_at: None,
+        },
+        token,
+    })
 }
 
 /// Uppercases and strips separators; accepts O for 0 and I/L for 1. `None` if it can't be a code.

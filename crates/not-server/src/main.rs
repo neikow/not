@@ -15,7 +15,9 @@ commands:
   serve         run the sync server (default)
   pair [URL]    print a one-time code to pair a device, plus a QR code when the
                 server's public URL is known (argument or NOT_PUBLIC_URL)
-  devices       list paired devices
+  mcp [URL [NAME]]  let an AI agent in: prints a token and how to connect Claude Code to
+                this server's MCP endpoint, <URL>/mcp (URL as for pair; NAME for the devices list)
+  devices       list paired devices, agents included
   revoke <id>   unpair a device
   compact       fold the sync log into one snapshot (also done automatically)
 
@@ -39,6 +41,9 @@ async fn main() -> ExitCode {
         [] | ["serve"] => serve(&db_path).await,
         ["pair"] => pair(&db_path, std::env::var("NOT_PUBLIC_URL").ok()),
         ["pair", url] => pair(&db_path, Some(url.to_string())),
+        ["mcp"] => mcp(&db_path, std::env::var("NOT_PUBLIC_URL").ok(), "MCP"),
+        ["mcp", url] => mcp(&db_path, Some(url.to_string()), "MCP"),
+        ["mcp", url, name] => mcp(&db_path, Some(url.to_string()), name),
         ["devices"] => devices(&db_path),
         ["revoke", id] => revoke(&db_path, id),
         ["compact"] => compact(&db_path),
@@ -123,6 +128,24 @@ fn pair(db_path: &str, public_url: Option<String>) -> CliResult {
             .build();
         println!("\nOr scan with the Android app (Sync → Scan QR code):\n\n{qr}\n{link}");
     }
+    Ok(())
+}
+
+/// A token for an AI agent, which is a device like any other (ADR 0034). Shown this once: the
+/// server only keeps its hash.
+fn mcp(db_path: &str, public_url: Option<String>, name: &str) -> CliResult {
+    let url = public_url
+        .map(|u| u.trim().trim_end_matches('/').to_owned())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "http://localhost:8080".into());
+    let added = open_state(db_path)?.add_device(name)?;
+    let (id, token) = (added.device.id, added.token);
+    println!(
+        "Token for {url}/mcp (device {id}, shown only now):\n\n    {token}\n\n\
+         It gives full access to your data. To take it back: not-server revoke {id}\n\n\
+         Claude Code:\n\n    claude mcp add --scope user --transport http not {url}/mcp \\\n      \
+         --header \"Authorization: Bearer {token}\""
+    );
     Ok(())
 }
 

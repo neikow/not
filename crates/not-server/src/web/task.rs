@@ -16,25 +16,25 @@ pub fn routes() -> Router<AppState> {
 /// What the form holds, as typed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Fields {
+pub(crate) struct Fields {
     /// One line; line breaks typed or pasted in become spaces.
     title: String,
     /// `YYYY-MM-DD`, or empty.
-    start: String,
+    pub(crate) start: String,
     /// `HH:MM`, or empty.
-    time: String,
-    deadline: String,
+    pub(crate) time: String,
+    pub(crate) deadline: String,
     /// "on" when ticked.
-    someday: String,
+    pub(crate) someday: String,
     /// In quick add's words ("every 2 weeks"), or the rule's own label while untouched.
-    repeat: String,
+    pub(crate) repeat: String,
     priority: String,
     tags: String,
     notes: String,
 }
 
 impl Fields {
-    fn of(task: &Task) -> Self {
+    pub(crate) fn of(task: &Task) -> Self {
         Fields {
             title: task.title.clone(),
             start: task.start.clone().unwrap_or_default(),
@@ -261,7 +261,7 @@ fn task_html(
 }
 
 /// All the subtasks under `id`, at any depth, in order.
-fn subtask_rows(store: &Store, id: &str, depth: u32, done: bool, out: &mut Vec<OutlineRow>) {
+pub(crate) fn subtask_rows(store: &Store, id: &str, depth: u32, done: bool, out: &mut Vec<OutlineRow>) {
     for task in store.subtasks(id).unwrap_or_default() {
         let below = store.subtasks(&task.id).unwrap_or_default();
         let done = done || task.completed_at.is_some();
@@ -355,7 +355,7 @@ async fn save_task(
 }
 
 /// The task's schedule with what was edited here changed; `None` when nothing was.
-fn schedule(
+pub(crate) fn schedule(
     store: &Store,
     task: &Task,
     typed: &Fields,
