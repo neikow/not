@@ -323,7 +323,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .imePadding()
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
-            ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
+            // A task's sheet covers this one and shows them itself.
+            if (state.openTask == null) ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
             if (composing) {
                 TaskComposer(
                     when {
@@ -355,7 +356,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
         SinceSheet(rule, on, onPick = { viewModel.switchHabitSince(summary.habit.id, on, it) }, onDismiss = { backdating = null })
     }
     state.openTask?.let { task ->
-        TaskDetailSheet(task, state, viewModel, onDismiss = { viewModel.openTask(null) })
+        TaskDetailSheet(task, state, viewModel, toasts, onDismiss = { viewModel.openTask(null) })
     }
     if (showsLists) {
         ListsSheet(
