@@ -170,13 +170,141 @@ async fn a_paired_device_lets_an_agent_in() {
             .any(|d| d.id == agent.device.id)
     );
 
-    let as_agent = SyncClient::new(&server.base, &agent.token);
-    as_agent.devices().await.unwrap();
     phone.revoke(agent.device.id).await.unwrap();
-    assert!(matches!(as_agent.devices().await, Err(Error::Unauthorized)));
+    assert_eq!(phone.devices().await.unwrap().len(), 1);
     // Nobody without a token of their own makes one.
     let stranger = SyncClient::new(&server.base, "nope");
     assert!(matches!(stranger.add_agent("x").await, Err(Error::Unauthorized)));
+}
+
+/// The status of a request made with `token`, driven through the router in-process.
+async fn status(state: &AppState, token: &str, method: &str, path: &str, body: &str) -> u16 {
+    use tower::ServiceExt;
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_owned()))
+        .unwrap();
+    let response = not_server::router(state.clone()).oneshot(request).await.unwrap();
+    response.status().as_u16()
+}
+
+const PING: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+
+/// 403 rather than 401, which would tell an app that its device was revoked.
+#[tokio::test]
+async fn an_agents_token_only_opens_mcp() {
+    let server = Server::start().await;
+    let phone = server.client("Phone").await;
+    let agent = phone.add_agent("Agent").await.unwrap();
+    let share = phone.create_share(INBOX, false).await.unwrap();
+    let blob = format!("/v1/blobs/{}.png", "0".repeat(64));
+    let phone_id = phone.devices().await.unwrap()[0].id;
+
+    for (method, path, body) in [
+        ("POST", "/v1/push", r#"{"updates":[]}"#),
+        ("GET", "/v1/pull?since=0", ""),
+        ("GET", "/v1/ws", ""),
+        ("POST", "/v1/pairings", ""),
+        ("POST", "/v1/agents", r#"{"name":"Spare"}"#),
+        ("GET", "/v1/devices", ""),
+        ("DELETE", &format!("/v1/devices/{phone_id}"), ""),
+        ("GET", "/v1/shares", ""),
+        ("POST", "/v1/shares", r#"{"list_id":"inbox","can_edit":true}"#),
+        ("DELETE", &format!("/v1/shares/{}", share.id), ""),
+        ("GET", &blob, ""),
+        ("PUT", &blob, "x"),
+    ] {
+        let refused = status(&server.state, &agent.token, method, path, body).await;
+        assert_eq!(refused, 403, "{method} {path}");
+    }
+    let mut request = format!("{}/v1/ws", server.base.replace("http", "ws"))
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", agent.token).parse().unwrap(),
+    );
+    let Err(tokio_tungstenite::tungstenite::Error::Http(refused)) =
+        tokio_tungstenite::connect_async(request).await
+    else {
+        panic!("an agent opened the WebSocket")
+    };
+    assert_eq!(refused.status(), 403);
+
+    // Nothing came of any of it.
+    let names: Vec<String> = phone
+        .devices()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(names, ["Phone", "Agent"]);
+    assert_eq!(phone.shares().await.unwrap(), [share]);
+
+    assert_eq!(
+        status(&server.state, &agent.token, "POST", "/mcp", PING).await,
+        200
+    );
+}
+
+#[tokio::test]
+async fn revoking_an_agent_ends_its_access() {
+    let server = Server::start().await;
+    let phone = server.client("Phone").await;
+    let agent = phone.add_agent("Agent").await.unwrap();
+    let spare = SyncClient::new(&server.base, &agent.token)
+        .add_agent("Spare")
+        .await;
+    assert!(matches!(spare, Err(Error::Status(403))), "{spare:?}");
+
+    phone.revoke(agent.device.id).await.unwrap();
+    assert_eq!(
+        status(&server.state, &agent.token, "POST", "/mcp", PING).await,
+        401
+    );
+    assert_eq!(
+        status(&server.state, &agent.token, "GET", "/v1/devices", "").await,
+        401
+    );
+}
+
+#[tokio::test]
+async fn devices_say_which_are_agents() {
+    use tower::ServiceExt;
+    let server = Server::start().await;
+    let phone = server.pair("Phone").await;
+    let agent = SyncClient::from_credentials(&phone)
+        .add_agent("Agent")
+        .await
+        .unwrap();
+    // Pairing by code makes a device, whoever sends the code.
+    let code = server.state.create_pairing_code().unwrap().code;
+    let request = format!(r#"{{"code":"{code}","name":"Mac"}}"#);
+    let paired = status(&server.state, &agent.token, "POST", "/v1/pair", &request).await;
+    assert_eq!(paired, 200);
+
+    let request = axum::http::Request::get("/v1/devices")
+        .header("authorization", format!("Bearer {}", phone.token))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = not_server::router(server.state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let devices: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+    let agents: Vec<_> = devices
+        .iter()
+        .map(|d| (d["name"].as_str().unwrap(), d.get("agent")))
+        .collect();
+    let yes = serde_json::Value::Bool(true);
+    assert_eq!(agents, [("Phone", None), ("Agent", Some(&yes)), ("Mac", None)]);
 }
 
 #[tokio::test]

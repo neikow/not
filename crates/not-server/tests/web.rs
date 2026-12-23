@@ -394,6 +394,60 @@ async fn signed_out_browsers_only_see_the_login_page() {
 }
 
 #[tokio::test]
+async fn an_agents_token_doesnt_sign_a_browser_in() {
+    let (state, base) = start().await;
+    let (client, phone, browser) = phone_and_browser(&state, &base).await;
+    let image = phone.add_image(b"GIF89a, pixels").unwrap();
+    client.sync(&phone).await.unwrap();
+    let agent = client.add_agent("Agent").await.unwrap();
+    let cookie = format!("not_session={}", agent.token);
+
+    for path in [
+        "/",
+        "/l/today",
+        "/search?q=x",
+        "/notes",
+        "/habits",
+        "/workouts",
+        "/lists/new",
+    ] {
+        let (status, location, _) = send(&state, get(path, Some(&cookie))).await;
+        assert_eq!(
+            (status, location.as_deref()),
+            (StatusCode::SEE_OTHER, Some("/login")),
+            "GET {path}"
+        );
+    }
+    for path in [
+        "/l/inbox/add",
+        "/t/1@2/toggle",
+        "/t/1@2/delete",
+        "/notes/new",
+        "/habits/new",
+        "/workouts/new",
+    ] {
+        let (status, location, _) = send(&state, post(path, "text=x&title=x&name=x", Some(&cookie))).await;
+        assert_eq!(
+            (status, location.as_deref()),
+            (StatusCode::SEE_OTHER, Some("/login")),
+            "POST {path}"
+        );
+    }
+    let path = format!("/img/{image}");
+    assert_eq!(send(&state, get(&path, Some(&browser))).await.0, StatusCode::OK);
+    assert_eq!(
+        send(&state, get(&path, Some(&cookie))).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    send(&state, post("/logout", "", Some(&cookie))).await;
+    assert!(
+        state.devices().unwrap().iter().any(|d| d.id == agent.device.id),
+        "it was never signed in, so there's nothing to sign out"
+    );
+}
+
+#[tokio::test]
 async fn logging_out_revokes_the_browser() {
     let (state, base) = start().await;
     let (_, _, cookie) = phone_and_browser(&state, &base).await;

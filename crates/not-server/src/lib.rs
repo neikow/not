@@ -75,6 +75,14 @@ pub enum PairOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DeviceId(i64);
 
+/// Whose token a request carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Device(DeviceId),
+    /// An AI agent: `/mcp` and nothing else (ADR 0034).
+    Agent,
+}
+
 /// What a compaction did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compacted {
@@ -176,7 +184,8 @@ impl AppState {
                 name         TEXT NOT NULL,
                 token_hash   BLOB NOT NULL UNIQUE,
                 created_at   INTEGER NOT NULL,
-                last_seen_at INTEGER
+                last_seen_at INTEGER,
+                agent        INTEGER NOT NULL DEFAULT 0  -- 1: an AI agent, let in at /mcp only
             );
             CREATE TABLE IF NOT EXISTS pairing_code (
                 code_hash  BLOB PRIMARY KEY,
@@ -199,6 +208,7 @@ impl AppState {
             );
             ",
         )?;
+        mark_agents(&db)?;
         // Before anything can be appended: what this run adds must never pass for an earlier run's.
         db.execute(
             "INSERT INTO log_run (id, start) SELECT ?1, coalesce(max(seq), 0) FROM update_log",
@@ -517,13 +527,14 @@ impl AppState {
     pub fn devices(&self) -> rusqlite::Result<Vec<DeviceInfo>> {
         let db = self.db.lock().unwrap();
         let mut stmt =
-            db.prepare_cached("SELECT id, name, created_at, last_seen_at FROM device ORDER BY id")?;
+            db.prepare_cached("SELECT id, name, created_at, last_seen_at, agent FROM device ORDER BY id")?;
         let rows = stmt.query_map([], |r| {
             Ok(DeviceInfo {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 created_at: r.get(2)?,
                 last_seen_at: r.get(3)?,
+                agent: r.get(4)?,
             })
         })?;
         rows.collect()
@@ -580,27 +591,27 @@ impl AppState {
         if consumed == 0 {
             return Ok(None);
         }
-        let paired = insert_device(&tx, &name, now)?;
+        let paired = insert_device(&tx, &name, false, now)?;
         tx.commit()?;
         Ok(Some(paired))
     }
 
-    /// Registers a device without a pairing code, for whoever could make a code as well: a paired
-    /// device or the CLI on the host.
-    pub fn add_device(&self, name: &str) -> rusqlite::Result<PairResponse> {
-        insert_device(&self.db.lock().unwrap(), &device_name(name), now_millis())
+    /// Lets an AI agent in, for whoever could pair a device as well: a paired device or the CLI on
+    /// the host. It's listed and revoked as a device, but its token only opens `/mcp`.
+    pub fn add_agent(&self, name: &str) -> rusqlite::Result<PairResponse> {
+        insert_device(&self.db.lock().unwrap(), &device_name(name), true, now_millis())
     }
 
-    fn authenticate(&self, token: &str) -> rusqlite::Result<Option<DeviceId>> {
+    fn authenticate(&self, token: &str) -> rusqlite::Result<Option<Caller>> {
         let db = self.db.lock().unwrap();
-        let id: Option<i64> = db
+        let found: Option<(i64, bool)> = db
             .query_row(
-                "SELECT id FROM device WHERE token_hash = ?1",
+                "SELECT id, agent FROM device WHERE token_hash = ?1",
                 [hash(token)],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some(id) = id {
+        if let Some((id, _)) = found {
             let now = now_millis();
             db.execute(
                 "UPDATE device SET last_seen_at = ?2
@@ -608,7 +619,13 @@ impl AppState {
                 params![id, now, LAST_SEEN_GRANULARITY_MS],
             )?;
         }
-        Ok(id.map(DeviceId))
+        Ok(found.map(|(id, agent)| {
+            if agent {
+                Caller::Agent
+            } else {
+                Caller::Device(DeviceId(id))
+            }
+        }))
     }
 
     fn is_paired(&self, device: DeviceId) -> rusqlite::Result<bool> {
@@ -669,7 +686,29 @@ async fn security_headers(mut response: Response) -> Response {
     response
 }
 
+/// For the sync API. An agent gets 403: 401 tells an app that its device was revoked.
 async fn require_device(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    match bearer(&state, &request) {
+        Ok(Caller::Device(device)) => {
+            request.extensions_mut().insert(device);
+            next.run(request).await
+        }
+        Ok(Caller::Agent) => StatusCode::FORBIDDEN.into_response(),
+        Err(refusal) => refusal,
+    }
+}
+
+/// For `/mcp`: agents, and devices, since agents added with 0.6.1 are stored as devices.
+async fn require_agent_or_device(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match bearer(&state, &request) {
+        Ok(Caller::Agent | Caller::Device(_)) => next.run(request).await,
+        Err(refusal) => refusal,
+    }
+}
+
+/// Whose token the request carries; otherwise what to answer instead.
+#[allow(clippy::result_large_err)]
+fn bearer(state: &AppState, request: &Request) -> Result<Caller, Response> {
     let presented = request
         .headers()
         .get(header::AUTHORIZATION)
@@ -677,12 +716,9 @@ async fn require_device(State(state): State<AppState>, mut request: Request, nex
         .and_then(|v| v.strip_prefix("Bearer "));
     // Tokens are 256-bit random values looked up by hash, so the lookup's timing reveals nothing useful.
     match presented.map(|token| state.authenticate(token)) {
-        Some(Ok(Some(device))) => {
-            request.extensions_mut().insert(device);
-            next.run(request).await
-        }
-        Some(Err(e)) => AppError(e).into_response(),
-        _ => StatusCode::UNAUTHORIZED.into_response(),
+        Some(Ok(Some(caller))) => Ok(caller),
+        Some(Err(e)) => Err(AppError(e).into_response()),
+        _ => Err(StatusCode::UNAUTHORIZED.into_response()),
     }
 }
 
@@ -712,7 +748,7 @@ async fn add_agent(
     Extension(caller): Extension<DeviceId>,
     Json(request): Json<AddAgent>,
 ) -> Result<Json<PairResponse>, AppError> {
-    let added = state.add_device(&request.name)?;
+    let added = state.add_agent(&request.name)?;
     tracing::info!(id = added.device.id, name = %added.device.name, by = caller.0, "agent added");
     Ok(Json(added))
 }
@@ -984,11 +1020,31 @@ async fn send_poke(socket: &mut WebSocket, seq: Seq) -> Result<(), axum::Error> 
     socket.send(Message::Text(text.into())).await
 }
 
-fn insert_device(db: &Connection, name: &str, now: i64) -> rusqlite::Result<PairResponse> {
+/// Adds the `agent` column to a database from before it. Everyone in it stays a device: agents
+/// added with 0.6.1 can't be told apart.
+fn mark_agents(db: &Connection) -> rusqlite::Result<()> {
+    let there = || {
+        db.query_row(
+            "SELECT count(*) > 0 FROM pragma_table_info('device') WHERE name = 'agent'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !there()?
+        && let Err(e) = db.execute("ALTER TABLE device ADD COLUMN agent INTEGER NOT NULL DEFAULT 0", [])
+        // Unless the server and a command opened the database at once, and the other one added it.
+        && !there()?
+    {
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn insert_device(db: &Connection, name: &str, agent: bool, now: i64) -> rusqlite::Result<PairResponse> {
     let token = random_token();
     db.execute(
-        "INSERT INTO device (name, token_hash, created_at) VALUES (?1, ?2, ?3)",
-        params![name, hash(&token), now],
+        "INSERT INTO device (name, token_hash, created_at, agent) VALUES (?1, ?2, ?3, ?4)",
+        params![name, hash(&token), now, agent],
     )?;
     Ok(PairResponse {
         device: DeviceInfo {
@@ -996,6 +1052,7 @@ fn insert_device(db: &Connection, name: &str, now: i64) -> rusqlite::Result<Pair
             name: name.to_owned(),
             created_at: now,
             last_seen_at: None,
+            agent,
         },
         token,
     })
