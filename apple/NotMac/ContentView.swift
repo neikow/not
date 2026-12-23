@@ -236,6 +236,10 @@ private struct Sidebar: View {
         }
         .sheet(item: $sharing) { list in ShareSheet(model: model, list: list) }
         .sheet(item: $editing) { draft in ViewEditor(model: model, draft: draft) }
+        #if DEBUG
+        // Dev runs: `-newList "#home week"` opens the smart list sheet on that filter.
+        .onAppear { if let query = UserDefaults.standard.string(forKey: "newList") { editing = ViewDraft(query: query) } }
+        #endif
         .sheet(isPresented: $model.showsLogbook) { LogbookSheet(model: model) }
         .sheet(isPresented: $model.processingInbox) { ProcessInboxSheet(model: model) }
     }
@@ -482,7 +486,7 @@ private struct TaskListView: View {
     }
 
     private var taskList: some View {
-        List(selection: $model.selectedTaskID) {
+        List(selection: $model.selectedTaskIDs) {
             // The day's calendar, read only, above what there is to do.
             if model.isToday {
                 ForEach(model.calendar.on(model.today)) { event in
@@ -523,7 +527,8 @@ private struct TaskListView: View {
                 }
             }
             .onMove { source, destination in
-                if let from = source.first { model.moveOpenRow(from: from, to: destination) }
+                // One at a time: several selected may sit at different levels.
+                if source.count == 1, let from = source.first { model.moveOpenRow(from: from, to: destination) }
             }
             }
 
@@ -556,7 +561,9 @@ private struct TaskListView: View {
         .animation(.snappy, value: model.outline.open.map(\.task.id))
         .animation(.snappy, value: model.outline.completed.map(\.task.id))
         .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first {
+            if ids.count > 1 {
+                BatchMenu(model: model, tasks: model.tasks(ids))
+            } else if let id = ids.first {
                 Button("Edit Title") { model.editingTaskID = id }
                 if !model.isDateView, model.outline.open.contains(where: { $0.task.id == id }) {
                     Button("Add Subtask") { model.beginSubtask(of: id) }
@@ -586,11 +593,11 @@ private struct TaskListView: View {
                 Button("Delete", role: .destructive) { model.delete(id: id) }
             }
         } primaryAction: { ids in
-            model.editingTaskID = ids.first
+            if ids.count == 1 { model.editingTaskID = ids.first }
         }
         .onDeleteCommand { model.deleteSelected() }
         .onKeyPress(.space) {
-            guard model.editingTaskID == nil, model.selectedTask != nil else { return .ignored }
+            guard model.editingTaskID == nil, !model.selectedTasks.isEmpty else { return .ignored }
             withAnimation(.snappy) { model.toggleSelected() }
             return .handled
         }
@@ -786,9 +793,119 @@ private struct TaskInspector: View {
         if let task = model.selectedTask {
             TaskDetail(model: model, task: task)
                 .id(task.id)
+        } else if model.selectedTasks.count > 1 {
+            BatchInspector(model: model, tasks: model.selectedTasks)
         } else {
             ContentUnavailableView("No Task Selected", systemImage: "sidebar.trailing")
         }
+    }
+}
+
+/// What can be done to several tasks at once, on right-clicking them.
+private struct BatchMenu: View {
+    let model: AppModel
+    let tasks: [TaskItem]
+
+    var body: some View {
+        let ids = tasks.map(\.id)
+        Button(tasks.contains { $0.completedAt == nil } ? "Complete \(tasks.count) Tasks" : "Mark \(tasks.count) Tasks as Not Completed") {
+            withAnimation(.snappy) { model.toggle(tasks) }
+        }
+        Divider()
+        Button("Move to Today") { model.moveToToday(ids) }
+        Menu("Snooze") {
+            ForEach(snoozes, id: \.0) { label, to in
+                Button(label) { model.snooze(ids, to) }
+            }
+        }
+        Button("Move to Someday") { model.setSomeday(ids) }
+        Divider()
+        Menu("Priority") {
+            ForEach([UInt8(3), 2, 1, 0], id: \.self) { p in
+                Button(priorityName(p)) { model.setPriority(ids, p) }
+            }
+        }
+        Menu("Add Tag") {
+            ForEach(model.tags, id: \.name) { tag in
+                Button("#" + tag.name) { model.setTag(ids, tag.name, on: true) }
+            }
+        }
+        .disabled(model.tags.isEmpty)
+        let used = tagsOf(tasks)
+        Menu("Remove Tag") {
+            ForEach(used, id: \.self) { tag in
+                Button("#" + tag) { model.setTag(ids, tag, on: false) }
+            }
+        }
+        .disabled(used.isEmpty)
+        Divider()
+        Button("Delete \(tasks.count) Tasks", role: .destructive) { model.delete(ids: ids) }
+    }
+}
+
+/// The tags any of `tasks` has, by name.
+private func tagsOf(_ tasks: [TaskItem]) -> [String] { Set(tasks.flatMap(\.tags)).sorted() }
+
+/// The inspector for several selected tasks. Each choice is one undo step.
+private struct BatchInspector: View {
+    let model: AppModel
+    let tasks: [TaskItem]
+    @State private var tag = ""
+
+    var body: some View {
+        let ids = tasks.map(\.id)
+        Form {
+            Section {
+                Text("\(tasks.count) tasks selected").font(.title3.weight(.semibold))
+                Button(tasks.contains { $0.completedAt == nil } ? "Complete" : "Mark as Not Completed") {
+                    withAnimation(.snappy) { model.toggle(tasks) }
+                }
+            }
+            Section("When") {
+                Button("Today") { model.moveToToday(ids) }
+                ForEach(snoozes.filter { $0.1 != .laterToday && $0.1 != .thisEvening }, id: \.0) { label, to in
+                    Button(label) { model.snooze(ids, to) }
+                }
+                Button("Someday") { model.setSomeday(ids) }
+            }
+            Section("Priority") {
+                // Blank while they differ.
+                let shared = Set(tasks.map(\.priority))
+                Picker("Priority", selection: Binding(
+                    get: { shared.count == 1 ? shared.first : nil },
+                    set: { if let p = $0 { model.setPriority(ids, p) } }
+                )) {
+                    if shared.count > 1 { Text("Mixed").tag(UInt8?.none) }
+                    ForEach([UInt8(3), 2, 1, 0], id: \.self) { p in
+                        Text(priorityName(p)).tag(UInt8?.some(p))
+                    }
+                }
+            }
+            Section("Tags") {
+                TextField("Add tag", text: $tag, prompt: Text("Add a tag to all"))
+                    .labelsHidden()
+                    .onSubmit {
+                        for name in tag.split(whereSeparator: { $0 == " " || $0 == "," }) { model.setTag(ids, String(name), on: true) }
+                        tag = ""
+                    }
+                ForEach(tagsOf(tasks), id: \.self) { name in
+                    let count = tasks.count { $0.tags.contains(name) }
+                    LabeledContent {
+                        Button { model.setTag(ids, name, on: false) } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .help("Take #\(name) off")
+                            .accessibilityLabel("Take #\(name) off")
+                    } label: {
+                        Text("#" + name) + Text(count < tasks.count ? "  \(count) of \(tasks.count)" : "").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                Button("Delete \(tasks.count) Tasks", role: .destructive) { model.delete(ids: ids) }
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

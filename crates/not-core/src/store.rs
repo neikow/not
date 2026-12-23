@@ -545,6 +545,89 @@ impl Store {
         self.write(|tree| write_tags(&tree.get_meta(id)?, &tags))
     }
 
+    /// Completes or reopens several tasks in one undo step, leaving alone those that already are and
+    /// subtasks of another one in `ids`. Repeating ones move on as with [`Store::set_completed`].
+    pub fn set_completed_all(&self, ids: &[String], completed: bool, today: Date) -> Result<()> {
+        let mut ids = self.outermost(ids)?;
+        ids.retain(|&id| {
+            self.tasks
+                .get_meta(id)
+                .is_ok_and(|m| meta_i64(&m, COMPLETED_AT).is_some() != completed)
+        });
+        self.write_each(&ids, |tree, id| complete_in(tree, id, completed, today))
+    }
+
+    /// Puts several tasks away for someday in one undo step, keeping deadlines and repeats.
+    pub fn set_someday_all(&self, ids: &[String]) -> Result<()> {
+        self.write_each(&self.task_nodes(ids)?, |tree, id| {
+            let meta = tree.get_meta(id)?;
+            let schedule = Schedule {
+                start: None,
+                time: None,
+                someday: true,
+                ..read_schedule(&meta)
+            };
+            write_schedule(&meta, &schedule)
+        })
+    }
+
+    /// Gives several tasks one priority (0 = none … 3 = high), in one undo step.
+    pub fn set_priority_all(&self, ids: &[String], priority: u8) -> Result<()> {
+        self.write_each(&self.task_nodes(ids)?, |tree, id| {
+            write_priority(&tree.get_meta(id)?, priority)
+        })
+    }
+
+    /// Adds a tag to several tasks, or takes it off them, in one undo step; their other tags stay.
+    pub fn set_tag_all(&self, ids: &[String], tag: &str, on: bool) -> Result<()> {
+        let tag = parse::normalize_tag(tag);
+        if tag.is_empty() {
+            return Err(Error::Invalid("a tag needs a name".into()));
+        }
+        self.write_each(&self.task_nodes(ids)?, |tree, id| {
+            let meta = tree.get_meta(id)?;
+            let mut tags = projection::tags_of(&meta);
+            if tags.contains(&tag) == on {
+                return Ok(());
+            }
+            if on {
+                tags.push(tag.clone());
+            } else {
+                tags.retain(|t| *t != tag);
+            }
+            write_tags(&meta, &tags)
+        })
+    }
+
+    /// Deletes several tasks with their subtasks, in one undo step.
+    pub fn delete_all(&self, ids: &[String]) -> Result<()> {
+        self.write_each(&self.outermost(ids)?, |tree, id| {
+            Ok(tree.get_meta(id)?.insert(DELETED_AT, now_millis())?)
+        })
+    }
+
+    fn task_nodes(&self, ids: &[String]) -> Result<Vec<TreeID>> {
+        ids.iter().map(|id| self.node(id, &[KIND_TASK])).collect()
+    }
+
+    /// The tasks `ids`, without those under another of them: what's done to that one covers them.
+    fn outermost(&self, ids: &[String]) -> Result<Vec<TreeID>> {
+        let all = self.task_nodes(ids)?;
+        Ok(all
+            .iter()
+            .copied()
+            .filter(|&id| !all.iter().any(|&other| self.is_ancestor(other, id)))
+            .collect())
+    }
+
+    /// One undo step for a change to each of `ids`; none at all without any.
+    fn write_each(&self, ids: &[TreeID], change: impl Fn(&LoroTree, TreeID) -> Result<()>) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.write(|tree| ids.iter().try_for_each(|&id| change(tree, id)))
+    }
+
     pub fn rename(&self, id: &str, title: &str) -> Result<()> {
         let title = clean_title(title)?;
         let id = self.node(id, &[KIND_TASK])?;

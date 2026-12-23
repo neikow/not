@@ -63,8 +63,14 @@ final class AppModel {
         }
         set { selection = newValue.map(SidebarItem.list) }
     }
+    /// The tasks selected in the list; ⇧- and ⌘-click add to it.
+    var selectedTaskIDs: Set<String> = [] {
+        didSet { if oldValue != selectedTaskIDs { loadSelectedTaskList() } }
+    }
+    /// The one selected task; nil with none or several.
     var selectedTaskID: String? {
-        didSet { if oldValue != selectedTaskID { loadSelectedTaskList() } }
+        get { selectedTaskIDs.count == 1 ? selectedTaskIDs.first : nil }
+        set { selectedTaskIDs = newValue.map { [$0] } ?? [] }
     }
     /// The task whose title is being edited in place.
     var editingTaskID: String?
@@ -268,6 +274,11 @@ final class AppModel {
                 showsInspector = true
             }
         case "today": selection = .today
+        case "tasks":
+            // `-list <view id>` shows that list; `-select 3` selects its first three tasks.
+            showList(defaults.string(forKey: "list") ?? inboxID)
+            selectedTaskIDs = Set(outline.open.prefix(defaults.integer(forKey: "select")).map(\.task.id))
+            showsInspector = true
         case "upcoming": selection = .upcoming
         case "inbox":
             selection = .list(inboxID)
@@ -365,6 +376,14 @@ final class AppModel {
     var selectedTask: TaskItem? {
         guard let id = selectedTaskID else { return nil }
         return (outline.open + outline.completed).first { $0.task.id == id }?.task
+    }
+
+    /// All the selected tasks, in the list's order.
+    var selectedTasks: [TaskItem] { tasks(selectedTaskIDs) }
+
+    /// Those of `ids` in the list, in its order.
+    func tasks(_ ids: Set<String>) -> [TaskItem] {
+        (outline.open + outline.completed).map(\.task).filter { ids.contains($0.id) }
     }
 
     /// Today's open tasks planned for an earlier day: what "Move to today" picks up.
@@ -586,8 +605,30 @@ final class AppModel {
         run { try store.setViewSort(id: listID, sort: sort) }
     }
 
-    func toggleSelected() {
-        if let task = selectedTask { toggle(task) }
+    func toggleSelected() { toggle(selectedTasks) }
+
+    /// Completes those still open; when they all are done, reopens them. One undo step, as for all
+    /// that's done to several tasks here.
+    func toggle(_ tasks: [TaskItem]) {
+        guard !tasks.isEmpty else { return }
+        refreshToday()
+        let completed = tasks.contains { $0.completedAt == nil }
+        run { try store.setCompletedAll(ids: tasks.map(\.id), completed: completed, today: today) }
+    }
+
+    func setSomeday(_ ids: [String]) { run { try store.setSomedayAll(ids: ids) } }
+
+    func setPriority(_ ids: [String], _ priority: UInt8) { run { try store.setPriorityAll(ids: ids, priority: priority) } }
+
+    func setTag(_ ids: [String], _ tag: String, on: Bool) {
+        guard !normalizeTag(tag: tag).isEmpty else { return }
+        run { try store.setTagAll(ids: ids, tag: tag, on: on) }
+    }
+
+    func delete(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        selectedTaskIDs.subtract(ids)
+        run { try store.deleteAll(ids: ids) }
     }
 
     func delete(id: String) {
@@ -596,7 +637,7 @@ final class AppModel {
     }
 
     func deleteSelected() {
-        if let id = selectedTaskID { delete(id: id) }
+        delete(ids: selectedTasks.map(\.id))
     }
 
     /// Drag and drop within the open tasks: `destination` is an index into `outline.open` (before
@@ -1248,10 +1289,11 @@ final class AppModel {
             return
         }
         loadSelectedTaskList()
-        if let id = selectedTaskID, selectedTask == nil {
-            // Deleted or moved away, possibly on another device.
-            selectedTaskID = nil
-            if editingTaskID == id { editingTaskID = nil }
+        // Deleted or moved away, possibly on another device.
+        let gone = selectedTaskIDs.subtracting(selectedTasks.map(\.id))
+        if !gone.isEmpty {
+            selectedTaskIDs.subtract(gone)
+            if let id = editingTaskID, gone.contains(id) { editingTaskID = nil }
         }
         if let id = addingSubtaskTo, !outline.open.contains(where: { $0.task.id == id }) {
             addingSubtaskTo = nil
