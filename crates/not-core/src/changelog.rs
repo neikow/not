@@ -13,6 +13,12 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.6.1",
+        highlights: &[
+            "AI agents such as Claude Code can read and change your tasks, notes and workouts, through your own sync server. Add one in Settings → Sync, once the server is updated too.",
+        ],
+    },
+    Release {
         version: "0.6.0",
         highlights: &[
             "One search over tasks, habits, notes and workouts, from every tab on Android and every page of the web companion.",
