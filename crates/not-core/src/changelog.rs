@@ -13,6 +13,20 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.6.0",
+        highlights: &[
+            "One search over tasks, habits, notes and workouts, from every tab on Android and every page of the web companion.",
+            "Habits can have their own reminder, and go on hold without losing their streak. Check-ins from more than a week ago can be corrected.",
+            "Links in notes and tasks open, and a task shows its first one right in the list.",
+            "Android: swiping right does a row's thing and left deletes it, in every list, so a left swipe no longer takes back a check-in. Settings → Gestures lists every shortcut.",
+            "Android: log sets on a number pad that starts from the set before.",
+            "Android: a calmer task sheet and Process Inbox, and subtasks can be renamed, moved and deleted in the task.",
+            "Android: list names show in full, tabs sit at the side in landscape, and what you typed in quick add is kept until you add it.",
+            "Mac: act on several tasks at once, make smart lists by choosing, and reach every section from the keyboard.",
+            "Fixed: one tap too many on a habit cleared the whole day, and on Android reminders didn't open their task and swiped rows jumped back into place.",
+        ],
+    },
+    Release {
         version: "0.5.0",
         highlights: &[
             "The web companion does what the apps do: write notes, make and edit habits and smart lists, start workouts and log sets.",
