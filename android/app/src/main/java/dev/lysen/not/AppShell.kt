@@ -35,8 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.lysen.not.ui.AboveBarHolder
+import dev.lysen.not.ui.AboveBarHost
 import dev.lysen.not.ui.AddActionHolder
 import dev.lysen.not.ui.BottomBar
+import dev.lysen.not.ui.LocalAboveBar
 import dev.lysen.not.ui.LocalAddAction
 import dev.lysen.not.ui.LocalBottomBarHeight
 import dev.lysen.not.ui.LocalSideRail
@@ -167,6 +170,7 @@ private fun Tabs(
     }
 
     val addAction = remember { AddActionHolder() }
+    val aboveBar = remember { AboveBarHolder() }
     val gestures = remember { TabGestures() }
     val openSettings by rememberUpdatedState(onSettings)
     val items = Tab.entries.map { TabItem(it.label, it.icon, badge = if (it == Tab.Habits) pendingHabits else 0, holdLabel = it.holdLabel) }
@@ -181,7 +185,7 @@ private fun Tabs(
             onTab(Tab.entries[index])
         }
     }
-    CompositionLocalProvider(LocalAddAction provides addAction, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalSideRail provides flat) {
+    CompositionLocalProvider(LocalAddAction provides addAction, LocalAboveBar provides aboveBar, LocalTabGestures provides gestures, LocalOpenSettings provides { openSettings() }, LocalSideRail provides flat) {
     Row(Modifier.fillMaxSize()) {
     androidx.compose.animation.AnimatedVisibility(flat && showsTabs) { SideRail(items, tab.ordinal, ::select, ::hold) }
     Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -199,6 +203,9 @@ private fun Tabs(
                 }
             } }
         }
+        // Always as high as over the bar, also while the bar is away (a workout opening, the keyboard).
+        val overBar = if (flat) barHeight else floatingTabBarHeight()
+        AboveBarHost(aboveBar, Modifier.align(Alignment.BottomCenter).padding(bottom = overBar + 8.dp))
         androidx.compose.animation.AnimatedVisibility(
             showsBar,
             modifier = Modifier.align(Alignment.BottomCenter),

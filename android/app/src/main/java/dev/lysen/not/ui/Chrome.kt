@@ -728,7 +728,7 @@ fun isFlatWindow(): Boolean {
 val LocalSideRail = compositionLocalOf { false }
 
 /** Lines and rows stop getting longer here: past it, the eye loses the row on the way to its end. */
-private val ReadableWidth = 720.dp
+val ReadableWidth = 720.dp
 
 /** [content] no wider than reads well, in the middle of what there is. */
 @Composable

@@ -97,6 +97,9 @@ import dev.lysen.not.core.WorkoutExercise
 import dev.lysen.not.core.WorkoutSummary
 import dev.lysen.not.core.expandSets
 import dev.lysen.not.core.parseSets
+import dev.lysen.not.ui.AboveBar
+import androidx.compose.foundation.layout.widthIn
+import dev.lysen.not.ui.ReadableWidth
 import dev.lysen.not.ui.AddAction
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
@@ -178,13 +181,16 @@ fun WorkoutsScreen(viewModel: WorkoutsViewModel) {
                 onHold = last?.let { { viewModel.repeat(it.id) } },
             ) { if (last != null) starting = true else viewModel.newWorkout() }
             WorkoutList(state, viewModel, listState, onPin = { pinning = it })
-            PinBar(
-                state.pins,
-                onStart = viewModel::startPinned,
-                onEdit = { pinning = PinTarget(it.title) },
-                onUnpin = { viewModel.unpin(it.title) },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomBarHeight.current + 10.dp),
-            )
+            val pins = state.pins
+            AboveBar("pins", pins.isNotEmpty()) {
+                PinBar(
+                    pins,
+                    onStart = viewModel::startPinned,
+                    onEdit = { pinning = PinTarget(it.title) },
+                    onUnpin = { viewModel.unpin(it.title) },
+                    modifier = Modifier.widthIn(max = ReadableWidth).padding(bottom = 2.dp),
+                )
+            }
         } }
         ToastHost(
             toasts,
@@ -1453,7 +1459,6 @@ private val PinBarHeight = 64.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PinBar(pins: List<WorkoutPin>, onStart: (WorkoutPin) -> Unit, onEdit: (WorkoutPin) -> Unit, onUnpin: (WorkoutPin) -> Unit, modifier: Modifier) {
-    if (pins.isEmpty()) return
     val haptics = LocalHapticFeedback.current
     Row(
         modifier.fillMaxWidth().padding(horizontal = 16.dp),

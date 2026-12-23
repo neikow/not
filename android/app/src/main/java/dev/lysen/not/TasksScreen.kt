@@ -5,11 +5,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import dev.lysen.not.ui.ButtonDepth
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.AnimatedVisibility
 import dev.lysen.not.ui.clay
+import dev.lysen.not.ui.AboveBar
 import dev.lysen.not.ui.AddAction
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.lysen.not.ui.ReorderState
@@ -305,6 +302,19 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             item(key = "swipe-room") { Spacer(Modifier.fillMaxWidth().height(SWIPE_ROOM)) }
         }
 
+        // One place for all of them, just above the tab bar: a list's button steps aside while a toast
+        // is up, and nothing jumps when switching lists.
+        val offers = !composing && toasts.current == null && !offersOnTop
+        AboveBar("process", offersProcess && offers) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
+        val earlier = state.earlier
+        AboveBar("earlier", offersEarlier && offers) {
+            val count = earlier.size
+            FloatingButton(
+                R.drawable.ic_history,
+                "Move $count to today",
+                clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
+            ) { viewModel.moveToToday(earlier) }
+        }
         // The + beside the tab bar opens the composer above the keyboard.
         AddAction("New task", enabled = !composing, holdLabel = "New list", onHold = { editingView = ViewDraft() }) { composing = true }
         Column(
@@ -313,23 +323,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 .imePadding()
                 .padding(bottom = if (WindowInsets.isImeVisible) 8.dp else LocalBottomBarHeight.current + 8.dp),
         ) {
-            // One place for all of them, just above the tab bar: a list's button steps aside while a
-            // toast is up, and nothing jumps when switching lists.
-            val offers = !composing && toasts.current == null && !offersOnTop
-            Box(Modifier.align(Alignment.CenterHorizontally), contentAlignment = Alignment.BottomCenter) {
-                Offer(offersProcess && offers) { FloatingButton(R.drawable.ic_play, "Process") { processing = true } }
-                Offer(offersEarlier && offers) {
-                    // Keeps its count while it fades out.
-                    var count by remember { mutableStateOf(state.earlier.size) }
-                    if (offersEarlier) count = state.earlier.size
-                    FloatingButton(
-                        R.drawable.ic_history,
-                        "Move $count to today",
-                        clickLabel = if (count == 1) "Move the task from an earlier day to today" else "Move $count tasks from earlier days to today",
-                    ) { viewModel.moveToToday(state.earlier) }
-                }
-                ToastHost(toasts, Modifier.padding(bottom = 8.dp))
-            }
+            ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
             if (composing) {
                 TaskComposer(
                     when {
@@ -534,12 +528,6 @@ private fun DayHeader(label: String, modifier: Modifier) {
         color = Not.colors.inkMuted,
         modifier = modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp),
     )
-}
-
-/** Fades a [FloatingButton] in and out. */
-@Composable
-private fun Offer(visible: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(visible, enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut(tween(100))) { content() }
 }
 
 /** What a list offers to do with its tasks: floats over it, above the tab bar, in thumb reach. */

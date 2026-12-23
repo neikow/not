@@ -178,6 +178,7 @@ and Nginx Proxy Manager forwards `not.lysen.dev` to `http://not-server:8080` wit
   `layoutManager` blanks the text.
 - Compose pages switch through `Pages` / `ListAndPage` (ui/Pages.kt), so for a moment the old page is
   composed next to the new one: what pages share (Back, the +) checks `LocalPageShown`.
+  What floats just above the tab bar goes in `AboveBar` (ui/AboveBar.kt): inside a page, it would vanish with it.
 - Compose: `.pressable(…)` goes before `.clay(…)` or a background. After it, only the button's words
   shrink when pressed (`PressedStateTest` checks).
 - Compose `OutputTransformation` paragraph styles: leave out the trailing `\n` (with it, the paragraph

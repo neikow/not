@@ -164,6 +164,33 @@ class TaskEditingTest {
     }
 
     @Test
+    fun processGoesIntoTheTabBarWhenSwitchingTabs() {
+        store.addTask(INBOX_ID, "Buy milk", today())
+        showApp()
+        waitFor("Process")
+        compose.waitForIdle()
+        fun process() = compose.onAllNodesWithText("Process").fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        val button = process()!!
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("Habits").performClick()
+        val seen = (0 until 60).mapNotNull {
+            compose.mainClock.advanceTimeByFrame()
+            process()
+        }
+        assertTrue("moves over several frames, not gone at once: ${seen.size}", seen.map { it.top }.distinct().size > 5)
+        assertTrue("goes down, towards the bar", seen.zipWithNext().all { (a, b) -> b.top >= a.top } && seen.last().top > button.top)
+        assertEquals("only down, not sideways with the page", button.left, seen.last().left, 1f)
+        assertNull("then it's gone", process())
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Tasks").performClick()
+        waitFor("Process")
+        compose.waitForIdle()
+        assertEquals("and back in its place", button, process())
+        compose.onNodeWithText("Process").performClick()
+        waitFor("1 of 1")
+    }
+
+    @Test
     fun aSecondChangeReplacesTheFirstsToast() {
         val milk = store.addTask(INBOX_ID, "Buy milk", today())
         val bread = store.addTask(INBOX_ID, "Buy bread", today())
