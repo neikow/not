@@ -363,8 +363,6 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
         ListsSheet(
             state = state,
             onSelect = viewModel::select,
-            onSearch = viewModel::search,
-            onReveal = { viewModel.openTask(it.id) },
             onNewList = { editingView = ViewDraft() },
             onEdit = { editingView = ViewDraft(it.id, it.title, it.query) },
             onShare = { sharing = it },
@@ -793,8 +791,6 @@ private fun CompletedHeader(count: Int, expanded: Boolean, onToggle: () -> Unit,
 private fun ListsSheet(
     state: UiState,
     onSelect: (String) -> Unit,
-    onSearch: (String) -> List<TaskItem>,
-    onReveal: (TaskItem) -> Unit,
     onNewList: () -> Unit,
     onEdit: (TaskView) -> Unit,
     onShare: (TaskView) -> Unit,
@@ -805,7 +801,6 @@ private fun ListsSheet(
     onLogbook: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
     // Tags have a page of their own in the sheet: there can be many, and lists come first.
     var showsTags by rememberSaveable { mutableStateOf(false) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
@@ -836,30 +831,6 @@ private fun ListsSheet(
                     close()
                     onLogbook()
                 }, tint = Not.colors.inkMuted)
-            }
-            Field(
-                query,
-                { query = it },
-                "Search tasks",
-                filled = true,
-                shape = CircleShape,
-                leading = { Icon(R.drawable.ic_search, null, tint = Not.colors.inkFaint, size = 20.dp) },
-                trailing = if (query.isEmpty()) null else ({ IconButton(R.drawable.ic_close, "Clear", { query = "" }, tint = Not.colors.inkFaint) }),
-                imeAction = ImeAction.Search,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            )
-            if (query.isNotBlank()) {
-                val found = remember(query, state.views, state.outline) { onSearch(query) }
-                if (found.isEmpty()) {
-                    Text("No tasks match “${query.trim()}”", style = Not.type.body, color = Not.colors.inkMuted, modifier = Modifier.padding(14.dp))
-                }
-                found.forEach { task ->
-                    SearchResult(task) {
-                        onReveal(task)
-                        close()
-                    }
-                }
-                return@Column
             }
             fun pick(id: String) {
                 onSelect(id)
@@ -1009,33 +980,6 @@ fun builtInIcon(id: String): Int = when (id) {
     UPCOMING_ID -> R.drawable.ic_calendar
     SOMEDAY_ID -> R.drawable.ic_someday
     else -> R.drawable.ic_inbox
-}
-
-@Composable
-private fun SearchResult(task: TaskItem, onClick: () -> Unit) {
-    val colors = Not.colors
-    val done = task.completedAt != null
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .pressable(onClick, pressedScale = 0.98f)
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (done) R.drawable.ic_check else R.drawable.ic_task_alt, null, tint = if (done) colors.inkFaint else colors.inkMuted, size = 20.dp)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(
-                task.title,
-                style = Not.type.body,
-                color = if (done) colors.inkFaint else colors.ink,
-                textDecoration = if (done) TextDecoration.LineThrough else null,
-                maxLines = 1,
-            )
-            TaskMeta(task, done)
-        }
-    }
 }
 
 @Composable

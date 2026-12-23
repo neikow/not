@@ -40,6 +40,16 @@ fn find(store: &Store, id: &str, headers: &HeaderMap) -> Option<HabitSummary> {
         .find(|h| h.habit.id == id)
 }
 
+/// A habit found by a search.
+pub(super) fn hit(h: &not_core::HabitHit) -> super::Hit {
+    super::Hit {
+        href: habit_href(&h.id),
+        title: h.title.clone(),
+        when: String::new(),
+        meta: String::new(),
+    }
+}
+
 fn habit_href(id: &str) -> String {
     format!("/h/{}", urlencode(id))
 }

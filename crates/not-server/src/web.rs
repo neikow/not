@@ -323,8 +323,14 @@ fn by_day(rows: &[OutlineRow], today: Date) -> Vec<(String, &[OutlineRow])> {
 struct SearchQuery {
     #[serde(default)]
     q: String,
+    /// The section it was asked from: its results come first.
+    #[serde(default, rename = "in")]
+    section: String,
     deleted: Option<String>,
 }
+
+/// Results of each kind at most.
+const MAX_HITS: u32 = 100;
 
 async fn search_page(
     State(state): State<AppState>,
@@ -339,7 +345,19 @@ async fn search_page(
     };
     let today = today(&headers);
     let q = query.q.trim();
-    let back = format!("/search?q={}", urlencode(q));
+    let mut kinds = ["tasks", "habits", "notes", "workouts"];
+    let section = kinds
+        .iter()
+        .position(|k| *k == query.section)
+        .map_or("tasks", |i| {
+            kinds[..=i].rotate_right(1);
+            kinds[0]
+        });
+    let mut back = format!("/search?q={}", urlencode(q));
+    if section != "tasks" {
+        back.push_str("&in=");
+        back.push_str(section);
+    }
     let undo = query
         .deleted
         .map_or_else(String::new, |id| deleted_banner(&store, &id, &back));
@@ -347,40 +365,34 @@ async fn search_page(
     if q.is_empty() {
         body.push_str(&empty(
             "search",
-            "Find a task",
-            "Type words from its title or notes, or a #tag.",
+            "Find anything",
+            "Words from a task, habit, note or workout, or a #tag.",
         ));
-    }
-    if !q.is_empty() {
-        let found = match store.search_tasks(q, 100) {
+    } else {
+        let found = match store.search(q, MAX_HITS) {
             Ok(found) => found,
             Err(e) => return core_error(e),
         };
         if found.is_empty() {
             body.push_str(&empty(
                 "search",
-                &format!("No task matches “{q}”"),
-                "Try fewer words, or a #tag.",
+                &format!("Nothing matches “{q}”"),
+                "Try fewer or other words, or a #tag.",
             ));
-        } else {
-            let rows: Vec<OutlineRow> = found
-                .into_iter()
-                .map(|task| OutlineRow {
-                    done: task.completed_at.is_some(),
-                    task,
-                    depth: 0,
-                    subtasks: 0,
-                    subtasks_done: 0,
-                })
-                .collect();
-            body.push_str(&task_rows(
-                today,
-                &rows,
-                |t| format!("/t/{}/toggle", esc(&t.id)),
-                &back,
-                Access::Owner,
-                "",
-            ));
+        }
+        for kind in kinds {
+            let (title, results) = match kind {
+                "habits" => ("Habits", hits(found.habits.iter().map(habit::hit))),
+                "notes" => ("Notes", hits(found.notes.iter().map(note::hit))),
+                "workouts" => (
+                    "Workouts",
+                    hits(found.workouts.iter().map(|w| workout::hit(w, today))),
+                ),
+                _ => ("Tasks", task_hits(&found.tasks, today, &back)),
+            };
+            if !results.is_empty() {
+                let _ = write!(body, r#"<h2 class="day">{title}</h2>{results}"#);
+            }
         }
     }
     body.push_str("</main>");
@@ -388,7 +400,7 @@ async fn search_page(
         &store,
         today,
         &Place {
-            section: "tasks",
+            section,
             search: Some(q),
             ..Place::default()
         },
@@ -396,6 +408,57 @@ async fn search_page(
         &body,
     )
     .into_response()
+}
+
+fn task_hits(tasks: &[not_core::Task], today: Date, back: &str) -> String {
+    if tasks.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<OutlineRow> = tasks
+        .iter()
+        .map(|task| OutlineRow {
+            done: task.completed_at.is_some(),
+            task: task.clone(),
+            depth: 0,
+            subtasks: 0,
+            subtasks_done: 0,
+        })
+        .collect();
+    task_rows(
+        today,
+        &rows,
+        |t| format!("/t/{}/toggle", esc(&t.id)),
+        back,
+        Access::Owner,
+        "",
+    )
+}
+
+/// Found habits, notes or workouts: each its page, name and a line about it.
+struct Hit {
+    href: String,
+    title: String,
+    /// The day, for a workout.
+    when: String,
+    meta: String,
+}
+
+fn hits(found: impl Iterator<Item = Hit>) -> String {
+    let rows: String = found
+        .map(|hit| {
+            format!(
+                r#"<li><strong><a class="title" href="{}">{}</a><span class="when">{}</span></strong><p>{}</p></li>"#,
+                esc(&hit.href),
+                esc(&hit.title),
+                esc(&hit.when),
+                esc(&hit.meta)
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        return rows;
+    }
+    format!(r#"<ul class="cards">{rows}</ul>"#)
 }
 
 #[derive(Deserialize)]

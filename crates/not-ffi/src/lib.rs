@@ -803,6 +803,35 @@ pub struct WorkoutSummary {
     pub set_count: u32,
 }
 
+impl From<not_core::WorkoutSummary> for WorkoutSummary {
+    fn from(w: not_core::WorkoutSummary) -> Self {
+        Self {
+            id: w.id,
+            date: w.date,
+            title: w.title,
+            exercise_names: w.exercise_names,
+            set_count: w.set_count,
+        }
+    }
+}
+
+/// What a search over everything found, by kind.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SearchResults {
+    /// Open ones first, then completed ones, latest first.
+    pub tasks: Vec<TaskItem>,
+    pub habits: Vec<HabitHit>,
+    pub notes: Vec<NoteSummary>,
+    /// By title or exercise, latest first.
+    pub workouts: Vec<WorkoutSummary>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HabitHit {
+    pub id: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Workout {
     pub id: String,
@@ -1768,13 +1797,7 @@ impl NotStore {
             .store
             .workouts()?
             .into_iter()
-            .map(|w| WorkoutSummary {
-                id: w.id,
-                date: w.date,
-                title: w.title,
-                exercise_names: w.exercise_names,
-                set_count: w.set_count,
-            })
+            .map(WorkoutSummary::from)
             .collect())
     }
 
@@ -1946,6 +1969,24 @@ impl NotStore {
             .into_iter()
             .map(TaskItem::from)
             .collect())
+    }
+
+    /// Everything with each word of `query`: at most `limit` of each kind.
+    pub fn search(&self, query: String, limit: u32) -> Result<SearchResults, NotError> {
+        let found = self.store.search(&query, limit)?;
+        Ok(SearchResults {
+            tasks: found.tasks.into_iter().map(TaskItem::from).collect(),
+            habits: found
+                .habits
+                .into_iter()
+                .map(|h| HabitHit {
+                    id: h.id,
+                    title: h.title,
+                })
+                .collect(),
+            notes: found.notes.into_iter().map(NoteSummary::from).collect(),
+            workouts: found.workouts.into_iter().map(WorkoutSummary::from).collect(),
+        })
     }
 
     /// Tasks whose title or notes contain every word of `query`, open first. At most `limit`.

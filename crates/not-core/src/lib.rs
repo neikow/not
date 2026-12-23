@@ -16,6 +16,7 @@ mod parse;
 mod picks;
 mod projection;
 mod schedule;
+mod search;
 mod starter;
 mod storage;
 mod store;
@@ -37,6 +38,7 @@ pub use notes::{Folder, NoteSort, NoteSummary, merge_bodies};
 pub use parse::{ParsedTask, Token, TokenKind, normalize_tag, parse_task, parse_task_at};
 pub use picks::{FilterPicks, FilterWhen};
 pub use schedule::{Freq, Repeat, Schedule, due_label};
+pub use search::{HabitHit, SearchResults};
 pub use starter::STARTER_TAG;
 pub use store::{
     ARCHIVE_AFTER_MS, ChangeOrigin, INBOX, ListenerId, Outline, OutlineRow, SOMEDAY_VIEW, Snooze, Store,

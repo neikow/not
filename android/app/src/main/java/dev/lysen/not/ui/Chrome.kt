@@ -103,6 +103,9 @@ private val TopBarHeight = 56.dp
 /** Opens Settings; screens at the root of a tab show a gear for it in their top-right corner. */
 val LocalOpenSettings = compositionLocalOf<(() -> Unit)?> { null }
 
+/** Opens the search over everything; its magnifier sits beside the gear, in the same place on every tab. */
+val LocalOpenSearch = compositionLocalOf<(() -> Unit)?> { null }
+
 /** What in Settings needs the user, like sync being signed out: marks the gear. */
 val LocalSettingsAttention = compositionLocalOf<String?> { null }
 
@@ -155,6 +158,7 @@ fun LargeTitleScreen(
     var forward by remember { mutableStateOf(true) }
     val latestSwipe by rememberUpdatedState(onSwipe)
     val openSettings = LocalOpenSettings.current
+    val openSearch = LocalOpenSearch.current
     Box(
         modifier
             .fillMaxSize()
@@ -231,6 +235,9 @@ fun LargeTitleScreen(
             Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 actions?.invoke(this)
                 // Only on a tab's own screen; screens with a way back have somewhere to go instead.
+                if (navigation == null && openSearch != null) {
+                    IconButton(dev.lysen.not.R.drawable.ic_search, "Search", openSearch, tint = colors.inkMuted)
+                }
                 if (navigation == null && openSettings != null) {
                     SettingsButton(LocalSettingsAttention.current, openSettings)
                 }

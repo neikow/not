@@ -389,21 +389,22 @@ impl Store {
 
     /// Notes whose text contains every word of `query`, ignoring case.
     pub fn search_notes(&self, query: &str) -> Result<Vec<NoteSummary>> {
-        let words: Vec<String> = query
-            .split_whitespace()
-            .map(|w| format!("%{}%", w.replace(['%', '_', '\\'], "")))
-            .collect();
-        if words.is_empty() {
+        let Some(words) = crate::search::Words::of(query) else {
             return self.notes(None);
-        }
-        let filter = vec!["body LIKE ?"; words.len()].join(" AND ");
+        };
         let inner = self.lock();
-        let mut stmt = inner.db.prepare(&format!(
-            "SELECT id, folder_id, title, preview, pinned, updated_at FROM note
-             WHERE {filter} ORDER BY pinned DESC, updated_at DESC, id"
-        ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(&words), note_summary)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut stmt = inner.db.prepare_cached(
+            "SELECT id, folder_id, title, preview, pinned, updated_at, body FROM note
+             ORDER BY pinned DESC, updated_at DESC, id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            if words.match_all(row.get_ref(6)?.as_str().unwrap_or_default()) {
+                found.push(note_summary(row)?);
+            }
+        }
+        Ok(found)
     }
 
     /// The markdown body (per-line task links of an earlier version taken out; see
