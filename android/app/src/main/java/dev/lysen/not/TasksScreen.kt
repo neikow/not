@@ -1201,8 +1201,8 @@ private fun ShareDialog(list: TaskView, state: UiState, viewModel: TasksViewMode
 }
 
 /**
- * Quiet unless something needs attention: nothing while synced or unpaired, an icon while offline
- * or signed out, and one for syncs that take a while. Tapping opens Settings.
+ * Quiet unless there's something to say: nothing while synced or unpaired, an icon while offline,
+ * and one for syncs that take a while. Tapping opens Settings.
  */
 @Composable
 private fun SyncStatus(state: SyncState?, onClick: () -> Unit) {
@@ -1216,9 +1216,9 @@ private fun SyncStatus(state: SyncState?, onClick: () -> Unit) {
     }
     val (icon, label, tint) = when (state) {
         is SyncState.Offline -> Triple(R.drawable.ic_cloud_off, "Offline", Not.colors.inkMuted)
-        SyncState.Unauthorized -> Triple(R.drawable.ic_error, "Signed out of sync", Not.colors.danger)
         SyncState.Syncing -> if (slow) Triple(R.drawable.ic_sync, "Syncing", Not.colors.inkMuted) else return
-        null, SyncState.Synced -> return
+        // Signed out: the gear beside it says so, on every tab.
+        null, SyncState.Synced, SyncState.Unauthorized -> return
     }
     IconButton(icon, label, onClick, tint = tint)
 }
