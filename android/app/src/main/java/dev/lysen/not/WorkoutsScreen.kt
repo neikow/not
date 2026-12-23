@@ -1,5 +1,20 @@
 package dev.lysen.not
 
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.ui.focus.FocusDirection
+import dev.lysen.not.core.stepWeight
+import dev.lysen.not.core.setLine
+import dev.lysen.not.core.NextSet
 import dev.lysen.not.ui.swipeActions
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -757,11 +772,16 @@ private fun ExerciseCard(
     var pendingMenu by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     val setsFocus = remember { FocusRequester() }
+    val typing by viewModel.typesSets.collectAsStateWithLifecycle()
+    val next = remember(exercise) { viewModel.nextSet(exercise) }
+    // Entering a new set by its numbers.
+    var adding by rememberSaveable(exercise.id) { mutableStateOf(false) }
+    val byNumbers = !typing && next != null
 
     LaunchedEffect(exercise.name) { if (!nameFocused) name = exercise.name }
     LaunchedEffect(focusSets) {
         if (focusSets) {
-            setsFocus.requestFocus()
+            if (byNumbers) adding = true else setsFocus.requestFocus()
             onFocused()
         }
     }
@@ -872,7 +892,15 @@ private fun ExerciseCard(
                 }
                 return@forEachIndexed
             }
-            if (editing == row) {
+            if (editing == row && byNumbers && line.parsed && line.reps.size == 1) {
+                val set = NextSet(line.weight, line.unit.ifEmpty { next.unit }, line.reps.single())
+                SetPad(set, "Save", onType = { viewModel.typeSets(true) }, onClose = { editing = null }) { weight, unit, reps ->
+                    editing = null
+                    if (NextSet(weight, unit, reps) != set) {
+                        viewModel.setSets(exercise, exercise.lines.map { it.raw }.toMutableList().also { it[i] = setLine(line.raw, weight, unit, reps) })
+                    }
+                }
+            } else if (editing == row) {
                 LineEditor(
                     line.raw,
                     onDone = { text ->
@@ -935,6 +963,24 @@ private fun ExerciseCard(
 
         // Done: no more sets to log, unless it's reopened.
         if (exercise.done) return@Column
+        if (byNumbers) {
+            if (adding) {
+                // Stays open for the next set, on the same numbers.
+                SetPad(next, "Log set", onType = { viewModel.typeSets(true) }, onClose = { adding = false }) { weight, unit, reps ->
+                    viewModel.addSets(exercise, setLine("", weight, unit, reps))
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().pressable({ adding = true }, pressedScale = 0.97f).heightIn(min = 44.dp).padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(R.drawable.ic_add, null, tint = colors.accentInk, size = 18.dp)
+                    Text("Add set", style = Not.type.body, color = colors.accentInk)
+                }
+            }
+            return@Column
+        }
         val preview = draft.takeIf { it.isNotBlank() }?.let { parseSets(it).firstOrNull() }
         Field(
             draft,
@@ -951,6 +997,11 @@ private fun ExerciseCard(
                         color = if (preview.parsed) colors.accentInk else colors.inkFaint,
                         maxLines = 1,
                     )
+                } else if (next != null) {
+                    IconButton(R.drawable.ic_dialpad, "Enter numbers instead", {
+                        viewModel.typeSets(false)
+                        adding = true
+                    }, tint = colors.inkMuted)
                 }
             },
             onDone = {
@@ -1051,6 +1102,138 @@ private fun SetCheck(done: Boolean, label: String, onToggle: () -> Unit) {
             if (done) Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = 16.dp)
             else Text(label, style = Not.type.tiny, color = colors.inkMuted)
         }
+    }
+}
+
+/**
+ * One set by its numbers, starting from [start]: − and + within thumb's reach, or a number pad by
+ * tapping the number. Tapping kg makes it lb, and back.
+ */
+@Composable
+private fun SetPad(start: NextSet, action: String, onType: () -> Unit, onClose: () -> Unit, onDone: (weight: Double?, unit: String, reps: UInt) -> Unit) {
+    val colors = Not.colors
+    val focus = LocalFocusManager.current
+    var weight by remember(start) { mutableStateOf(start.weight) }
+    var unit by remember(start) { mutableStateOf(start.unit) }
+    var reps by remember(start) { mutableStateOf(start.reps) }
+    // Opened near the bottom, it would hide behind the Rest pill.
+    val intoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) { intoView.bringIntoView() }
+    fun done() {
+        focus.clearFocus()
+        onDone(weight, unit, reps)
+    }
+    Column(
+        Modifier
+            .bringIntoViewRequester(intoView)
+            .padding(end = 6.dp)
+            .fillMaxWidth()
+            .clay(colors.clay.well, RoundedCornerShape(20.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        NumberRow(
+            shown = weight?.let(::formatWeight) ?: "Bodyweight",
+            label = "Weight",
+            decimal = true,
+            onNumber = { n -> weight = n.takeIf { it > 0 } },
+            canStepDown = weight != null,
+            onStep = { up -> weight = stepWeight(weight, unit, up) },
+            onImeDone = { focus.moveFocus(FocusDirection.Down) },
+        ) {
+            if (weight != null) {
+                val other = if (unit == "lb") "kg" else "lb"
+                Text(unit, style = Not.type.body, color = colors.inkMuted, modifier = Modifier.pressable({ unit = other }, onClickLabel = "Change to $other").padding(6.dp))
+            }
+        }
+        NumberRow(
+            shown = reps.toString(),
+            label = "Reps",
+            decimal = false,
+            onNumber = { n -> reps = n.toInt().coerceIn(1, 999).toUInt() },
+            canStepDown = reps > 1u,
+            onStep = { up -> reps = if (up) reps + 1u else (reps - 1u).coerceAtLeast(1u) },
+            onImeDone = ::done,
+        ) {
+            Text(if (reps == 1u) "rep" else "reps", style = Not.type.body, color = colors.inkMuted, modifier = Modifier.padding(6.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(R.drawable.ic_keyboard, "Type it instead", onType, tint = colors.inkMuted)
+            IconButton(R.drawable.ic_close, "Close", onClose, tint = colors.inkMuted)
+            Spacer(Modifier.weight(1f))
+            Button(action, ::done, icon = R.drawable.ic_check)
+        }
+    }
+}
+
+/** − number + : the number opens the number pad, empty, and keeps what it was if nothing is typed. */
+@Composable
+private fun NumberRow(
+    shown: String,
+    label: String,
+    decimal: Boolean,
+    onNumber: (Double) -> Unit,
+    canStepDown: Boolean,
+    onStep: (up: Boolean) -> Unit,
+    onImeDone: () -> Unit,
+    unit: @Composable RowScope.() -> Unit,
+) {
+    val colors = Not.colors
+    val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    fun step(up: Boolean) {
+        focusManager.clearFocus()
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        onStep(up)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StepButton(R.drawable.ic_remove, "Less ${label.lowercase()}", canStepDown) { step(false) }
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                if (focused) typed else shown,
+                { text ->
+                    typed = text.filter { it.isDigit() || decimal && it in ".," }.take(6)
+                    typed.replace(',', '.').toDoubleOrNull()?.let(onNumber)
+                },
+                singleLine = true,
+                textStyle = Not.type.title.merge(color = colors.ink, textAlign = TextAlign.Center),
+                cursorBrush = SolidColor(colors.accentInk),
+                keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number, imeAction = if (decimal) ImeAction.Next else ImeAction.Done),
+                keyboardActions = KeyboardActions(onAny = { onImeDone() }),
+                modifier = Modifier
+                    .width(IntrinsicSize.Min)
+                    .widthIn(min = 44.dp)
+                    .semantics { contentDescription = label }
+                    .onFocusChanged {
+                        if (it.isFocused && !focused) typed = ""
+                        focused = it.isFocused
+                    },
+                decorationBox = { inner ->
+                    Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+                        if (focused && typed.isEmpty()) Text(shown, style = Not.type.title, color = colors.inkFaint, maxLines = 1)
+                        inner()
+                    }
+                },
+            )
+            unit()
+        }
+        StepButton(R.drawable.ic_add, "More ${label.lowercase()}", true) { step(true) }
+    }
+}
+
+@Composable
+private fun StepButton(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = Not.colors
+    Box(
+        Modifier
+            .size(48.dp)
+            .pressable({ if (enabled) onClick() }, pressedScale = 0.88f, onClickLabel = label)
+            .clay(colors.clay.raised, CircleShape, ButtonDepth),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = if (enabled) colors.ink else colors.inkFaint, size = 22.dp)
     }
 }
 

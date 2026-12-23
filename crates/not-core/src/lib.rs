@@ -50,5 +50,6 @@ pub use trash::{TRASH_DAYS, TrashItem, TrashKind};
 pub use views::{TagInfo, View};
 pub use workout_pins::{MAX_PINS, WorkoutPin};
 pub use workouts::{
-    DONE_MARK, ExerciseLog, SetLine, Workout, WorkoutExercise, WorkoutSummary, expand_sets, parse_sets,
+    DONE_MARK, ExerciseLog, NextSet, SetLine, Workout, WorkoutExercise, WorkoutSummary, expand_sets,
+    parse_sets, set_line, step_weight,
 };

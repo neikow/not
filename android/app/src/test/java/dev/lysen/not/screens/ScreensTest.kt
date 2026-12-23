@@ -1,5 +1,6 @@
 package dev.lysen.not.screens
 
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.swipeUp
@@ -977,6 +978,47 @@ class ScreensTest {
         compose.waitUntil(5_000) { app.store.workout(id).exercises.single().lines.size == 3 }
         assertTrue(app.store.workout(id).exercises.single().lines.none { it.done })
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Copy").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aSetIsLoggedAndCorrectedByItsNumbers() {
+        val id = openRowDoneTwiceBefore()
+        fun sets() = app.store.workout(id).exercises.single().sets
+        fun tap(label: String) = compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+        compose.onNodeWithText("Add set").performScrollTo().performClick()
+        // Last time's first set, one kilo and two reps up, then the same again.
+        tap("More weight")
+        tap("More reps")
+        tap("More reps")
+        compose.onNodeWithText("Log set").performScrollTo().performClick()
+        compose.waitUntil(5_000) { sets() == "✓ 27kg x 12" }
+        compose.onNodeWithText("Log set").performScrollTo().performClick()
+        compose.waitUntil(5_000) { sets() == "✓ 27kg x 12\n✓ 27kg x 12" }
+
+        // The number pad: what's typed replaces the number.
+        compose.onNodeWithContentDescription("Weight").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Weight").performTextInput("22,5")
+        compose.onNodeWithText("Log set").performScrollTo().performClick()
+        compose.waitUntil(5_000) { sets().endsWith("\n✓ 22.5kg x 12") }
+        tap("Close")
+
+        // Editing keeps the tick.
+        compose.onNodeWithText("22.5 kg").performScrollTo().performClick()
+        tap("Less reps")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.waitUntil(5_000) { sets().endsWith("\n✓ 22.5kg x 11") }
+
+        // Shorthand stays for those who like it, and is remembered.
+        compose.onNodeWithText("Add set").performScrollTo().performClick()
+        tap("Type it instead")
+        assertTrue(app.screenMemory.typesSets)
+        compose.onNode(hasSetTextAction() and hasText("Add set, e.g.", substring = true)).performScrollTo().performTextInput("20kg x 5 x 2")
+        compose.onNode(hasSetTextAction() and hasText("20kg x 5 x 2")).performImeAction()
+        compose.waitUntil(5_000) { sets().endsWith("✓ 20kg x 5\n✓ 20kg x 5") }
+        tap("Enter numbers instead")
+        assertTrue(!app.screenMemory.typesSets)
+        compose.onNodeWithText("Log set").assertExists()
     }
 
     @Test
