@@ -29,12 +29,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 
 /** Settings → Sync → Add an AI agent, against a stand-in for the sync server. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = TestApp::class)
+@Config(sdk = [35], application = TestApp::class, qualifiers = "w411dp-h891dp")
+// Runs first: started without native graphics, the process fails gestures in later classes.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AddAgentTest {
     @get:Rule val compose = createComposeRule()
 
@@ -45,6 +48,8 @@ class AddAgentTest {
     @Volatile private var asked = ""
 
     @After fun stop() {
+        // Else the store goes on syncing behind the tests that follow.
+        runBlocking { app.store.unpair() }
         server.stop(0)
         threads.shutdownNow()
     }
