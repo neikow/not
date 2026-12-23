@@ -689,6 +689,8 @@ private struct TodayTimedRow: View {
                     TimedSwitchButton(rule: rule, live: live, size: .small) { model.switchHabit(habit.id, on: !live.on) }
                 }
                 .padding(.vertical, 2)
+                // Else the line below starts at the button's label; from the title on, like other rows.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 23 }
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { model.openHabit(habit.id) }
                 .contextMenu {

@@ -70,14 +70,6 @@ private struct WorkoutList: View {
 
     var body: some View {
         List(selection: $model.selectedWorkoutID) {
-            if !model.weekMuscles.isEmpty, model.pageSearch.isEmpty {
-                Section("Sets this week") {
-                    Text(model.weekMuscles.prefix(8).map { "\($0.muscle) \($0.sets)" }.joined(separator: " · "))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .selectionDisabled()
-                }
-            }
             ForEach(found, id: \.id) { w in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline) {
@@ -98,6 +90,10 @@ private struct WorkoutList: View {
             }
         }
         .listStyle(.inset)
+        // A block of its own, not a row: it isn't a workout to open.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !model.weekMuscles.isEmpty, model.pageSearch.isEmpty { WeekSets(muscles: model.weekMuscles) }
+        }
         .animation(.snappy, value: found.map(\.id))
         .overlay {
             if found.isEmpty, !model.workouts.isEmpty { ContentUnavailableView.search(text: model.pageSearch) }
@@ -110,6 +106,25 @@ private struct WorkoutList: View {
             }
         }
         .onDeleteCommand { if let id = model.selectedWorkoutID { model.deleteWorkout(id) } }
+    }
+}
+
+/// This week's sets per muscle, above the workouts.
+private struct WeekSets: View {
+    let muscles: [MuscleSets]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Sets this week").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(muscles.prefix(8).map { "\($0.muscle)\u{00A0}\($0.sets)" }.joined(separator: " · ")).font(.callout)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.background)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -352,7 +367,7 @@ private struct ExerciseCard: View {
             Image(systemName: "plus")
                 .foregroundStyle(.secondary)
                 .imageScale(.small)
-            TextField("Sets", text: $draft, prompt: Text(exercise.previous?.lines.last { $0.parsed }?.raw ?? "24kg x 10 x 3"))
+            TextField("Sets", text: $draft, prompt: Text("Add set, e.g. \(exercise.previous?.lines.last { $0.parsed }?.raw ?? "24kg x 10 x 3")"))
                 .textFieldStyle(.plain)
                 .focused(focus, equals: .sets(exercise.id))
                 .onSubmit(addLine)
