@@ -40,65 +40,184 @@ struct TaskMeta: View {
     }
 }
 
-/// Makes or edits a smart list: a name and a filter, checked as it's typed.
+/// Makes or edits a smart list by choosing what it shows: tags (any of them), one date, and a few
+/// switches. The name follows the choices until one is typed. A filter can also be typed, which is
+/// how one that the choices can't say opens.
 struct ViewEditor: View {
     let model: AppModel
     let draft: ViewDraft
-    @State private var title = ""
-    @State private var query = ""
+    @State private var title: String
+    @State private var query: String
+    @State private var typing: Bool
+    /// Create was pressed with nothing to show yet: the line under the name says what's missing.
+    @State private var missing = false
+    @State private var allTags = false
     @Environment(\.dismiss) private var dismiss
 
-    private var problem: String? { query.isEmpty ? nil : model.checkQuery(query) }
-    private var ready: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && !query.isEmpty && problem == nil }
+    init(model: AppModel, draft: ViewDraft) {
+        self.model = model
+        self.draft = draft
+        _title = State(initialValue: draft.title)
+        _query = State(initialValue: draft.query)
+        _typing = State(initialValue: picksFromQuery(query: draft.query) == nil)
+    }
+
+    private var blank: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var problem: String? { blank ? nil : model.checkQuery(query) }
+    private var picks: FilterPicks? { picksFromQuery(query: query) }
+
+    private var suggested: String {
+        let name = picks.map { picksTitle(picks: $0) } ?? ""
+        return name.isEmpty ? query.trimmingCharacters(in: .whitespaces) : name
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(draft.id == nil ? "New Smart List" : "Edit Smart List").font(.headline)
-            TextField("Name", text: $title, prompt: Text("Work, Errands, This week…"))
-            TextField("Filter", text: $query, prompt: Text("#work !1, #home or #errands, week…"))
-                .font(.body.monospaced())
+            TextField("Name", text: $title, prompt: Text(suggested.isEmpty ? "Name" : suggested))
                 .onSubmit(save)
-            Text(problem ?? (query.isEmpty ? "Words match together; “or” joins alternatives; “-” leaves out." : "\(model.countQuery(query)) tasks now"))
-                .font(.caption)
-                .foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(model.tags.prefix(10), id: \.name) { tag in
-                        Button("#" + tag.name) { add("#" + tag.name) }
-                    }
-                    ForEach([("Today", "today"), ("This week", "week"), ("Overdue", "overdue"), ("Deadline", "deadline"),
-                             ("High", "!1"), ("No date", "nodate"), ("Someday", "someday"), ("Untagged", "untagged"), ("Done", "done"), ("or", "or")], id: \.1) { label, term in
-                        Button(label) { add(term) }
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            if typing {
+                TextField("Filter", text: $query, prompt: Text("#work !1, #home or #errands, week…"))
+                    .font(.body.monospaced())
+                    .onSubmit(save)
             }
+            Text(status)
+                .font(.caption)
+                .foregroundStyle(missing || problem != nil ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            if !typing, let picks { groups(picks) }
             HStack {
+                // Back to the choices only when they can say what's typed.
+                if !typing || picks != nil {
+                    Button(typing ? "Pick from choices" : "Type a filter instead") { typing.toggle() }
+                        .buttonStyle(.link)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(draft.id == nil ? "Create" : "Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!ready)
             }
         }
         .padding(20)
-        .frame(width: 460)
-        .onAppear {
-            title = draft.title
-            query = draft.query
+        .frame(width: 480)
+        .onChange(of: query) { missing = false }
+    }
+
+    private var status: String {
+        if let problem { return problem }
+        if blank {
+            if missing { return typing ? "Type a filter first" : "Pick at least one below first" }
+            return typing ? "Tasks matching every word show. “or” joins alternatives, “-” leaves out." : "Pick what it shows"
+        }
+        let count = model.countQuery(query)
+        return count == 1 ? "1 task now" : "\(count) tasks now"
+    }
+
+    @ViewBuilder private func groups(_ picks: FilterPicks) -> some View {
+        // Those picked come along, even far down the list or no longer on any task.
+        let names = model.tags.map(\.name)
+        let first = allTags || names.count <= 13 ? names : Array(names.prefix(12))
+        let shown = first + picks.tags.filter { !first.contains($0) }
+        group("Tags", hint: "any of") {
+            ForEach(shown, id: \.self) { tag in
+                pick("#" + tag, picks.tags.contains(tag)) { p in
+                    if p.tags.contains(tag) { p.tags.removeAll { $0 == tag } } else { p.tags.append(tag) }
+                    p.untagged = false
+                }
+            }
+            if first.count < names.count {
+                Button("All \(names.count) tags") { allTags = true }.buttonStyle(.link)
+            }
+            pick("No tag", picks.untagged) { p in
+                p.untagged.toggle()
+                p.tags = []
+            }
+        }
+        group("When", hint: "one") {
+            ForEach([("Today", FilterWhen.today), ("This week", .week), ("Overdue", .overdue), ("Upcoming", .upcoming),
+                     ("No date", .noDate), ("Someday", .someday)], id: \.0) { label, when in
+                pick(label, picks.when == when) { $0.when = $0.when == when ? nil : when }
+            }
+        }
+        group("Only") {
+            pick("High priority", picks.highPriority) { $0.highPriority.toggle() }
+            pick("Has a deadline", picks.deadline) { $0.deadline.toggle() }
+            pick("Repeating", picks.repeating) { $0.repeating.toggle() }
+            pick("Completed", picks.done) { $0.done.toggle() }
         }
     }
 
-    private func add(_ term: String) {
-        query = (query.trimmingCharacters(in: .whitespaces) + " " + term).trimmingCharacters(in: .whitespaces)
+    private func group(_ label: String, hint: String? = nil, @ViewBuilder _ choices: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text(label).foregroundStyle(.secondary)
+                if let hint { Text(hint).foregroundStyle(.tertiary) }
+            }
+            .font(.callout.weight(.medium))
+            Flow(spacing: 6) { choices() }
+        }
+    }
+
+    private func pick(_ label: String, _ on: Bool, _ change: @escaping (inout FilterPicks) -> Void) -> some View {
+        Button {
+            guard var picks else { return }
+            change(&picks)
+            query = picksQuery(picks: picks)
+        } label: {
+            Text(label)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func save() {
-        guard ready else { return }
-        if let id = draft.id { model.updateList(id, title: title, query: query) } else { model.addList(title, query: query) }
+        guard !blank, problem == nil else {
+            missing = true
+            return
+        }
+        let typed = title.trimmingCharacters(in: .whitespaces)
+        let name = typed.isEmpty ? suggested : typed
+        if let id = draft.id { model.updateList(id, title: name, query: query) } else { model.addList(name, query: query) }
         dismiss()
+    }
+}
+
+/// Lays its views out in lines, like words.
+struct Flow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let spots = place(subviews, width: width)
+        let right = zip(spots, subviews).map { $0.x + $1.sizeThatFits(.unspecified).width }.max() ?? 0
+        let bottom = zip(spots, subviews).map { $0.y + $1.sizeThatFits(.unspecified).height }.max() ?? 0
+        return CGSize(width: width.isFinite ? width : right, height: bottom)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        for (spot, view) in zip(place(subviews, width: bounds.width), subviews) {
+            view.place(at: CGPoint(x: bounds.minX + spot.x, y: bounds.minY + spot.y), proposal: .unspecified)
+        }
+    }
+
+    private func place(_ subviews: Subviews, width: CGFloat) -> [CGPoint] {
+        var at = CGPoint.zero
+        var line: CGFloat = 0
+        return subviews.map { view in
+            let size = view.sizeThatFits(.unspecified)
+            if at.x > 0, at.x + size.width > width {
+                at = CGPoint(x: 0, y: at.y + line + spacing)
+                line = 0
+            }
+            defer { at.x += size.width + spacing }
+            line = max(line, size.height)
+            return at
+        }
     }
 }
 
