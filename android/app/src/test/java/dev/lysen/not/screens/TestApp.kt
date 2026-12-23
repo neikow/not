@@ -1,5 +1,8 @@
 package dev.lysen.not.screens
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.lifecycle.ViewModelProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.lysen.not.NotApp
@@ -31,3 +34,7 @@ class TestApp : NotApp() {
         super.onTerminate()
     }
 }
+
+/** What a tap does, as screen readers say it, for things whose text is something else (the list's title). */
+fun hasClickLabel(label: String) =
+    SemanticsMatcher("click label is '$label'") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }

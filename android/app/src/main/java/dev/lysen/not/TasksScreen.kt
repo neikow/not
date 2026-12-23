@@ -160,7 +160,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             title = title,
             state = listState,
             onTitleClick = { showsLists = true },
-            titleAccessory = { Icon(R.drawable.ic_expand_more, "Switch list", tint = Not.colors.inkFaint, size = 28.dp) },
+            onTitleClickLabel = "Switch list",
             actions = {
                 if (offersOnTop && offersProcess) Button("Process", { processing = true }, kind = ButtonKind.Quiet, icon = R.drawable.ic_play)
                 if (offersOnTop && offersEarlier) Button("Move ${state.earlier.size} to today", { viewModel.moveToToday(state.earlier) }, kind = ButtonKind.Quiet, icon = R.drawable.ic_history)
@@ -182,12 +182,11 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             // Swiping the title bar or an empty spot steps through Inbox, Today, Upcoming… and the smart
             // lists, in the order the sheet shows them, round and round.
             onSwipe = { forward ->
-                neighbour(state, forward)?.let { (id, _) ->
+                neighbour(state, forward)?.let { id ->
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     viewModel.select(id)
                 }
             },
-            next = neighbour(state, forward = true)?.second,
             // Holding the title goes home: Today.
             onTitleLongClick = {
                 if (state.selectedViewId != TODAY_ID) {
@@ -463,11 +462,11 @@ internal fun placement(rows: List<Pair<String, Int>>, id: String, depth: Int): P
 }
 
 /**
- * The id and title of the view before or after the shown one, in the lists sheet's order, going
+ * The id of the view before or after the shown one, in the lists sheet's order, going
  * round from the last to the first. From a tag, forward starts at the first view, back at the last.
  */
-private fun neighbour(state: UiState, forward: Boolean): Pair<String, String>? =
-    neighbourIn(state.views.map { it.id to it.title }, state.selectedViewId, forward)
+private fun neighbour(state: UiState, forward: Boolean): String? =
+    neighbourIn(state.views.map { it.id to it.title }, state.selectedViewId, forward)?.first
 
 internal fun <T> neighbourIn(views: List<Pair<String, T>>, selected: String, forward: Boolean): Pair<String, T>? {
     if (views.isEmpty()) return null
@@ -1005,8 +1004,8 @@ internal fun ListRow(
             title,
             style = if (selected) Not.type.bodyStrong else Not.type.body,
             color = if (accent) colors.accentInk else colors.ink,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
         )
         if (count > 0) Text(count.toString(), style = Not.type.label, color = colors.inkFaint)
         menu?.invoke()

@@ -46,6 +46,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -93,6 +96,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 
 /** Room the floating tab bar takes at the bottom (0 where it's hidden); lists pad by it. */
@@ -116,9 +120,8 @@ private val CollapseDistance = 64.dp
  * A screen whose big title sits in the top bar beside its buttons and stays put, one size, while
  * the content scrolls under it and fades out as it passes. [header] goes under the title
  * (subtitles, chips) and scrolls with the content. With [onSwipe], sideways drags on the top bar or on
- * any part of the content that doesn't swipe itself step through whatever the title names, and [next]
- * shows beside the title what forward leads to, and [position] dots under it where the title sits
- * among its pages. [onTitleLongClick] is for a shortcut, like going home.
+ * any part of the content that doesn't swipe itself step through whatever the title names, and
+ * [position] dots under the title where it sits among its pages. [onTitleLongClick] is for a shortcut, like going home.
  */
 @Composable
 fun LargeTitleScreen(
@@ -126,14 +129,13 @@ fun LargeTitleScreen(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     onTitleClick: (() -> Unit)? = null,
-    titleAccessory: (@Composable () -> Unit)? = null,
+    onTitleClickLabel: String? = null,
     navigation: (@Composable RowScope.() -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     bottomPadding: Dp = LocalBottomBarHeight.current,
     pull: PullAction? = null,
     onSwipe: ((forward: Boolean) -> Unit)? = null,
-    next: String? = null,
     onTitleLongClick: (() -> Unit)? = null,
     onTitleLongClickLabel: String? = null,
     position: PagePosition? = null,
@@ -207,25 +209,24 @@ fun LargeTitleScreen(
                         translationX = drag.value * 0.3f
                     },
             ) {
-                Row(
-                    Modifier.then(
-                        if (onTitleClick != null) Modifier.pressable(onTitleClick, pressedScale = 0.98f, onLongClick = onTitleLongClick, onLongClickLabel = onTitleLongClickLabel)
-                        else Modifier,
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedContent(
-                        title,
-                        transitionSpec = {
-                            val side = if (forward) 1 else -1
-                            (slideInHorizontally { it / 4 * side } + fadeIn()) togetherWith
-                                (slideOutHorizontally { -it / 4 * side } + fadeOut()) using SizeTransform(clip = false)
-                        },
-                        label = "title",
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) { Text(it, style = Not.type.display, maxLines = 1) }
-                    titleAccessory?.let { Box(Modifier.padding(start = 6.dp)) { it() } }
-                    if (next != null) NextPeek(next) { drag.value }
+                BoxWithConstraints {
+                    val room = maxWidth
+                    Box(
+                        Modifier.then(
+                            if (onTitleClick != null) Modifier.pressable(onTitleClick, pressedScale = 0.98f, onClickLabel = onTitleClickLabel, onLongClick = onTitleLongClick, onLongClickLabel = onTitleLongClickLabel)
+                            else Modifier,
+                        ),
+                    ) {
+                        AnimatedContent(
+                            title,
+                            transitionSpec = {
+                                val side = if (forward) 1 else -1
+                                (slideInHorizontally { it / 4 * side } + fadeIn()) togetherWith
+                                    (slideOutHorizontally { -it / 4 * side } + fadeOut()) using SizeTransform(clip = false)
+                            },
+                            label = "title",
+                        ) { TitleText(it, room) }
+                    }
                 }
                 // Drawn over the bar's bottom edge, so showing or hiding them moves nothing.
                 if (position != null) {
@@ -245,6 +246,30 @@ fun LargeTitleScreen(
         }
         if (pull != null) PullHint(pull, pulling, Modifier.align(Alignment.TopCenter).padding(top = barBottom + 4.dp))
     }
+}
+
+/** A title's sizes, biggest first, and the lines each may take. */
+private val TitleSizes = listOf(34 to 1, 30 to 1, 26 to 1, 22 to 1, 20 to 2, 17 to 2, 14 to 2)
+
+/** A screen's title, whole: smaller when [room] is short for it, then on two lines, still inside the top bar. */
+@Composable
+private fun TitleText(title: String, room: Dp) {
+    val display = Not.type.display
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val (style, lines) = remember(title, room, density, display, measurer) {
+        val width = with(density) { room.roundToPx() }.coerceAtLeast(0)
+        val height = with(density) { TopBarHeight.roundToPx() }
+        val options = TitleSizes.map { (size, lines) ->
+            // One line keeps the display style's line height, so the title sits still between lists.
+            (if (lines == 1) display.copy(fontSize = size.sp) else display.copy(fontSize = size.sp, lineHeight = (size * 1.15f).sp)) to lines
+        }
+        options.firstOrNull { (style, lines) ->
+            val text = measurer.measure(title, style, constraints = Constraints(maxWidth = width))
+            text.lineCount <= lines && (lines == 1 || text.size.height <= height)
+        } ?: options.last()
+    }
+    Text(title, style = style, maxLines = lines)
 }
 
 /** Where the shown page sits among [count] of them, for [PageDots]. */
@@ -289,38 +314,6 @@ private fun SettingsButton(attention: String?, onClick: () -> Unit) {
             Box(Modifier.align(Alignment.TopEnd).offset(x = (-8).dp, y = 8.dp).size(10.dp).clip(CircleShape).background(colors.danger))
         }
     }
-}
-
-/**
- * What a forward swipe shows, faint beside the title and fading out at its end; it brightens as
- * the finger drags toward it, moving with the title so it never runs into the caret.
- */
-@Composable
-private fun NextPeek(next: String, drag: () -> Float) {
-    val colors = Not.colors
-    val threshold = with(LocalDensity.current) { SwipeThreshold.toPx() }
-    Text(
-        next,
-        style = Not.type.heading,
-        color = colors.inkFaint,
-        maxLines = 1,
-        modifier = Modifier
-            .padding(start = 14.dp)
-            .widthIn(max = 128.dp)
-            .graphicsLayer {
-                val toward = (-drag() / threshold).coerceIn(0f, 1f)
-                alpha = 0.75f + 0.25f * toward
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .drawWithContent {
-                drawContent()
-                // Fades out over its last quarter, so a cut-off name reads as more to come.
-                drawRect(
-                    Brush.horizontalGradient(0.7f to Color.Black, 1f to Color.Transparent),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
-    )
 }
 
 /**
