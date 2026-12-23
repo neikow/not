@@ -1,5 +1,9 @@
 package dev.lysen.not.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
@@ -333,6 +337,9 @@ fun Field(
     onDone: () -> Unit = {},
     placeholderColor: Color? = null,
     onBackspaceWhenEmpty: (() -> Unit)? = null,
+    keyboard: KeyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    /** How many lines a long placeholder may wrap to in a one-line field; it keeps them while typing. */
+    placeholderLines: Int = 1,
 ) {
     val colors = Not.colors
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -348,7 +355,7 @@ fun Field(
         minLines = minLines,
         textStyle = style.merge(color = colors.ink),
         cursorBrush = SolidColor(colors.accentInk),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
+        keyboardOptions = keyboard.copy(imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { onDone() }),
         modifier = modifier.then(
             if (onBackspaceWhenEmpty == null) Modifier
