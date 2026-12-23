@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.requiredSize
@@ -74,6 +75,7 @@ private enum class SettingsPage(val title: String, val icon: Int, val parent: Se
     Reminders("Reminders", R.drawable.ic_schedule),
     Widgets("Widgets", R.drawable.ic_add_task),
     Workouts("Workouts", R.drawable.ic_fitness),
+    Gestures("Gestures", R.drawable.ic_swipe),
     Trash("Trash", R.drawable.ic_delete),
     Backup("Import & export", R.drawable.ic_copy),
     Support("Support not", R.drawable.ic_favorite),
@@ -83,7 +85,7 @@ private enum class SettingsPage(val title: String, val icon: Int, val parent: Se
 
 /** The list, in cards: how the app behaves, your data, the app itself. Sync has a card of its own. */
 private val PageGroups = listOf(
-    listOf(SettingsPage.Reminders, SettingsPage.Widgets, SettingsPage.Workouts),
+    listOf(SettingsPage.Reminders, SettingsPage.Widgets, SettingsPage.Workouts, SettingsPage.Gestures),
     listOf(SettingsPage.Trash, SettingsPage.Backup),
     listOfNotNull(SettingsPage.Support.takeIf { Links.support.isNotEmpty() }, SettingsPage.About),
 )
@@ -139,6 +141,7 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
                     SettingsPage.Backup -> item(key = "backup") { BackupPage(toasts) }
                     SettingsPage.Widgets -> item(key = "widgets") { WidgetsPage() }
                     SettingsPage.Workouts -> item(key = "workouts") { WorkoutsPage(workouts) }
+                    SettingsPage.Gestures -> item(key = "gestures") { GesturesPage() }
                     SettingsPage.Support -> item(key = "support") { SupportPage() }
                     SettingsPage.About -> item(key = "about") { AboutPage(onLicenses = { page = SettingsPage.Licenses }) }
                     SettingsPage.Licenses -> licensesPage()
@@ -223,6 +226,50 @@ private fun WidgetsPage() {
     if (Shortcuts.canRequestTile) {
         Section("Add to Quick Settings", padded = false) {
             SettingRow("New task", R.drawable.ic_add_task, end = RowEnd.Add) { Shortcuts.requestTile(context) }
+        }
+    }
+}
+
+/** Every shortcut by touch. All but dragging only speed up something a button does too (ADR 0033). */
+@Composable
+private fun GesturesPage() {
+    GestureGroup(
+        "Rows",
+        "Swipe right" to "Does it: completes a task, checks in a habit, repeats a workout",
+        "Swipe left" to "Deletes a task or a workout. Undo brings it back",
+        "Hold" to "More to do with it: tomorrow, tags, move, pin, delete",
+        "Hold, then drag" to "Reorders. Drag a task sideways to put it under the one above, or back out",
+    )
+    GestureGroup(
+        "Lists and titles",
+        "Swipe the title sideways" to "Next or previous task list",
+        "Hold the title" to "Back to Today",
+        "Pull down" to "Opens your lists, or the search in Notes",
+        "Hold a folder" to "Rename or delete it",
+    )
+    GestureGroup(
+        "Tab bar",
+        "Tap a tab again" to "Tasks: your lists. Habits: the first one still to do. Notes: search. Workouts: today's",
+        "Hold a tab" to "Tasks: your lists. Notes: folders. Workouts: start one",
+        "Hold +" to "Tasks: a new list. Notes: a new folder. Workouts: repeat the last one",
+    )
+    GestureGroup(
+        "Inside",
+        "Hold a set" to "Copy, move, make it a warm-up, delete",
+        "Hold Start or Pause" to "It happened earlier",
+        "Hold a pin" to "Change its icon, or unpin it",
+    )
+}
+
+@Composable
+private fun GestureGroup(title: String, vararg gestures: Pair<String, String>) {
+    Section(title, padded = false) {
+        gestures.forEachIndexed { i, (gesture, does) ->
+            if (i > 0) RowDivider(16.dp)
+            Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(gesture, style = Not.type.body)
+                Text(does, style = Not.type.caption, color = Not.colors.inkMuted)
+            }
         }
     }
 }

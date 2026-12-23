@@ -300,7 +300,8 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
     val haptics = LocalHapticFeedback.current
     val habit = summary.habit
     val colors = Not.colors
-    // Right adds a check-in (until the day counts as done), left takes one back.
+    // Right adds a check-in, until the day counts as done. Left deletes in every list, so here it does
+    // nothing: the ring takes a check-in back, and − in the habit's sheet.
     SwipeRow(
         start = SwipeAction("Check in", R.drawable.ic_check, colors.accent, colors.onAccent) {
             if (summary.doneToday) return@SwipeAction
@@ -308,11 +309,7 @@ private fun HabitRow(summary: HabitSummary, day: LocalDate, viewModel: HabitsVie
             haptics.performHapticFeedback(if (completes) HapticFeedbackType.Confirm else HapticFeedbackType.ToggleOn)
             viewModel.log(habit.id, 1)
         },
-        end = SwipeAction("Take back a check-in", R.drawable.ic_remove, colors.track, colors.ink) {
-            if (summary.count == 0u) return@SwipeAction
-            haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
-            viewModel.log(habit.id, -1)
-        },
+        end = null,
         modifier = modifier,
     ) {
     Row(
