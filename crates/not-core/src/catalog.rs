@@ -38,6 +38,39 @@ pub struct CatalogExercise {
     pub author: String,
 }
 
+impl CatalogExercise {
+    /// Its name for someone reading `language` (`fr`, `en-GB`…): the French one in French if there
+    /// is one, else the English one.
+    fn local_name(&self, language: &str) -> &str {
+        let french = language
+            .split(['-', '_'])
+            .next()
+            .is_some_and(|l| l.eq_ignore_ascii_case("fr"));
+        self.name_fr
+            .as_deref()
+            .filter(|_| french)
+            .unwrap_or(&self.name_en)
+    }
+
+    /// The name to offer for what was `typed`: the one in `language`, unless only the other one
+    /// matches (accents and case ignored). With nothing typed, the one in `language`.
+    pub fn name(&self, typed: &str, language: &str) -> &str {
+        let typed = normalize(typed);
+        let local = self.local_name(language);
+        let mut names = [local].into_iter().chain(self.other_name(local, language));
+        names.find(|n| normalize(n).contains(&typed)).unwrap_or(local)
+    }
+
+    /// What else it's called, to show beside the name `shown`: the name in `language`, or the other
+    /// language's when that is the one shown. None when there is no other name.
+    pub fn other_name(&self, shown: &str, language: &str) -> Option<&str> {
+        [self.local_name(language), &self.name_en]
+            .into_iter()
+            .chain(self.name_fr.as_deref())
+            .find(|n| *n != shown)
+    }
+}
+
 /// Working sets that trained a muscle (as a primary muscle) over some days.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuscleSets {
@@ -213,6 +246,36 @@ mod tests {
         );
         assert_eq!(search("Bench Press", 1)[0].name_en, "Bench Press");
         assert!(search("", 5).is_empty());
+    }
+
+    #[test]
+    fn names_follow_the_language() {
+        let bench = search("developpe couche halteres", 5)
+            .into_iter()
+            .find(|e| e.name_fr.as_deref() == Some("Développé couché avec haltères"))
+            .unwrap();
+        let (en, fr) = (bench.name_en.as_str(), "Développé couché avec haltères");
+        assert_eq!(bench.name("", "en-US"), en);
+        assert_eq!(bench.name("", "de"), en);
+        assert_eq!(bench.name("", "fr-FR"), fr);
+        assert_eq!(bench.name("", "fr"), fr);
+        // What was typed decides when it's only in the other language.
+        assert_eq!(bench.name("developpe", "en"), fr);
+        assert_eq!(bench.name("bench", "fr"), en);
+        assert_eq!(bench.name("nothing like it", "en"), en);
+
+        assert_eq!(bench.other_name(en, "en"), Some(fr));
+        assert_eq!(bench.other_name(fr, "fr"), Some(en));
+        // Beside the user's own name for it: the one they can read.
+        assert_eq!(bench.other_name("Bench Haltères", "en"), Some(en));
+        assert_eq!(bench.other_name("Bench Haltères", "fr"), Some(fr));
+
+        let english_only = CatalogExercise {
+            name_fr: None,
+            ..bench.clone()
+        };
+        assert_eq!(english_only.name("", "fr"), en);
+        assert_eq!(english_only.other_name(en, "fr"), None);
     }
 
     #[test]

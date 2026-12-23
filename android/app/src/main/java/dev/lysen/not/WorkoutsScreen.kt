@@ -97,6 +97,9 @@ import dev.lysen.not.core.WorkoutExercise
 import dev.lysen.not.core.WorkoutSummary
 import dev.lysen.not.core.expandSets
 import dev.lysen.not.core.parseSets
+import dev.lysen.not.core.exerciseName
+import dev.lysen.not.core.exerciseOtherName
+import java.util.Locale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.navigationBars
@@ -718,14 +721,10 @@ private fun AddExercise(
     }
 }
 
-/** The catalogue name to insert: the one matching what was typed, else French, else English. */
-private fun catalogName(e: CatalogExercise, typed: String): String {
-    val q = typed.trim()
-    return listOfNotNull(e.nameFr, e.nameEn).firstOrNull { it.contains(q, ignoreCase = true) } ?: e.nameFr ?: e.nameEn
-}
+/** The catalogue name to insert, in the phone's language unless what was typed is in the other. */
+private fun catalogName(e: CatalogExercise, typed: String = ""): String = exerciseName(e, typed, Locale.getDefault().toLanguageTag())
 
-private fun otherName(e: CatalogExercise, shown: String): String? =
-    (if (shown == e.nameEn) e.nameFr else e.nameEn)?.takeIf { it != shown }
+private fun otherName(e: CatalogExercise, shown: String): String? = exerciseOtherName(e, shown, Locale.getDefault().toLanguageTag())
 
 @Composable
 private fun ExerciseCard(
@@ -1251,7 +1250,7 @@ private fun ExerciseInfo(name: String, info: CatalogExercise?, onLink: () -> Uni
     }
     Row(Modifier.padding(start = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(otherName(info, name) ?: info.nameEn, style = Not.type.label, color = colors.ink)
+            Text(otherName(info, name) ?: name, style = Not.type.label, color = colors.ink)
             Text(
                 listOf(info.muscles + info.secondaryMuscles, info.equipment).filter { it.isNotEmpty() }.joinToString(" · ") { it.joinToString(", ") },
                 style = Not.type.caption,
@@ -1267,7 +1266,7 @@ private fun ExerciseInfo(name: String, info: CatalogExercise?, onLink: () -> Uni
 @Composable
 private fun LinkPicker(name: String, info: CatalogExercise?, viewModel: WorkoutsViewModel, onDone: () -> Unit) {
     val colors = Not.colors
-    var query by remember { mutableStateOf(info?.nameEn ?: name.replace(Regex("\\(.*?\\)"), "").trim()) }
+    var query by remember { mutableStateOf(info?.let { catalogName(it) } ?: name.replace(Regex("\\(.*?\\)"), "").trim()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Field(
@@ -1290,8 +1289,9 @@ private fun LinkPicker(name: String, info: CatalogExercise?, viewModel: Workouts
                 }, pressedScale = 0.98f)
                 .padding(vertical = 6.dp),
         ) {
-            Text(e.nameFr ?: e.nameEn, style = Not.type.body, color = colors.ink)
-            Text((listOfNotNull(e.nameEn.takeIf { e.nameFr != null }) + e.muscles).joinToString(" · "), style = Not.type.caption, color = colors.inkFaint)
+            val shown = catalogName(e)
+            Text(shown, style = Not.type.body, color = colors.ink)
+            Text((listOfNotNull(otherName(e, shown)) + e.muscles).joinToString(" · "), style = Not.type.caption, color = colors.inkFaint)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

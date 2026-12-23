@@ -651,7 +651,7 @@ private struct CatalogLink: View {
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Search exercises", text: $query)
                     .textFieldStyle(.roundedBorder)
-                    .onAppear { query = info?.nameEn ?? name.replacing(/\(.*?\)/, with: "") }
+                    .onAppear { query = info.map { catalogName($0) } ?? name.replacing(/\(.*?\)/, with: "") }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(model.searchExercises(query, limit: 20), id: \.id) { e in
@@ -660,8 +660,8 @@ private struct CatalogLink: View {
                                 linking = false
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(e.nameFr ?? e.nameEn)
-                                    Text(([e.nameFr == nil ? nil : e.nameEn].compactMap { $0 } + e.muscles).joined(separator: " · "))
+                                    Text(catalogName(e))
+                                    Text(([otherName(e, catalogName(e))].compactMap { $0 } + e.muscles).joined(separator: " · "))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -689,7 +689,7 @@ private struct CatalogLink: View {
         } else if let info {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(info.nameFr.map { $0 == name ? info.nameEn : $0 } ?? info.nameEn)
+                    Text(otherName(info, name) ?? name)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Change") { linking = true }
@@ -718,16 +718,17 @@ private struct CatalogLink: View {
     }
 }
 
-/// The catalogue name to insert: the one that matches what was typed, else French, else English.
-func catalogName(_ e: CatalogExercise, _ typed: String) -> String {
-    let candidates = [e.nameFr, e.nameEn].compactMap { $0 }
-    return candidates.first { $0.localizedStandardContains(typed) } ?? e.nameFr ?? e.nameEn
+/// The device's language: the app itself is only in English, so `Locale.current` wouldn't tell.
+private var deviceLanguage: String { Locale.preferredLanguages.first ?? "en" }
+
+/// The catalogue name to insert, in the device's language unless what was typed is in the other.
+func catalogName(_ e: CatalogExercise, _ typed: String = "") -> String {
+    exerciseName(exercise: e, typed: typed, language: deviceLanguage)
 }
 
-/// The exercise's name in the other language, if it has one.
+/// What else the exercise is called, beside the name shown.
 func otherName(_ e: CatalogExercise, _ shown: String) -> String? {
-    let other = shown == e.nameEn ? e.nameFr : e.nameEn
-    return other == shown ? nil : other
+    exerciseOtherName(exercise: e, shown: shown, language: deviceLanguage)
 }
 
 // MARK: - Rest timer

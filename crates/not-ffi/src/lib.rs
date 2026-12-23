@@ -819,6 +819,23 @@ pub struct CatalogExercise {
     pub author: String,
 }
 
+impl From<CatalogExercise> for not_core::CatalogExercise {
+    fn from(e: CatalogExercise) -> Self {
+        Self {
+            id: e.id,
+            name_en: e.name_en,
+            name_fr: e.name_fr,
+            aliases: e.aliases,
+            category: e.category,
+            muscles: e.muscles,
+            secondary_muscles: e.secondary_muscles,
+            equipment: e.equipment,
+            license: e.license,
+            author: e.author,
+        }
+    }
+}
+
 impl From<not_core::CatalogExercise> for CatalogExercise {
     fn from(e: not_core::CatalogExercise) -> Self {
         Self {
@@ -857,6 +874,23 @@ impl From<not_core::WorkoutPin> for WorkoutPin {
 pub struct MuscleSets {
     pub muscle: String,
     pub sets: u32,
+}
+
+/// The name to offer for a catalogue exercise: in `language` (the device's, like `fr-FR`), unless
+/// what was `typed` is only in the other one.
+#[uniffi::export]
+pub fn exercise_name(exercise: CatalogExercise, typed: String, language: String) -> String {
+    not_core::CatalogExercise::from(exercise)
+        .name(&typed, &language)
+        .to_string()
+}
+
+/// What else a catalogue exercise is called, to show beside `shown`: in `language` if that isn't it.
+#[uniffi::export]
+pub fn exercise_other_name(exercise: CatalogExercise, shown: String, language: String) -> Option<String> {
+    not_core::CatalogExercise::from(exercise)
+        .other_name(&shown, &language)
+        .map(str::to_string)
 }
 
 /// Puts each repeated set on its own line: `24kg x 10 x 3` becomes three `24kg x 10` lines.

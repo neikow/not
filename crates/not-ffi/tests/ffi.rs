@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use not_ffi::{NotError, NotStore, StoreObserver, SyncState, TokenKind};
+use not_ffi::{NotError, NotStore, StoreObserver, SyncState, TokenKind, exercise_name, exercise_other_name};
 
 /// Sunday 8 November 2026.
 const TODAY: &str = "2026-11-08";
@@ -469,4 +469,20 @@ fn smart_list_choices_cross_as_a_query_and_back() {
         "Home or work, this week, with a deadline"
     );
     assert_eq!(not_ffi::picks_from_query("milk -#work".into()), None);
+}
+
+#[test]
+fn catalogue_names_come_in_the_devices_language() {
+    let db = TempDb::new("catalogue");
+    let store = NotStore::new(db.path()).unwrap();
+    let e = store
+        .search_exercises("Développé couché avec haltères".into(), 1)
+        .remove(0);
+    let french = e.name_fr.clone().unwrap();
+    assert_eq!(exercise_name(e.clone(), "".into(), "en-US".into()), e.name_en);
+    assert_eq!(exercise_name(e.clone(), "".into(), "fr-FR".into()), french);
+    assert_eq!(
+        exercise_other_name(e.clone(), e.name_en.clone(), "en-US".into()),
+        Some(french)
+    );
 }
