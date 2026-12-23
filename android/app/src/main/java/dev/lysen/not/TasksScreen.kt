@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.core.textLinks
 import dev.lysen.not.ui.swipeActions
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -610,6 +611,12 @@ private fun TaskRow(
                 TaskMeta(row.task, done = row.done, hideTag = hideTag, subtasks = row.subtasks to row.subtasksDone)
                 val preview = row.task.notes.lineSequence().firstOrNull { it.isNotBlank() }
                 if (preview != null) Text(preview, style = Not.type.caption, color = colors.inkMuted, maxLines = 1)
+            }
+            // A shared page is one tap away, without opening the task.
+            val link = remember(row.task.notes) { if (row.task.notes.isEmpty()) null else textLinks(row.task.notes).firstOrNull() }
+            if (link != null) {
+                val context = LocalContext.current
+                IconButton(R.drawable.ic_open_in_new, "Open ${link.host}", { Links.open(context, link.url) }, tint = colors.accentInk)
             }
         }
         menu?.invoke(row.task)

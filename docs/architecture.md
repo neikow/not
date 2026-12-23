@@ -204,8 +204,8 @@ everything works without it.
 |---|---|
 | P0–P0.5 ✅ | Core, relay server, live sync, uniffi, Mac + Android apps; Inbox, device pairing, revocation |
 | P1 ✅ | Quick add (English + French), start dates and deadlines, repeats, Today / Upcoming / Someday, tags and smart lists (ADR 0014), reminders, Android widgets and Quick Settings tile, Mac menu bar extra, undo, `done` views (ADR 0018), trash, share target, first run, import from Todoist and TickTick (ADR 0019) |
-| P2 ✅ | Notes: folders, pinning, search, live-styled markdown, checklists, pictures |
-| P3 ✅ | Habits: check-ins, goals per day / week / month, streaks, history; timed habits (ADR 0015) with widget, live notification and reminders |
+| P2 ✅ | Notes: folders, pinning, search, live-styled markdown, checklists, pictures, links that open ([ADR 0027](adr/0027-links-in-notes.md)) |
+| P3 ✅ | Habits: check-ins, goals per day / week / month, streaks, history that can be corrected a year back ([ADR 0028](adr/0028-correcting-past-check-ins.md)); timed habits (ADR 0015) with widget, live notification and reminders |
 | P4 ✅ | Workouts; web companion and shared lists (ADR 0009); log compaction and encryption at rest (ADR 0016); signed APK releases for Obtainium; Mac app build on demand |
 | Next | Mac global hotkey panel, Raycast extension, Shortcuts / Spotlight, end-to-end encryption (ADR 0016), instant push on Android (ntfy) |
 

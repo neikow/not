@@ -399,6 +399,38 @@ async fn restore_note(
     Redirect::to("/notes").into_response()
 }
 
+/// `text` escaped, with its web links to click: `[words](address)` shows only its words.
+fn linked(text: &str) -> String {
+    use not_core::markdown::{Style, links, spans};
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let part = |from: usize, to: usize| esc(&String::from_utf16_lossy(&units[from..to]));
+    let spans = spans(text);
+    let mut out = String::new();
+    let mut at = 0;
+    for link in links(text) {
+        let (start, end) = (link.start as usize, link.end as usize);
+        // The `](address)` after the words of a worded link.
+        let target = spans.iter().find(|s| {
+            s.style == Style::Syntax
+                && s.start == link.end
+                && units[end..].starts_with(&[']' as u16, '(' as u16])
+        });
+        out.push_str(&part(at, start - usize::from(target.is_some())));
+        out.push_str(&anchor(&link.url, &part(start, end)));
+        at = target.map_or(end, |s| s.end as usize);
+    }
+    out.push_str(&part(at, units.len()));
+    out
+}
+
+/// A link out of the app, in a new tab, that doesn't say where it was clicked. `shown` is HTML.
+pub(super) fn anchor(url: &str, shown: &str) -> String {
+    format!(
+        r#"<a href="{}" target="_blank" rel="noopener noreferrer">{shown}</a>"#,
+        esc(url)
+    )
+}
+
 /// Headings, bullets, checkboxes and paragraphs: enough to read a note; everything escaped.
 fn markdown_html(text: &str) -> String {
     let mut out = String::new();
@@ -451,17 +483,17 @@ fn markdown_html(text: &str) -> String {
                 ("", item)
             };
             let todo = if mark.is_empty() { "" } else { r#" class="todo""# };
-            let _ = write!(out, "<li{todo}>{mark}{}</li>", esc(rest));
+            let _ = write!(out, "<li{todo}>{mark}{}</li>", linked(rest));
         } else if let Some(h) = trimmed.strip_prefix("### ") {
-            let _ = write!(out, "<h3>{}</h3>", esc(h));
+            let _ = write!(out, "<h3>{}</h3>", linked(h));
         } else if let Some(h) = trimmed.strip_prefix("## ") {
-            let _ = write!(out, "<h2>{}</h2>", esc(h));
+            let _ = write!(out, "<h2>{}</h2>", linked(h));
         } else if let Some(h) = trimmed.strip_prefix("# ") {
-            let _ = write!(out, "<h1>{}</h1>", esc(h));
+            let _ = write!(out, "<h1>{}</h1>", linked(h));
         } else if trimmed.is_empty() {
             out.push_str("<br>");
         } else {
-            let _ = write!(out, "<p>{}</p>", esc(line));
+            let _ = write!(out, "<p>{}</p>", linked(line));
         }
     }
     if in_list {

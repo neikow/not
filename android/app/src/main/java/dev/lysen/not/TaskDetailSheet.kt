@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import dev.lysen.not.core.textLinks
 import dev.lysen.not.ui.clay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -146,6 +147,19 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                     singleLine = false,
                     modifier = Modifier.fillMaxWidth().padding(start = 60.dp, end = 20.dp).focusRequester(noteFocus),
                 )
+            }
+
+            // The note is a field to type in, so its links go under it.
+            val links = remember(notes) { textLinks(notes).distinctBy { it.url } }
+            if (links.isNotEmpty()) {
+                val context = LocalContext.current
+                FlowRow(
+                    Modifier.padding(start = 60.dp, end = 20.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    links.forEach { link -> Chip(R.drawable.ic_open_in_new, link.host, onClick = { Links.open(context, link.url) }) }
+                }
             }
 
             Column(Modifier.padding(horizontal = 20.dp).padding(top = 12.dp)) {

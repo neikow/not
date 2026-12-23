@@ -1,5 +1,7 @@
 package dev.lysen.not
 
+import dev.lysen.not.core.textLinks
+import dev.lysen.not.core.TextLink
 import androidx.compose.ui.layout.onSizeChanged
 
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -77,7 +79,8 @@ import dev.lysen.not.ui.NotColors
  * A plain-text markdown editor that styles the markdown in place, using the core's spans so notes
  * look the same as on the Mac. The first line reads as the title; checklist boxes and bullets are
  * drawn over their (hidden) markup, and tapping a box ticks it. Return continues lists. Image lines
- * are drawn over their hidden markup too, and edited only as whole lines. [onTitleBottom] gets how
+ * are drawn over their hidden markup too, and edited only as whole lines. Tapping a link opens it;
+ * holding it, or tapping beside it, edits it like any text. [onTitleBottom] gets how
  * far down the title reaches, in px.
  */
 @Composable
@@ -87,6 +90,8 @@ fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier, onTitleB
     val marks = remember(text) { listMarks(markdownSpans(text)) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val currentMarks by rememberUpdatedState(marks)
+    val context = LocalContext.current
+    val links by rememberUpdatedState(remember(text) { textLinks(text) })
 
     // Image lines: their markup is hidden and the line grows to the picture's height (drawn
     // behind, like the boxes), sized to the field's width.
@@ -188,6 +193,17 @@ fun MarkdownField(state: TextFieldState, modifier: Modifier = Modifier, onTitleB
                     state.toggleBox(box)
                 }
             }
+            // The press itself is left alone, so holding a link still selects and dragging scrolls.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val link = layout?.let { text -> links.firstOrNull { text.covers(it, down.position) } } ?: return@awaitEachGesture
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
+                    if (up == null || (up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
+                    up.consume()
+                    Links.open(context, link.url)
+                }
+            }
             .drawBehind {
                 val text = layout ?: return@drawBehind
                 for (image in images) drawImageLine(text, image, bitmaps[image.id], colors)
@@ -260,6 +276,12 @@ private fun listMarks(spans: List<MarkdownSpan>): List<ListMark> {
             else -> null
         }
     }
+}
+
+/** Whether [at] is on [link]'s words, on whichever lines they are. */
+private fun TextLayoutResult.covers(link: TextLink, at: Offset): Boolean {
+    val end = minOf(link.end.toInt(), layoutInput.text.length)
+    return (link.start.toInt() until end).any { getBoundingBox(it).contains(at) }
 }
 
 /** The square a box is drawn in: line-height tall, centred on its `[ ]`. */
@@ -416,6 +438,7 @@ private class MarkdownStyling(
         is MarkdownStyle.Checkbox -> SpanStyle()
         MarkdownStyle.Done -> SpanStyle(textDecoration = TextDecoration.LineThrough, color = colors.inkMuted)
         MarkdownStyle.Syntax -> SpanStyle(color = colors.inkFaint)
+        MarkdownStyle.Link -> SpanStyle(color = colors.accentInk, textDecoration = TextDecoration.Underline)
     }
 }
 
