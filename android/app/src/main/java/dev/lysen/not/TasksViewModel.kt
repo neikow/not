@@ -218,6 +218,12 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         if (completing) _undoables.trySend(Undoable("“${task.title}” done"))
     }
 
+    /** Makes a task that follows a GitHub issue a normal one, with Undo. */
+    fun unlink(task: TaskItem) {
+        run { store.unlink(task.id) } ?: return
+        _undoables.trySend(Undoable("“${task.title}” unlinked"))
+    }
+
     /** Puts a completed task back, open (from the Logbook). */
     fun restore(task: TaskItem) {
         run { store.setCompleted(task.id, false, today()) }

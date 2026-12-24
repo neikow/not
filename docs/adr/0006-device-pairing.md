@@ -56,3 +56,7 @@ After 20 wrong codes in 10 minutes (server-wide, API and web login alike), pairi
 until the window ends. Codes were already out of reach of guessing; this keeps a flood of guesses
 from filling the logs. Every response also carries `Referrer-Policy: no-referrer` (share links
 hold their token in the path), `X-Frame-Options: DENY`, `nosniff` and a CSP that forbids framing.
+
+## Addendum (2026-12-23): AI agents
+AI agents have tokens in the same table and are revoked the same way, but aren't equal to devices: their
+tokens only open `/mcp` ([0034](0034-mcp-server.md)).

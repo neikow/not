@@ -433,6 +433,9 @@ impl From<not_core::Error> for NotError {
         match e {
             not_core::Error::NotFound(detail) => Self::NotFound { detail },
             not_core::Error::Invalid(detail) => Self::Invalid { detail },
+            e @ not_core::Error::Linked => Self::Invalid {
+                detail: e.to_string(),
+            },
             other => Self::Internal {
                 detail: other.to_string(),
             },
@@ -551,6 +554,17 @@ pub struct TaskItem {
     pub repeat: Option<String>,
     /// Its own tags (subtasks also show in their parent's tag views).
     pub tags: Vec<String>,
+    /// The GitHub issue it follows: only GitHub completes, reopens and renames it.
+    #[uniffi(default = None)]
+    pub link: Option<IssueLink>,
+}
+
+/// The GitHub issue a task follows (ADR 0039).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueLink {
+    /// `owner/name#12`.
+    pub name: String,
+    pub url: String,
 }
 
 /// A task in display order with its nesting depth.
@@ -1021,7 +1035,10 @@ pub struct NoteSummary {
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum SyncState {
     Syncing,
-    Synced,
+    Synced {
+        /// What to tell the user when pictures couldn't be sent. Everything else is in sync.
+        picture_problem: Option<String>,
+    },
     Offline {
         reason: String,
     },
@@ -1150,6 +1167,11 @@ impl NotStore {
 
     pub fn rename(&self, id: String, title: String) -> Result<(), NotError> {
         Ok(self.store.rename(&id, &title)?)
+    }
+
+    /// Makes a task that follows a GitHub issue a normal one. One undo step.
+    pub fn unlink(&self, id: String) -> Result<(), NotError> {
+        Ok(self.store.unlink(&id)?)
     }
 
     /// Completing a repeating task moves it to its next date after `today` (`YYYY-MM-DD`).
@@ -1960,6 +1982,11 @@ impl NotStore {
         Ok(self.store.task_by_id(&id)?.into())
     }
 
+    /// Whether the task or one above it, at any depth, is completed.
+    pub fn is_done(&self, id: String) -> Result<bool, NotError> {
+        Ok(self.store.is_done(&id)?)
+    }
+
     /// A task's direct subtasks, in order.
     pub fn subtasks(&self, id: String) -> Result<Vec<TaskItem>, NotError> {
         Ok(self
@@ -2109,9 +2136,15 @@ impl NotStore {
         Ok(self.store.export_json(date(&today)?)?)
     }
 
-    /// The whole workspace with its history, as one file for `restore_backup`.
+    /// The whole workspace with its history and the notes' images, as one file for
+    /// `restore_backup`. It can be large (all images, in memory): call it off the main thread.
     pub fn backup(&self) -> Result<Vec<u8>, NotError> {
         Ok(self.store.backup()?)
+    }
+
+    /// How many of the notes' images a `backup` made now leaves out, as they aren't on this device.
+    pub fn backup_images_missing(&self) -> Result<u32, NotError> {
+        Ok(self.store.backup_images_missing()?)
     }
 
     /// Merges a backup file in, like a sync: nothing on this device is lost or undone.
@@ -2346,6 +2379,10 @@ impl From<not_core::Task> for TaskItem {
             priority: t.priority,
             repeat: t.repeat,
             tags: t.tags,
+            link: t.link.map(|l| IssueLink {
+                name: format!("{}#{}", l.repo, l.number),
+                url: l.url,
+            }),
         }
     }
 }
@@ -2442,7 +2479,7 @@ impl From<SyncStatus> for SyncState {
     fn from(s: SyncStatus) -> Self {
         match s {
             SyncStatus::Syncing => Self::Syncing,
-            SyncStatus::Synced => Self::Synced,
+            SyncStatus::Synced { picture_problem } => Self::Synced { picture_problem },
             SyncStatus::Offline(reason) => Self::Offline { reason },
             SyncStatus::Unauthorized => Self::Unauthorized,
         }

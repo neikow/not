@@ -13,6 +13,7 @@ use loro::{
 use rusqlite::{Connection, params};
 
 use crate::Result;
+use crate::links::{LINK, LINK_REPO, LINK_URL};
 
 pub const KIND: &str = "kind";
 /// Lists from before ADR 0014; [`crate::views`] turns them into tags and saved views.
@@ -207,14 +208,16 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
     };
     db.execute(
         "INSERT INTO task (id, parent_id, title, notes, completed_at, position,
-                           start, time, deadline, someday, priority, repeat, tags)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                           start, time, deadline, someday, priority, repeat, tags,
+                           link, link_repo, link_url)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (id) DO UPDATE SET
             parent_id = excluded.parent_id, title = excluded.title, notes = excluded.notes,
             completed_at = excluded.completed_at, position = excluded.position,
             start = excluded.start, time = excluded.time, deadline = excluded.deadline,
             someday = excluded.someday, priority = excluded.priority, repeat = excluded.repeat,
-            tags = excluded.tags",
+            tags = excluded.tags, link = excluded.link, link_repo = excluded.link_repo,
+            link_url = excluded.link_url",
         params![
             id.to_string(),
             parent_id.map(|p| p.to_string()),
@@ -229,6 +232,9 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
             meta_i64(&meta, PRIORITY).unwrap_or(0),
             meta_str(&meta, REPEAT),
             tags_of(&meta).join("\n"),
+            meta_str(&meta, LINK),
+            meta_str(&meta, LINK_REPO),
+            meta_str(&meta, LINK_URL),
         ],
     )?;
     Ok(())

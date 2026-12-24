@@ -99,7 +99,7 @@ class NextWidget : GlanceAppWidget() {
                 GlanceModifier.fillMaxSize().padding(start = 0.dp, end = 4.dp).clickable(open),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                WidgetCheck(
+                if (next.task.link != null) WidgetLinkedCheck(next.task) else WidgetCheck(
                     checked = false,
                     onClick = actionRunCallback<CompleteTask>(actionParametersOf(TASK_ID to next.task.id)),
                     label = "Complete ${next.task.title}",
@@ -140,7 +140,7 @@ class NextWidget : GlanceAppWidget() {
             )
             next.tasks.take(fit).forEachIndexed { i, task ->
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    WidgetCheck(
+                    if (task.link != null) WidgetLinkedCheck(task, 20.dp) else WidgetCheck(
                         checked = false,
                         onClick = actionRunCallback<CompleteTask>(actionParametersOf(TASK_ID to task.id)),
                         size = 20.dp,

@@ -2,8 +2,8 @@
 //! ADR 0034). Like the web pages, tools read and write the server's replica, and what they change
 //! is appended to the log for the devices to pull.
 //!
-//! An agent signs in with a device token (`not-server mcp` makes one), so it shows among the
-//! devices and is revoked like one.
+//! An agent signs in with a token of its own (`not-server mcp` makes one), which opens nothing but
+//! this. It shows among the devices and is revoked like one. Devices' tokens work here too.
 //!
 //! Every message is one POST answered with one JSON object, and nothing is kept between them. That
 //! is all the current protocol asks for ([`MODERN`]); clients of the versions before it
@@ -51,7 +51,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         // GET and DELETE, which older clients use for streams and sessions, answer 405.
         .route("/mcp", post(message))
-        .layer(middleware::from_fn_with_state(state, crate::require_device))
+        .layer(middleware::from_fn_with_state(
+            state,
+            crate::require_agent_or_device,
+        ))
         // Outermost: a web page has no business here, whatever token it holds.
         .layer(middleware::from_fn(refuse_browsers))
 }

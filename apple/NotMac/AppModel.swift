@@ -534,6 +534,21 @@ final class AppModel {
         run { try store.setNotes(id: id, notes: notes) }
     }
 
+    /// Starts editing a title in the list. GitHub names a linked one: its info opens instead.
+    func editTitle(_ id: String) {
+        if tasks([id]).first?.link == nil {
+            editingTaskID = id
+        } else {
+            selectedTaskID = id
+            showsInspector = true
+        }
+    }
+
+    /// Makes a task that follows a GitHub issue a normal one.
+    func unlink(_ task: TaskItem) {
+        run { try store.unlink(id: task.id) }
+    }
+
     func toggle(_ task: TaskItem) {
         refreshToday()
         run { try store.setCompleted(id: task.id, completed: task.completedAt == nil, today: today) }
@@ -620,6 +635,8 @@ final class AppModel {
     /// Completes those still open; when they all are done, reopens them. One undo step, as for all
     /// that's done to several tasks here.
     func toggle(_ tasks: [TaskItem]) {
+        // GitHub completes the linked ones.
+        let tasks = tasks.filter { $0.link == nil }
         guard !tasks.isEmpty else { return }
         refreshToday()
         let completed = tasks.contains { $0.completedAt == nil }
@@ -877,11 +894,23 @@ final class AppModel {
         do { try Data(json.utf8).write(to: url) } catch { errorMessage = error.localizedDescription }
     }
 
-    func saveBackup() {
+    /// Asks where, then writes everything, pictures too, as one file. Returns what to say about it
+    /// (pictures that aren't on this Mac are left out), or nil when nothing was saved.
+    func saveBackup() -> String? {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "not-backup-\(today).notbackup"
-        guard panel.runModal() == .OK, let url = panel.url, let bytes = run({ try store.backup() }) else { return }
-        do { try bytes.write(to: url) } catch { errorMessage = error.localizedDescription }
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bytes = run({ try store.backup() }),
+              let missing = run({ try store.backupImagesMissing() }) else { return nil }
+        do { try bytes.write(to: url) } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+        switch missing {
+        case 0: return "Backup saved"
+        case 1: return "Backup saved, without a picture that isn't on this Mac"
+        default: return "Backup saved, without \(missing) pictures that aren't on this Mac"
+        }
     }
 
     /// Merges a backup file in, like a sync.

@@ -96,7 +96,8 @@ class Places(private val app: NotApp) {
 
     /**
      * One proximity alert per reminder whose task is still open; reminders of tasks done or deleted
-     * elsewhere go. Runs after changes and at boot (alerts don't survive a restart).
+     * elsewhere go. One under a completed task has no alert but stays, for when that task is reopened.
+     * Runs after changes and at boot (alerts don't survive a restart).
      */
     @SuppressLint("MissingPermission")
     fun registerAll() {
@@ -111,6 +112,10 @@ class Places(private val app: NotApp) {
                 continue
             }
             keep += r
+            if (isDone(r.taskId)) {
+                cancel(r.taskId)
+                continue
+            }
             location.addProximityAlert(place.lat, place.lon, place.radius, -1, intent(r.taskId))
         }
         writeReminders(keep)
@@ -121,6 +126,8 @@ class Places(private val app: NotApp) {
         val reminder = reminderFor(taskId) ?: return cancel(taskId)
         if (reminder.arriving != entering) return
         val task = runCatching { app.store.taskById(taskId) }.getOrNull()
+        // Under a completed task: kept, for when that one is reopened.
+        if (task != null && task.completedAt == null && isDone(taskId)) return
         clearReminder(taskId)
         if (task == null || task.completedAt != null) return
         val place = places().firstOrNull { it.id == reminder.placeId }?.name ?: "a place"
@@ -138,17 +145,20 @@ class Places(private val app: NotApp) {
                 .setContentIntent(
                     app.reminders.openTask(taskId),
                 )
-                .addAction(
-                    0, "Done",
-                    PendingIntent.getBroadcast(
-                        app, 0,
-                        Intent(app, ReminderReceiver::class.java)
-                            .setAction(Reminders.ACTION_DONE)
-                            .setData(android.net.Uri.parse("not://place-done/$taskId"))
-                            .putExtra(Reminders.EXTRA_ID, taskId),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ),
-                )
+                .apply {
+                    // GitHub completes a linked one.
+                    if (task.link == null) addAction(
+                        0, "Done",
+                        PendingIntent.getBroadcast(
+                            app, 0,
+                            Intent(app, ReminderReceiver::class.java)
+                                .setAction(Reminders.ACTION_DONE)
+                                .setData(android.net.Uri.parse("not://place-done/$taskId"))
+                                .putExtra(Reminders.EXTRA_ID, taskId),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        ),
+                    )
+                }
                 .build(),
         )
     }
@@ -169,6 +179,9 @@ class Places(private val app: NotApp) {
             onResult(location.getLastKnownLocation(provider))
         }
     }
+
+    /** The task or one above it is completed. */
+    private fun isDone(taskId: String) = runCatching { app.store.isDone(taskId) }.getOrDefault(false)
 
     private fun cancel(taskId: String) {
         if (permitted) location.removeProximityAlert(intent(taskId))

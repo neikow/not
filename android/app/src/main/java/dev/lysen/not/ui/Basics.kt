@@ -228,14 +228,7 @@ fun RoundCheck(
     /** Unchecked ring colour, e.g. for a priority; the faint ink by default. */
     ring: Color? = null,
 ) {
-    val colors = Not.colors
     val haptics = LocalHapticFeedback.current
-    val ring by animateColorAsState(if (checked) colors.accent else ring ?: colors.inkFaint, label = "ring")
-    val tick by animateFloatAsState(
-        if (checked) 1f else 0f,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "tick",
-    )
     Box(
         modifier
             .size(44.dp)
@@ -254,18 +247,31 @@ fun RoundCheck(
             .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(size)
-                .then(
-                    if (checked) Modifier.clay(colors.clay.accent, CircleShape)
-                    else Modifier.border(size / 9, ringBrush(ring), CircleShape),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (tick > 0.01f) {
-                Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = size * 0.7f, modifier = Modifier.scale(tick))
-            }
+        CheckMark(checked, size, ring)
+    }
+}
+
+/** What [RoundCheck] draws, without the tap. */
+@Composable
+fun CheckMark(checked: Boolean, size: Dp, ring: Color? = null) {
+    val colors = Not.colors
+    val ring by animateColorAsState(if (checked) colors.accent else ring ?: colors.inkFaint, label = "ring")
+    val tick by animateFloatAsState(
+        if (checked) 1f else 0f,
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "tick",
+    )
+    Box(
+        Modifier
+            .size(size)
+            .then(
+                if (checked) Modifier.clay(colors.clay.accent, CircleShape)
+                else Modifier.border(size / 9, ringBrush(ring), CircleShape),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (tick > 0.01f) {
+            Icon(R.drawable.ic_check, null, tint = colors.onAccent, size = size * 0.7f, modifier = Modifier.scale(tick))
         }
     }
 }
