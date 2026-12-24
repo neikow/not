@@ -58,8 +58,13 @@ pub struct Repeat {
     pub from_completion: bool,
 }
 
+pub(crate) const DAY_MINUTES: u32 = 24 * 60;
+
 pub const WEEKDAYS: u8 = 0b001_1111;
 pub const WEEKEND: u8 = 0b110_0000;
+
+/// A day of the month that shorter months cut, and the days it can end up on.
+const CUT_SHORT: [(i8, &str); 3] = [(29, "28,29"), (30, "28,29,30"), (31, "28,29,30,31")];
 
 const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -103,6 +108,7 @@ impl Repeat {
         let (mut freq, mut interval, mut weekdays, mut nth, mut setpos) = (None, 1, 0u8, 0i8, 0i8);
         let mut from_completion = false;
         let mut month_day = 0i8;
+        let mut cut_to = 0i8;
         for part in rule.split(';').filter(|p| !p.is_empty()) {
             let (key, value) = part.split_once('=').ok_or_else(bad)?;
             match key {
@@ -128,19 +134,27 @@ impl Repeat {
                     }
                 }
                 "BYSETPOS" => setpos = value.parse().map_err(|_| bad())?,
-                // -1, the last day, is the 31st cut short. A list of days is more than a rule can say here.
+                // -1, the last day, is the 31st cut short. Of lists, only those for a day cut short
+                // are something a rule can say here.
                 "BYMONTHDAY" => {
                     month_day = match value.parse() {
                         Ok(-1) => 31,
                         Ok(day @ 29..=31) => day,
                         _ => 0,
-                    }
+                    };
+                    cut_to = CUT_SHORT
+                        .iter()
+                        .find(|(_, days)| *days == value)
+                        .map_or(0, |c| c.0);
                 }
                 "X-FROM" => from_completion = value == "COMPLETION",
                 _ => {}
             }
         }
         let freq = freq.ok_or_else(bad)?;
+        if cut_to != 0 && setpos == -1 {
+            month_day = cut_to;
+        }
         if nth == 0 {
             nth = setpos;
         }
@@ -163,6 +177,33 @@ impl Repeat {
             month_day: if by_date { month_day as u8 } else { 0 },
             from_completion,
         })
+    }
+
+    /// As calendar apps read it. There, `BYMONTHDAY=31` skips the months without one (RFC 5545,
+    /// 3.3.10): the last of the days from the 28th on is what's meant. [`Repeat::parse_rrule`] reads it back.
+    pub(crate) fn to_calendar_rule(self) -> String {
+        let plain = Self {
+            month_day: 0,
+            from_completion: false,
+            ..self
+        };
+        let mut rule = plain.to_rrule();
+        if let Some((_, days)) = CUT_SHORT.iter().find(|(day, _)| *day as u8 == self.month_day) {
+            if self.freq == Freq::Yearly {
+                rule.push_str(";BYMONTH=2");
+            }
+            let _ = write!(rule, ";BYMONTHDAY={days};BYSETPOS=-1");
+        }
+        rule
+    }
+
+    /// Whether `date` can be one of the rule's days, not only where the user put it.
+    pub(crate) fn falls_on(&self, date: Date) -> bool {
+        match self.freq {
+            Freq::Monthly if self.nth != 0 => self.is_occurrence(date),
+            Freq::Weekly if self.weekdays != 0 => self.on_weekday(date),
+            _ => true,
+        }
     }
 
     pub fn to_rrule(&self) -> String {
@@ -446,6 +487,40 @@ mod tests {
         );
         assert!(Repeat::parse_rrule("FREQ=HOURLY").is_err());
         assert!(Repeat::parse_rrule("").is_err());
+    }
+
+    #[test]
+    fn calendar_rules_cut_a_day_short_and_read_back() {
+        for (kept, sent) in [
+            (
+                "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=31",
+                "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+            ),
+            (
+                "FREQ=MONTHLY;BYMONTHDAY=30",
+                "FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1",
+            ),
+            (
+                "FREQ=MONTHLY;BYMONTHDAY=29",
+                "FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1",
+            ),
+            (
+                "FREQ=YEARLY;BYMONTHDAY=29",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1",
+            ),
+            ("FREQ=MONTHLY;BYDAY=-1FR", "FREQ=MONTHLY;BYDAY=-1FR"),
+            (
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH",
+            ),
+        ] {
+            let rule = Repeat::parse_rrule(kept).unwrap();
+            assert_eq!(rule.to_calendar_rule(), sent);
+            assert_eq!(Repeat::parse_rrule(sent).unwrap(), rule);
+        }
+        // Each of those days, not the last of them.
+        let each = Repeat::parse_rrule("FREQ=MONTHLY;BYMONTHDAY=28,29,30,31").unwrap();
+        assert_eq!(each.month_day, 0);
     }
 
     #[test]

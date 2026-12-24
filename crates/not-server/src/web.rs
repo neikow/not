@@ -6,6 +6,7 @@
 //!   then shows among the devices and can be revoked like one).
 //! - `/s/<token>`: one view (smart list, ADR 0014), for anyone with the link; the owner chose
 //!   read-only or edit.
+//! - `/calendar/<token>.ics`: tasks with a date, for calendar apps (`web/calendar.rs`).
 //!
 //! A task's own page is in `web/task.rs`, habits are in
 //! `web/habit.rs` and notes in `web/note.rs`; smart lists are made in `web/smart.rs`, and
@@ -33,6 +34,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod calendar;
 mod github;
 mod habit;
 mod note;
@@ -57,6 +59,7 @@ pub fn routes() -> Router<AppState> {
         .route("/t/{task}/toggle", post(toggle_task))
         .merge(task::routes())
         .route("/search", get(search_page))
+        .merge(calendar::routes())
         .merge(github::routes())
         .merge(habit::routes())
         .merge(workout::routes())

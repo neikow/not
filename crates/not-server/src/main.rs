@@ -27,6 +27,7 @@ commands:
 
 web:
   /             your lists and notes in a browser; sign in with a pairing code
+  /calendar/<token>.ics  tasks with a date, for calendar apps (made on the web page /calendar)
   /s/<token>    a shared list (links are made from the apps: list menu → Share)
 
 environment:

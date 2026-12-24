@@ -1,5 +1,6 @@
 //! Shared core of `not`: Loro documents, SQLite persistence and read model, commands, sync.
 
+mod calendar;
 mod catalog;
 pub mod changelog;
 mod checklist;

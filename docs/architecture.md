@@ -222,6 +222,12 @@ ticked and edited as text (`web/workout.rs`); the rest timer, muscle statistics 
 only in the apps. Guests of a shared list never reach these pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
 everything works without it.
 
+## Calendar feed
+
+`GET /calendar/<token>.ics` lists the open tasks with a date as iCalendar events, for calendar apps to subscribe to
+([ADR 0043](adr/0043-calendar-feed.md)). The link is made on the web page `/calendar` (`web/calendar.rs`) and kept in
+the server's log database. `Store::calendar` (`crates/not-core/src/calendar.rs`) writes the events.
+
 ## AI agents (MCP)
 
 `POST /mcp` gives an agent tools to read and change tasks, notes and workouts, through the replica like the
