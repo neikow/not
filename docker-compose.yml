@@ -9,6 +9,10 @@ services:
       NOT_PUBLIC_URL: ${NOT_PUBLIC_URL:-}
       # Encrypts the databases at rest. Keep the key with your backups: without it the data is lost.
       NOT_DB_KEY: ${NOT_DB_KEY:-}
+      # Your GitHub App, to connect GitHub: docs/github-app.md. Needs NOT_PUBLIC_URL.
+      NOT_GITHUB_CLIENT_ID: ${NOT_GITHUB_CLIENT_ID:-}
+      NOT_GITHUB_CLIENT_SECRET: ${NOT_GITHUB_CLIENT_SECRET:-}
+      NOT_GITHUB_WEBHOOK_SECRET: ${NOT_GITHUB_WEBHOOK_SECRET:-}
     volumes:
       - not-data:/data
     ports:

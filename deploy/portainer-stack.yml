@@ -4,6 +4,8 @@
 # Stack environment variables to set in Portainer:
 #   NOT_DB_KEY   encrypts the databases at rest (e.g. `openssl rand -hex 32`). Keep a copy with
 #                your backups: without it the data cannot be read.
+#   NOT_GITHUB_CLIENT_ID, NOT_GITHUB_CLIENT_SECRET, NOT_GITHUB_WEBHOOK_SECRET
+#                optional: your GitHub App, see docs/github-app.md.
 #
 # Nginx Proxy Manager: proxy host not.lysen.dev → http://not-server:8080, Websockets Support on
 # (live sync uses a WebSocket), SSL with Let's Encrypt + Force SSL.
@@ -18,6 +20,9 @@ services:
       RUST_LOG: info
       NOT_PUBLIC_URL: https://not.lysen.dev
       NOT_DB_KEY: ${NOT_DB_KEY:?set NOT_DB_KEY in the stack environment}
+      NOT_GITHUB_CLIENT_ID: ${NOT_GITHUB_CLIENT_ID:-}
+      NOT_GITHUB_CLIENT_SECRET: ${NOT_GITHUB_CLIENT_SECRET:-}
+      NOT_GITHUB_WEBHOOK_SECRET: ${NOT_GITHUB_WEBHOOK_SECRET:-}
     volumes:
       - not-data:/data
     networks:

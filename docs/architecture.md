@@ -164,7 +164,7 @@ without changing the model.
 - At rest, the log and the replica are encrypted with SQLCipher when `NOT_DB_KEY` is set; the apps'
   databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)). Encrypting a
   plain log is safe to interrupt: the encrypted copy (`not.encrypting`) replaces it in one rename.
-- Single user, no secrets in the environment. Devices pair with one-time codes and get revocable
+- Single user. The only secrets in the environment are `NOT_DB_KEY` and the owner's GitHub App. Devices pair with one-time codes and get revocable
   per-device tokens (stored hashed). The first code comes from the CLI on the host
   (`not-server pair`); paired devices mint more. See [ADR 0006](adr/0006-device-pairing.md).
 - CLI: `not-server [serve]`, `pair [public URL]` (prints a QR code when the URL is known),
@@ -226,6 +226,15 @@ SDK) and `mcp/tools.rs` the tools. An agent signs in with a token made in
 the apps (Settings → Sync → Add an AI agent) or by `not-server mcp`. It's a row of the `device` table marked
 `agent`, and is let in at `/mcp` only: not to the sync API, nor as a browser's session. Devices' tokens work at
 `/mcp` too, as agents added with 0.6.1 are stored as devices; those keep full access until revoked and added again.
+
+## GitHub
+
+The server can act as a GitHub App its owner registers by hand ([ADR 0038](adr/0038-github-app.md), set up as in
+[github-app.md](github-app.md)). `crates/not-server/src/github.rs` signs in as the owner (OAuth with PKCE), keeps the
+access token renewed, and reads the repositories the app is installed on; `web/github.rs` is its page. `POST
+/github/webhook` checks GitHub's signature and only sets off a check, which also runs at start and every 15 minutes.
+The account, tokens and repositories are in the server's log database (`github_account`, `github_repo`), never
+in the synced doc.
 
 ## Roadmap
 

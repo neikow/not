@@ -24,6 +24,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, watch};
 
+pub use github::{GithubAccount, GithubConfig, GithubRepo};
+
+mod github;
 mod mcp;
 mod web;
 
@@ -113,6 +116,8 @@ pub struct AppState {
     throttle: Arc<Mutex<PairThrottle>>,
     /// Turns true when the server is stopping. Every open WebSocket holds a receiver.
     stopping: watch::Sender<bool>,
+    /// The owner's GitHub App, when one is set up (ADR 0038).
+    github: Option<Arc<github::Github>>,
 }
 
 impl AppState {
@@ -210,6 +215,7 @@ impl AppState {
             );
             ",
         )?;
+        db.execute_batch(github::SCHEMA)?;
         mark_agents(&db)?;
         // Before anything can be appended: what this run adds must never pass for an earlier run's.
         db.execute(
@@ -222,6 +228,7 @@ impl AppState {
             replica: replica.map(Arc::new),
             throttle: Arc::default(),
             stopping: watch::channel(false).0,
+            github: None,
         })
     }
 
@@ -672,6 +679,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest(API_PREFIX, api)
         .merge(web::routes())
+        .merge(github::routes())
         .merge(mcp::routes(state.clone()))
         .route("/healthz", get(|| async { "ok" }))
         .layer(middleware::map_response(security_headers))

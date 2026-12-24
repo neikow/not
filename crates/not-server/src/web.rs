@@ -33,6 +33,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod github;
 mod habit;
 mod note;
 mod smart;
@@ -56,6 +57,7 @@ pub fn routes() -> Router<AppState> {
         .route("/t/{task}/toggle", post(toggle_task))
         .merge(task::routes())
         .route("/search", get(search_page))
+        .merge(github::routes())
         .merge(habit::routes())
         .merge(workout::routes())
         .merge(note::routes())

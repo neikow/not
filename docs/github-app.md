@@ -1,7 +1,7 @@
 # Connecting GitHub
 
-> **Not built yet.** The server code comes with [#111](https://github.com/neikow/not/issues/111). You can
-> register the app now, but don't install it on a repository until your server supports it.
+> **In progress.** The server connects to GitHub and lists your repositories. Issues and review requests
+> don't come in as tasks yet ([#110](https://github.com/neikow/not/issues/110)).
 
 The server acts as a GitHub App that you register yourself, so no keys are shared between servers. It
 will bring in issues and review requests as tasks ([#110](https://github.com/neikow/not/issues/110)).
@@ -39,8 +39,10 @@ only read, for reviews waiting for you. The app never gets access to code.
 
 ## 2. Get its keys
 
-On the app's page, copy the **Client ID**, then generate a **client secret** (copy it right away) and a
-**private key** (a `.pem` file that downloads).
+On the app's page, copy the **Client ID**, then generate a **client secret** (copy it right away). The
+server needs no private key: it only acts as you, never as the app itself. If you made
+one, the downloaded `.pem` file can be deleted, though GitHub
+[doesn't let you remove an app's only key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
 
 ## 3. Give them to the server
 
@@ -51,15 +53,23 @@ Set these in the server's environment, beside `NOT_DB_KEY`:
 | `NOT_GITHUB_CLIENT_ID` | The client ID |
 | `NOT_GITHUB_CLIENT_SECRET` | The client secret |
 | `NOT_GITHUB_WEBHOOK_SECRET` | The webhook secret from step 1 |
-| `NOT_GITHUB_PRIVATE_KEY` | The `.pem` file on one line: `base64 -i key.pem \| tr -d '\n'` |
 
-All but the client ID are secrets: keep a copy in a password manager, and never commit them. Anyone with
-the private key can act as the app wherever it is installed.
+`NOT_PUBLIC_URL` must be set too, to the address used in step 1. If only some of the three are set,
+or it isn't, the server doesn't start, and says what is missing.
 
-## 4. Install it
+The client secret and the webhook secret are secrets: keep a copy in a password manager, and never commit
+them. Set `NOT_DB_KEY` as well: your GitHub sign-in is kept in the server's database, encrypted only with it.
 
-Once your server supports it, choose **Install App** on the app's page, and the repositories it may see.
-GitHub then asks you to authorize it, so the server knows whose issues to bring in.
+## 4. Install and connect it
+
+1. Choose **Install App** on the app's page, and the repositories it may see. GitHub then sends you to your
+   server.
+2. There, or later under **GitHub** beside Sign out in the web pages, choose **Connect GitHub**. That's needed
+   even after installing: the server only accepts a sign-in that was started from its own page.
+3. Your repositories are listed. Choose those where every open issue should come in, not only yours.
+
+**Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
+installed until you uninstall it at GitHub.
 
 ## More
 

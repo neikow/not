@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use not_protocol::PairingLink;
-use not_server::{AppState, PAIRING_CODE_TTL};
+use not_server::{AppState, GithubConfig, PAIRING_CODE_TTL};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 use tracing_subscriber::EnvFilter;
@@ -34,7 +34,9 @@ environment:
   NOT_ADDR      listen address (default 0.0.0.0:8080)
   NOT_PUBLIC_URL  URL devices use to reach this server, for pairing QR codes
   NOT_DB_KEY    encrypts the databases at rest (or NOT_DB_KEY_FILE: a file holding it);
-                an existing plain database is encrypted on first start with a key";
+                an existing plain database is encrypted on first start with a key
+  NOT_GITHUB_CLIENT_ID, NOT_GITHUB_CLIENT_SECRET, NOT_GITHUB_WEBHOOK_SECRET
+                your GitHub App, to connect GitHub (docs/github-app.md); needs NOT_PUBLIC_URL";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -102,7 +104,12 @@ async fn serve(db_path: &str) -> CliResult {
         .parse()
         .map_err(|e| format!("NOT_ADDR must be host:port: {e}"))?;
 
-    let state = AppState::open_with_key(db_path, db_key()?.as_deref())?;
+    let github = GithubConfig::from_vars(|name| std::env::var(name).ok())?;
+    let mut state = AppState::open_with_key(db_path, db_key()?.as_deref())?;
+    if let Some(config) = github {
+        state = state.with_github(config);
+        tokio::spawn(state.clone().follow_github());
+    }
     if state.devices()?.is_empty() {
         tracing::info!("no devices paired yet: run `not-server pair` to get a pairing code");
     }
