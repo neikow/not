@@ -294,9 +294,33 @@ internal fun backupSaved(missing: Int): String = when (missing) {
     else -> "Backup saved, without $missing pictures that aren't on this device"
 }
 
-/** Merges the backup file at [uri] in. Reads it whole, so call it off the main thread. */
+/** Saves a backup at [uri] and returns how many pictures it lacks. It can take a while: call it off the main thread. */
+internal fun saveBackup(context: android.content.Context, store: dev.lysen.not.core.NotStore, uri: android.net.Uri): Int =
+    throughFile(context) { file ->
+        val missing = store.saveBackup(file.path)
+        context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+        missing.toInt()
+    }
+
+/** Merges the backup file at [uri] in. It can take a while: call it off the main thread. */
 internal fun restoreBackup(context: android.content.Context, store: dev.lysen.not.core.NotStore, uri: android.net.Uri): Result<Unit> = runCatching {
-    store.restoreBackup(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+    throughFile(context) { file ->
+        context.contentResolver.openInputStream(uri)!!.use { from -> file.outputStream().use { from.copyTo(it) } }
+        store.restoreBackup(file.path)
+    }
+}
+
+/**
+ * Backups pass through a file of ours: with many pictures they don't fit in memory, and the core needs a path, which
+ * what the system picker gives (Drive, say) may not have.
+ */
+private fun <T> throughFile(context: android.content.Context, use: (java.io.File) -> T): T {
+    val file = java.io.File.createTempFile("backup", null, context.cacheDir)
+    return try {
+        use(file)
+    } finally {
+        file.delete()
+    }
 }
 
 /** Files go wherever the system picker says: Downloads, Drive, a USB stick. */
@@ -306,26 +330,26 @@ private fun BackupPage(toasts: ToastState) {
     val store = (context.applicationContext as NotApp).store
     val scope = rememberCoroutineScope()
     fun say(message: String) = scope.launch { toasts.show(message) }
-    // Off the main thread: with pictures, a backup can take a while.
-    fun write(uri: android.net.Uri?, bytes: () -> ByteArray, done: () -> String) {
+    // Off the main thread: with pictures, a backup can take a while. [write] returns what to say after.
+    fun save(uri: android.net.Uri?, write: (android.net.Uri) -> String) {
         uri ?: return
         scope.launch {
             val message = withContext(Dispatchers.IO) {
-                runCatching {
-                    val content = bytes()
-                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(content) }
-                    done()
-                }.getOrElse { "Couldn't save: ${it.message}" }
+                runCatching { write(uri) }.getOrElse { "Couldn't save: ${it.message}" }
             }
             toasts.show(message)
         }
     }
     val stamp = java.time.LocalDate.now().toString()
     val exportJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        write(uri, { store.exportJson(stamp).toByteArray() }, { "Exported" })
+        save(uri) {
+            val content = store.exportJson(stamp).toByteArray()
+            context.contentResolver.openOutputStream(it, "wt")!!.use { out -> out.write(content) }
+            "Exported"
+        }
     }
-    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        write(uri, { store.backup() }) { backupSaved(store.backupImagesMissing().toInt()) }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        save(uri) { backupSaved(saveBackup(context, store, it)) }
     }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -341,7 +365,7 @@ private fun BackupPage(toasts: ToastState) {
             .onFailure { say(TaskImport.failure(it)) }
     }
     Section("Backup", padded = false) {
-        SettingRow("Save a backup", R.drawable.ic_copy, "Everything, pictures too") { saveBackup.launch("not-backup-$stamp.notbackup") }
+        SettingRow("Save a backup", R.drawable.ic_copy, "Everything, pictures too") { backup.launch("not-backup-$stamp.notbackup") }
         RowDivider()
         SettingRow("Restore a backup", R.drawable.ic_history, "Adds to what's here") { restore.launch(arrayOf("*/*")) }
     }

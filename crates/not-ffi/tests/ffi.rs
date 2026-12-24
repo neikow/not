@@ -20,7 +20,12 @@ impl TempDb {
     }
 
     fn path(&self) -> String {
-        self.0.join("not.db").to_string_lossy().into_owned()
+        self.file("not.db")
+    }
+
+    /// A path next to the database.
+    fn file(&self, name: &str) -> String {
+        self.0.join(name).to_string_lossy().into_owned()
     }
 }
 
@@ -230,17 +235,23 @@ fn backups_restore_into_another_store() {
     // Not on this device: left out, and said so.
     from.create_note(None, not_ffi::image_markup(format!("{}.png", "0".repeat(64))))
         .unwrap();
-    assert_eq!(from.backup_images_missing().unwrap(), 1);
+    let file = a.file("all.notbackup");
+    assert_eq!(from.save_backup(file.clone()).unwrap(), 1);
 
     let to = NotStore::new(b.path()).unwrap();
-    to.restore_backup(from.backup().unwrap()).unwrap();
+    to.restore_backup(file).unwrap();
     assert_eq!(to.search_tasks("kept".into(), 5).unwrap().len(), 1);
     assert_eq!(to.note_body(note).unwrap(), "Note\nbody");
     assert_eq!(to.image(image).unwrap(), Some(png));
+    let junk = b.file("junk");
+    std::fs::write(&junk, b"junk").unwrap();
+    assert!(matches!(to.restore_backup(junk), Err(NotError::Invalid { .. })));
+    let nowhere = b.file("no/such/folder");
     assert!(matches!(
-        to.restore_backup(b"junk".to_vec()),
-        Err(NotError::Invalid { .. })
+        to.restore_backup(nowhere.clone()),
+        Err(NotError::Internal { .. })
     ));
+    assert!(matches!(to.save_backup(nowhere), Err(NotError::Internal { .. })));
     let json = to.export_json(TODAY.into()).unwrap();
     assert!(json.contains("\"kept\""));
 }
@@ -570,7 +581,9 @@ fn a_task_that_follows_an_issue_crosses_with_its_link() {
         .unwrap();
     let db = TempDb::new("link");
     let store = NotStore::new(db.path()).unwrap();
-    store.restore_backup(server.backup().unwrap()).unwrap();
+    let backup = db.file("server.notbackup");
+    server.save_backup(backup.as_ref()).unwrap();
+    store.restore_backup(backup).unwrap();
 
     let id = store.search_tasks("crash".into(), 1).unwrap()[0].id.clone();
     let link = store.task_by_id(id.clone()).unwrap().link.unwrap();

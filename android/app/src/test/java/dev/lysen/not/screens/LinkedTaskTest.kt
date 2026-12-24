@@ -55,7 +55,9 @@ class LinkedTaskTest {
 
     @Before
     fun linkedTasks() {
-        store.restoreBackup(checkNotNull(javaClass.getResourceAsStream("/linked-tasks.backup")).readBytes())
+        val file = java.io.File(app.cacheDir, "linked-tasks.backup")
+        checkNotNull(javaClass.getResourceAsStream("/linked-tasks.backup")).use { from -> file.outputStream().use { from.copyTo(it) } }
+        store.restoreBackup(file.path)
     }
 
     private fun showApp(): TasksViewModel {
