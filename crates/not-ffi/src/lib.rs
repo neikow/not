@@ -1954,6 +1954,11 @@ impl NotStore {
         Ok(self.store.task_by_id(&id)?.into())
     }
 
+    /// Whether the task or one above it, at any depth, is completed.
+    pub fn is_done(&self, id: String) -> Result<bool, NotError> {
+        Ok(self.store.is_done(&id)?)
+    }
+
     /// A task's direct subtasks, in order.
     pub fn subtasks(&self, id: String) -> Result<Vec<TaskItem>, NotError> {
         Ok(self
