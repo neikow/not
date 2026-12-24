@@ -208,12 +208,12 @@ class ScreensTest {
         compose.onNodeWithText("errands").assertIsDisplayed()
         compose.onNodeWithText("Tags").performClick()
         compose.onNodeWithContentDescription("Back to lists").performClick()
-        compose.onNodeWithText("Smart lists").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Edit lists").assertIsDisplayed()
     }
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
-    fun theListsSheetShowsAFewSmartListsAndTheRestOnRequest() {
+    fun theListsSheetShowsEveryListInOrder() {
         val store = app.store
         for (i in 1..7) store.createView("List $i", "#tag$i")
         dev.lysen.not.FirstRun.done(app)
@@ -224,16 +224,10 @@ class ScreensTest {
             }
         }
         compose.onNode(hasClickLabel("Switch list")).performClick()
-        compose.onNodeWithText("List 4").assertIsDisplayed()
-        assertTrue("the rest wait", compose.onAllNodesWithText("List 5").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("Show all 7").performClick()
         compose.onNodeWithText("List 7").performScrollTo().performClick()
         compose.waitUntil(5_000) { tasks.state.value.selectedView?.title == "List 7" }
-        // The list being shown is there without asking for the rest.
         compose.waitForIdle()
         compose.onNode(hasClickLabel("Switch list")).performClick()
-        assertTrue(compose.onAllNodesWithText("List 6").fetchSemanticsNodes().isEmpty())
-        compose.onAllNodesWithText("List 7").onLast().assertIsDisplayed()
         // The logbook opens from the header.
         compose.onNodeWithContentDescription("Logbook").performClick()
         compose.waitForIdle()

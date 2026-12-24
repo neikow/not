@@ -465,6 +465,8 @@ pub struct TaskView {
     pub sort: TaskSort,
     /// Open top-level tasks, for badges.
     pub open_count: u32,
+    /// Not among the lists browsed; pickers still offer it, and it still opens.
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1436,9 +1438,14 @@ impl NotStore {
         Ok(self.store.delete_view(&id)?)
     }
 
-    /// Moves a saved view to `index` among saved views.
-    pub fn move_view(&self, id: String, index: u32) -> Result<(), NotError> {
-        Ok(self.store.move_view(&id, index as usize)?)
+    /// Moves a view, built-in or saved, right before the view `before`, or last without one.
+    pub fn move_view(&self, id: String, before: Option<String>) -> Result<(), NotError> {
+        Ok(self.store.move_view(&id, before.as_deref())?)
+    }
+
+    /// Keeps a view, built-in or saved, out of the lists browsed, or shows it there again.
+    pub fn set_view_hidden(&self, id: String, hidden: bool) -> Result<(), NotError> {
+        Ok(self.store.set_view_hidden(&id, hidden)?)
     }
 
     /// How a view sorts its open tasks (Upcoming is always by date).
@@ -1976,7 +1983,7 @@ impl NotStore {
 
     // ---- queries ----
 
-    /// Built-in views, then saved ones in order.
+    /// Every view in the user's order, hidden ones too: leave those out where lists are browsed.
     pub fn views(&self, today: String) -> Result<Vec<TaskView>, NotError> {
         Ok(self
             .store
@@ -1989,6 +1996,7 @@ impl NotStore {
                 built_in: v.built_in,
                 sort: v.sort.into(),
                 open_count: v.open_count,
+                hidden: v.hidden,
             })
             .collect())
     }

@@ -60,11 +60,13 @@ private struct TaskCommands: Commands {
         }
         CommandGroup(after: .sidebar) {
             Divider()
-            Button("Inbox") { model.showList(model.inboxID) }.keyboardShortcut("1")
-            Button("Today") { model.showList(model.todayID) }.keyboardShortcut("2")
-            Button("Upcoming") { model.showList(model.upcomingID) }.keyboardShortcut("3")
-            Button("Someday") { model.showList(model.somedayID) }.keyboardShortcut("4")
-            Button("All Tasks") { model.showList(model.allTasksID) }
+            // ⌘1 to ⌘4: the first four in the sidebar, whichever they are.
+            ForEach(Array(model.shownLists.enumerated()), id: \.element.id) { index, list in
+                Button(list.title) { model.showList(list.id) }
+                    .keyboardShortcut(index < 4 ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)"))) : nil)
+            }
+            Button("Edit Lists…") { model.arrangingLists = true }
+            Divider()
             Button("Habits") { model.selection = .habits }.keyboardShortcut("5")
             Button("Workouts") { model.selection = .workouts }.keyboardShortcut("6")
             Button("Notes") { model.selection = .notes(nil) }.keyboardShortcut("7")

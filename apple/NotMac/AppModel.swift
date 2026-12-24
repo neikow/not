@@ -13,7 +13,7 @@ final class AppModel {
     let upcomingID = upcomingViewId()
     let somedayID = somedayViewId()
     let allTasksID = allTasksViewId()
-    /// Built-in views (Inbox, Today, Upcoming, Someday), then the user's smart lists.
+    /// Every list in the user's order, hidden ones too. To browse, use `shownLists`.
     private(set) var lists: [TaskView] = []
     private(set) var tags: [TagInfo] = []
     /// The selected view, arranged for display.
@@ -26,6 +26,8 @@ final class AppModel {
     }
     /// What's typed in the search field on Habits or Workouts, which filter what they show.
     var pageSearch = ""
+    /// The sheet that orders and hides lists.
+    var arrangingLists = false
     var isSearching: Bool { !taskSearch.trimmingCharacters(in: .whitespaces).isEmpty }
     /// The selected task's subtasks.
     private var selectedSubtasks: [TaskItem] = []
@@ -355,21 +357,20 @@ final class AppModel {
         return selectedList?.title ?? "not"
     }
     var inbox: TaskView? { lists.first { $0.id == inboxID } }
-    /// Inbox, Today, Upcoming, Someday.
-    var builtInViews: [TaskView] { lists.filter(\.builtIn) }
-    /// The user's smart lists.
-    var userLists: [TaskView] { lists.filter { !$0.builtIn } }
+    /// The lists the user browses.
+    var shownLists: [TaskView] { lists.filter { !$0.hidden } }
+    /// What to show when the list shown is gone: Inbox, else the first one not hidden, else Inbox all the same.
+    var homeListID: String { inbox?.hidden == true ? shownLists.first?.id ?? inboxID : inboxID }
 
     /// Shows the view `id` (a built-in, a smart list or a `#tag`), with the sidebar's own item.
     func showList(_ id: String) {
         selection = id == todayID ? .today : id == upcomingID ? .upcoming : .list(id)
     }
 
-    /// Steps to the next (or previous) of Inbox, Today, Upcoming, Someday and the smart lists, in
-    /// sidebar order, round from the last to the first. From anything else (a tag, Habits, Notes),
-    /// forward starts at the first, back at the last.
+    /// Steps to the next (or previous) list in the sidebar, round from the last to the first. From
+    /// anything else (a tag, a hidden list, Habits, Notes), forward starts at the first, back at the last.
     func stepList(forward: Bool) {
-        let ids = lists.map(\.id)
+        let ids = shownLists.map(\.id)
         guard let next = AppModel.neighbour(in: ids, of: selectedListID, forward: forward) else { return }
         showList(next)
     }
@@ -487,13 +488,20 @@ final class AppModel {
     }
 
     func deleteList(_ id: String) {
-        if selectedListID == id { selectedListID = inboxID }
+        if selectedListID == id { showList(homeListID == id ? inboxID : homeListID) }
         run { try store.deleteView(id: id) }
     }
 
-    /// `index` among the user's smart lists.
-    func moveList(_ id: String, to index: Int) {
-        run { try store.moveView(id: id, index: UInt32(index)) }
+    /// Moves the list at `source` of `shown` (some or all of the lists) as `onMove` says: before
+    /// the one at `destination`, or last.
+    func moveList(in shown: [TaskView], from source: IndexSet, to destination: Int) {
+        guard let from = source.first else { return }
+        let before = destination < shown.count ? shown[destination].id : nil
+        run { try store.moveView(id: shown[from].id, before: before) }
+    }
+
+    func setListHidden(_ id: String, _ hidden: Bool) {
+        run { try store.setViewHidden(id: id, hidden: hidden) }
     }
 
     /// `nil` when `query` is a valid filter, else what's wrong.
@@ -1335,7 +1343,7 @@ final class AppModel {
         case let .list(id) where lists.contains(where: { $0.id == id }) || tags.contains(where: { "#" + $0.name == id }):
             reloadTasks()
         default:
-            selectedListID = inboxID
+            showList(homeListID)
         }
         reloadPanel()
         reloadHabits()

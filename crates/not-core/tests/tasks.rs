@@ -612,7 +612,7 @@ fn saved_views_filter_and_give_new_tasks_what_they_show() {
             ("Work", 4)
         ]
     );
-    s.move_view(&work, 0).unwrap();
+    s.move_view(&work, Some(&urgent)).unwrap();
     s.update_view(&urgent, "Fires", "!1").unwrap();
     let titles: Vec<_> = s.views(today()).unwrap().into_iter().map(|v| v.title).collect();
     assert_eq!(&titles[5..], ["Work", "Fires"]);
@@ -1490,4 +1490,150 @@ fn several_tasks_change_in_one_undo_step() {
     s.undo().unwrap();
     assert!(s.trash().unwrap().is_empty());
     assert_eq!(get(&under).title, "under a");
+}
+
+// ---- the order of lists, and hidden ones --------------------------------------------------------
+
+fn list_titles(s: &Store) -> Vec<String> {
+    s.views(today()).unwrap().into_iter().map(|v| v.title).collect()
+}
+
+fn hidden(s: &Store) -> Vec<String> {
+    let views = s.views(today()).unwrap();
+    views.into_iter().filter(|v| v.hidden).map(|v| v.title).collect()
+}
+
+#[test]
+fn every_list_can_be_moved_among_all_of_them() {
+    let s = Store::open_in_memory().unwrap();
+    let work = s.create_view("Work", "#work").unwrap();
+    let home = s.create_view("Home", "#home").unwrap();
+    let start = [
+        "Inbox",
+        "Today",
+        "Upcoming",
+        "Someday",
+        "All tasks",
+        "Work",
+        "Home",
+    ];
+    assert_eq!(list_titles(&s), start, "as before, until something is moved");
+
+    s.move_view(&home, Some(INBOX)).unwrap();
+    s.move_view(TODAY, None).unwrap();
+    s.move_view(&work, Some(UPCOMING)).unwrap();
+    let moved = [
+        "Home",
+        "Inbox",
+        "Work",
+        "Upcoming",
+        "Someday",
+        "All tasks",
+        "Today",
+    ];
+    assert_eq!(list_titles(&s), moved);
+    // Where it already is: nothing to undo.
+    let edits = s.edits();
+    s.move_view(&work, Some(UPCOMING)).unwrap();
+    s.move_view(&work, Some(&work)).unwrap();
+    s.move_view(TODAY, None).unwrap();
+    assert_eq!(s.edits(), edits);
+
+    // A new list goes last; a deleted one comes back to its place.
+    let new = s.create_view("New", "#new").unwrap();
+    assert_eq!(list_titles(&s).last().unwrap(), "New");
+    s.delete_view(&new).unwrap();
+    s.delete_view(&work).unwrap();
+    s.move_view(SOMEDAY_VIEW, Some(&home)).unwrap();
+    s.restore_view(&work).unwrap();
+    let back = [
+        "Someday",
+        "Home",
+        "Inbox",
+        "Work",
+        "Upcoming",
+        "All tasks",
+        "Today",
+    ];
+    assert_eq!(list_titles(&s), back);
+
+    assert!(s.move_view("nope", None).is_err());
+    assert!(s.move_view(&new, None).is_err(), "deleted");
+    assert!(s.move_view(&home, Some("#tag")).is_err());
+    for _ in 0..8 {
+        assert!(s.undo().unwrap());
+    }
+    assert_eq!(list_titles(&s), start, "undone");
+}
+
+#[test]
+fn moving_lists_back_and_forth_never_runs_out_of_room() {
+    let s = Store::open_in_memory().unwrap();
+    for i in 0..200 {
+        // The last two of three swap in front of Someday, halving the room there each time.
+        let mover = if i % 2 == 0 { INBOX } else { TODAY };
+        s.move_view(mover, Some(SOMEDAY_VIEW)).unwrap();
+        let titles = list_titles(&s);
+        let at = titles.iter().position(|t| t == "Someday").unwrap();
+        assert_eq!(titles[at - 1], if i % 2 == 0 { "Inbox" } else { "Today" });
+    }
+}
+
+#[test]
+fn any_list_can_be_hidden_and_keeps_its_tasks_and_place() {
+    let s = Store::open_in_memory().unwrap();
+    let work = s.create_view("Work", "#work").unwrap();
+    add(&s, &work, "report");
+    let order = list_titles(&s);
+    let all: Vec<String> = s.views(today()).unwrap().into_iter().map(|v| v.id).collect();
+    for id in &all {
+        s.set_view_hidden(id, true).unwrap();
+    }
+    assert_eq!(hidden(&s), order, "all of them, in place");
+    assert_eq!(open(&s, &work), ["report"], "it still opens");
+    add(&s, INBOX, "still lands there");
+    assert_eq!(open(&s, INBOX), ["still lands there"]);
+
+    let edits = s.edits();
+    s.set_view_hidden(INBOX, true).unwrap();
+    assert_eq!(s.edits(), edits, "hidden already");
+    s.set_view_hidden(INBOX, false).unwrap();
+    assert!(!hidden(&s).contains(&"Inbox".to_owned()));
+    s.undo().unwrap();
+    assert!(hidden(&s).contains(&"Inbox".to_owned()));
+    assert!(s.set_view_hidden("nope", true).is_err());
+    assert!(s.set_view_hidden("#work", true).is_err(), "a tag isn't a list");
+}
+
+#[test]
+fn lists_moved_and_hidden_on_two_devices_merge() {
+    let (a, b) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+    let mut log = Log::default();
+    // Placed once already, so each move below writes only its own.
+    a.move_view(TODAY, Some(INBOX)).unwrap();
+    log.sync(&a);
+    log.sync(&b);
+
+    a.move_view(ALL_TASKS, Some(TODAY)).unwrap();
+    a.set_view_hidden(SOMEDAY_VIEW, true).unwrap();
+    b.move_view(INBOX, None).unwrap();
+    b.set_view_hidden(UPCOMING, true).unwrap();
+    let work = b.create_view("Work", "#work").unwrap();
+    for store in [&a, &b, &a] {
+        log.sync(store);
+    }
+    for s in [&a, &b] {
+        let titles = ["All tasks", "Today", "Upcoming", "Someday", "Inbox", "Work"];
+        assert_eq!(list_titles(s), titles);
+        assert_eq!(hidden(s), ["Upcoming", "Someday"]);
+    }
+    // Undo takes back this device's move, not the other's.
+    a.undo().unwrap();
+    a.undo().unwrap();
+    log.sync(&a);
+    log.sync(&b);
+    let titles = ["Today", "Upcoming", "Someday", "All tasks", "Inbox", "Work"];
+    assert_eq!(list_titles(&b), titles);
+    assert_eq!(hidden(&b), ["Upcoming"]);
+    a.delete_view(&work).unwrap();
 }

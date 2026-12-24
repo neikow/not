@@ -174,7 +174,7 @@ struct OnboardingSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 tip("checkmark.circle", "The menu bar: add a task or tick one off without switching apps.")
                 tip("square.and.arrow.down", "Services → Add to not: send selected text, a link or a picture from any app.")
-                tip("keyboard", "⌘1–4 jump to Inbox, Today, Upcoming, Someday; ⌥⌘↑↓ step through lists.")
+                tip("keyboard", "⌘1–4 open the first four lists in the sidebar; ⌥⌘↑↓ step through lists.")
                 tip("link", "Scripts, Shortcuts and Raycast can add tasks with not://add?title=…")
             }
         }

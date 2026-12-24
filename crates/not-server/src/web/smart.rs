@@ -1,6 +1,7 @@
 //! Making, editing and deleting smart lists (saved views, ADR 0014): by picking what they show, or
 //! by typing a filter. The choices are only another way to write the filter ([`FilterPicks`]), so
-//! the form boils down to a name and a filter either way.
+//! the form boils down to a name and a filter either way. Also the page that orders and hides
+//! lists, built-in ones included (ADR 0041).
 
 use super::*;
 use axum::Json;
@@ -11,6 +12,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/lists/new", get(new_page).post(create_list))
         .route("/lists/preview", post(preview))
+        .route("/lists/edit", get(arrange_page))
+        .route("/lists/{list}/move", post(move_list))
+        .route("/lists/{list}/show", post(show_list))
         .route("/l/{list}/edit", get(edit_page).post(save_list))
         .route("/l/{list}/delete", post(delete_list))
         .route("/l/{list}/restore", post(restore_list))
@@ -478,4 +482,105 @@ async fn restore_list(
     }
     state.publish_replica();
     Redirect::to(&format!("/l/{}", urlencode(&id))).into_response()
+}
+
+/// Every list in order, to move and to hide.
+async fn arrange_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let today = today(&headers);
+    let views = match store.views(today) {
+        Ok(views) => views,
+        Err(e) => return core_error(e),
+    };
+    let mut body = String::from(
+        r#"<main data-live="main"><h1>Edit lists</h1><p class="muted">A hidden list keeps its tasks. It's only left out where you browse lists.</p><ul class="cards arrange">"#,
+    );
+    for (i, v) in views.iter().enumerate() {
+        let title = esc(&v.title);
+        let to = |to: &str, label: &str, off: bool| {
+            format!(
+                r#"<button class="chip" name="to" value="{to}" aria-label="Move {title} {to}"{}>{label}</button>"#,
+                if off { " disabled" } else { "" }
+            )
+        };
+        let _ = write!(
+            body,
+            r#"<li{off}><strong>{icon}<a href="/l/{id}">{title}</a></strong><form method="post" action="/lists/{id}/move" class="fields">{up}{down}</form><form method="post" action="/lists/{id}/show"><button class="chip" name="shown" value="{shown}" aria-label="{label} {title}">{label}</button></form></li>"#,
+            off = if v.hidden { r#" class="off""# } else { "" },
+            icon = icon(if v.built_in { &v.id } else { "filter" }),
+            id = esc(&urlencode(&v.id)),
+            up = to("up", "↑", i == 0),
+            down = to("down", "↓", i + 1 == views.len()),
+            shown = v.hidden,
+            label = if v.hidden { "Show" } else { "Hide" },
+        );
+    }
+    body.push_str("</ul></main>");
+    let place = Place {
+        section: "tasks",
+        ..Place::default()
+    };
+    owner_page(&store, today, &place, "Edit lists", &body).into_response()
+}
+
+/// Changes the lists, then shows them again.
+fn arrange(
+    state: &AppState,
+    headers: &HeaderMap,
+    change: impl FnOnce(&Store) -> not_core::Result<()>,
+) -> Response {
+    let store = match owner_store(state, headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let changed = change(&store);
+    state.publish_replica();
+    match changed {
+        Ok(()) => Redirect::to("/lists/edit").into_response(),
+        Err(Error::NotFound(_)) => not_found(),
+        Err(e) => core_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct MoveTo {
+    to: String,
+}
+
+async fn move_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<MoveTo>,
+) -> Response {
+    let today = today(&headers);
+    arrange(&state, &headers, |store| {
+        let ids: Vec<String> = store.views(today)?.into_iter().map(|v| v.id).collect();
+        let at = ids
+            .iter()
+            .position(|v| *v == id)
+            .ok_or_else(|| Error::NotFound(id.clone()))?;
+        let before = match form.to.as_str() {
+            "up" => at.saturating_sub(1),
+            _ => at + 2,
+        };
+        store.move_view(&id, ids.get(before).map(String::as_str))
+    })
+}
+
+#[derive(Deserialize)]
+struct Shown {
+    shown: bool,
+}
+
+async fn show_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<Shown>,
+) -> Response {
+    arrange(&state, &headers, |store| store.set_view_hidden(&id, !form.shown))
 }
