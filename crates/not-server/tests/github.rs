@@ -49,6 +49,10 @@ struct Hub {
     /// Issues, pull requests and repositories read without signing in, and whether that is allowed.
     anonymous: u32,
     limited: bool,
+    /// What opening an issue answers, and whether it's opened then.
+    opening: Option<(StatusCode, bool)>,
+    /// Whether the owner can be assigned what they open.
+    cant_assign: bool,
     revoked: Vec<String>,
 }
 
@@ -66,6 +70,8 @@ struct Issue {
     reviewers: Vec<i64>,
     /// Deleted at GitHub.
     gone: bool,
+    /// Of one opened through the API.
+    body: Option<String>,
     /// Stands in for `updated_at`.
     version: u32,
 }
@@ -81,6 +87,7 @@ fn issue(repo: i64, number: u64, title: &str, mine: bool) -> Issue {
         draft: false,
         reviewers: Vec::new(),
         gone: false,
+        body: None,
         version: 0,
     }
 }
@@ -108,7 +115,8 @@ impl Hub {
             "id": i.repo * 1000 + i.number as i64, "number": i.number, "title": i.title,
             "state": if i.open { "open" } else { "closed" },
             "html_url": format!("https://github.com/{name}/{}/{}", if i.pull_request { "pull" } else { "issues" }, i.number),
-            "created_at": format!("2026-01-{:02}T00:00:00Z", i.number),
+            "created_at": format!("{}-01-{:02}T00:00:00Z", if i.body.is_some() { 2999 } else { 2026 }, i.number),
+            "body": i.body,
             "assignees": if i.mine { json!([{ "id": 7, "login": "octocat" }]) } else { json!([]) },
             "repository": { "id": id, "full_name": name, "private": private },
         });
@@ -246,7 +254,44 @@ async fn of_repo(
     let name = format!("{owner}/{name}");
     let repo = hub.all_repos().find(|r| r.1 == name);
     let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
+    if q.contains_key("creator") {
+        assert_eq!((q["state"].as_str(), q["creator"].as_str()), ("all", "octocat"));
+        assert!(q["since"].ends_with('Z'));
+        let made = hub.issues.iter().filter(|i| i.repo == id && i.body.is_some());
+        let made: Vec<Value> = made.map(|i| hub.issue_json(i)).collect();
+        return Ok(Json(page_of(&made, &q).into()));
+    }
     Ok(Json(page_of(&hub.open_issues(|i| i.repo == id), &q).into()))
+}
+
+async fn open_one(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+    Json(sent): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    let mut hub = hub.lock().unwrap();
+    let id = hub.readable(&headers, &format!("{owner}/{name}"))?;
+    assert_eq!(sent["assignees"], json!(["octocat"]));
+    let opening = hub.opening;
+    if let Some((status, false)) = opening {
+        return Err(status);
+    }
+    let made = Issue {
+        body: Some(sent["body"].as_str().unwrap().to_owned()),
+        ..issue(
+            id,
+            20 + hub.issues.len() as u64,
+            sent["title"].as_str().unwrap(),
+            !hub.cant_assign,
+        )
+    };
+    let answer = hub.issue_json(&made);
+    hub.issues.push(made);
+    match opening {
+        Some((status, _)) => Err(status),
+        None => Ok((StatusCode::CREATED, Json(answer))),
+    }
 }
 
 async fn one_issue(
@@ -395,6 +440,8 @@ async fn start() -> (AppState, Shared) {
         checks: 0,
         anonymous: 0,
         limited: false,
+        opening: None,
+        cant_assign: false,
         revoked: Vec::new(),
     }));
     let router = Router::new()
@@ -404,7 +451,7 @@ async fn start() -> (AppState, Shared) {
         .route("/user/installations/{id}/repositories", on_get(repositories))
         .route("/issues", on_get(assigned))
         .route("/repos/{owner}/{name}", on_get(one_repo))
-        .route("/repos/{owner}/{name}/issues", on_get(of_repo))
+        .route("/repos/{owner}/{name}/issues", on_get(of_repo).post(open_one))
         .route("/repos/{owner}/{name}/issues/{number}", on_get(one_issue))
         .route("/repos/{owner}/{name}/pulls/{number}", on_get(one_pull))
         .route("/search/issues", on_get(search))
@@ -1007,6 +1054,151 @@ async fn a_search_that_is_behind_changes_no_task() {
     assert_eq!(phone.task("waiting").await.completed_at, None);
     assert!(phone.task("reviewed").await.completed_at.is_some());
     assert_eq!(phone.titles().await.len(), 2);
+}
+
+fn opened(hub: &Shared) -> usize {
+    hub.lock().unwrap().issues.len()
+}
+
+#[tokio::test]
+async fn an_issue_is_opened_from_a_task() {
+    let (state, hub) = start().await;
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    assert_eq!(phone.client.github().await.unwrap().account, None);
+    connect(&state, &hub, &cookie).await;
+    let github = phone.client.github().await.unwrap();
+    assert_eq!(github.account.as_deref(), Some("octocat"));
+    assert_eq!(github.repos[0].name, "octocat/one");
+
+    let day = Date::parse("2026-11-08").unwrap();
+    let id = phone.store.add_task("inbox", "Crash", day).unwrap();
+    phone.store.set_notes(&id, "Often").unwrap();
+    let ask = |task: &str| not_core::CreateIssue {
+        task_id: task.to_owned(),
+        repo_id: 1,
+        title: "Crash".into(),
+        body: "Often".into(),
+    };
+    // Not synced by hand: the client does.
+    let made = phone.client.create_issue(&phone.store, &ask(&id)).await.unwrap();
+    assert_eq!(made.name, "octocat/one#20");
+    let task = phone.store.task_by_id(&id).unwrap();
+    assert_eq!(task.link.unwrap().url, made.url, "the link came back at once");
+    assert_eq!(task.notes, "Often");
+
+    // Asked again, as after a lost answer: the same one. And a check doesn't bring it in again.
+    let again = phone.client.create_issue(&phone.store, &ask(&id)).await.unwrap();
+    assert_eq!((again, opened(&hub)), (made, 1));
+    state.check_github().await;
+    assert_eq!(phone.titles().await, ["Crash"]);
+    change(&hub, 20, |i| i.open = false);
+    state.check_github().await;
+    assert!(phone.task("Crash").await.completed_at.is_some());
+
+    // GitHub leaves out the assignee: not a reason to throw the task away.
+    hub.lock().unwrap().cant_assign = true;
+    let id = phone.store.add_task("inbox", "Other", day).unwrap();
+    let other = not_core::CreateIssue {
+        title: "Other".into(),
+        ..ask(&id)
+    };
+    phone.client.create_issue(&phone.store, &other).await.unwrap();
+    state.check_github().await;
+    assert!(phone.task("Other").await.link.is_some());
+}
+
+#[tokio::test]
+async fn a_lost_answer_never_opens_a_second_issue() {
+    let (state, hub) = start().await;
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    let day = Date::parse("2026-11-08").unwrap();
+    let open = async |title: &str| {
+        let id = match phone
+            .store
+            .all_tasks()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == title)
+        {
+            Some(task) => task.id,
+            None => phone.store.add_task("inbox", title, day).unwrap(),
+        };
+        let issue = not_core::CreateIssue {
+            task_id: id,
+            repo_id: 1,
+            title: title.into(),
+            body: "a\nb ".into(),
+        };
+        let made = phone.client.create_issue(&phone.store, &issue).await;
+        made.map(|i| i.name).map_err(|e| e.to_string())
+    };
+    let answers = |answer| hub.lock().unwrap().opening = answer;
+
+    // Opened, but the answer was lost: the next try finds it.
+    answers(Some((StatusCode::BAD_GATEWAY, true)));
+    let error = open("tried again").await.unwrap_err();
+    assert!(error.contains("won't open a second one"), "{error}");
+    answers(None);
+    assert_eq!(open("tried again").await.unwrap(), "octocat/one#20");
+    assert_eq!(opened(&hub), 1);
+
+    // Without another try, the next check does, instead of bringing in a second task.
+    answers(Some((StatusCode::BAD_GATEWAY, true)));
+    open("left").await.unwrap_err();
+    state.check_github().await;
+    assert!(phone.task("left").await.link.is_some());
+    assert_eq!(phone.titles().await.len(), 2);
+
+    // Not opened: the next try does. The same text as another task's issue isn't taken for it.
+    answers(Some((StatusCode::BAD_GATEWAY, false)));
+    open("not opened").await.unwrap_err();
+    answers(None);
+    open("not opened").await.unwrap();
+    assert_eq!(opened(&hub), 3);
+
+    // Refused for good.
+    answers(Some((StatusCode::FORBIDDEN, false)));
+    let error = open("refused").await.unwrap_err();
+    assert!(
+        error.contains("doesn't let the app write issues in octocat/one"),
+        "{error}"
+    );
+    assert_eq!(phone.task("refused").await.link, None);
+}
+
+#[tokio::test]
+async fn the_web_shows_an_issue_before_it_is_opened() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().repos[0][1].2 = true;
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    let day = Date::parse("2026-11-08").unwrap();
+    let id = phone.store.add_task("inbox", "<i>Crash", day).unwrap();
+    phone.store.set_notes(&id, "Often\n<b>").unwrap();
+    phone.tasks().await;
+    let (_, _, html) = get(&state, &format!("/t/{id}"), &cookie).await;
+    assert!(!html.contains("Create GitHub issue"), "GitHub isn't connected");
+    connect(&state, &hub, &cookie).await;
+    let (_, _, html) = get(&state, &format!("/t/{id}"), &cookie).await;
+    assert!(html.contains("Create GitHub issue"));
+
+    let page = format!("/t/{id}/issue");
+    let (_, _, html) = get(&state, &page, &cookie).await;
+    assert!(html.contains("octocat/one · Public") && html.contains("octocat/two · Private"));
+    assert!(html.contains("&lt;i&gt;Crash") && html.contains("Often\n&lt;b&gt;"));
+    let form = "repo=1&title=%3Ci%3ECrash&body=Often%0D%0A%3Cb%3E";
+    assert_eq!(post(&state, &page, form, "").await.1, "/login");
+    hub.lock().unwrap().opening = Some((StatusCode::GONE, false));
+    let (status, _, html) = post(&state, &page, form, &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(html.contains("Issues are turned off in octocat/one") && html.contains("checked"));
+    hub.lock().unwrap().opening = None;
+    post(&state, &page, form, &cookie).await;
+    assert_eq!(hub.lock().unwrap().issues[0].body.as_deref(), Some("Often\n<b>"));
+    assert!(phone.task("<i>Crash").await.link.is_some());
 }
 
 #[tokio::test]

@@ -81,6 +81,8 @@ final class AppModel {
     /// The Inbox, one task at a time (see `ProcessInboxSheet`).
     var processingInbox = false
     var showsLogbook = false
+    /// The task a GitHub issue is about to be opened from.
+    var issueFrom: TaskItem?
     /// Bumped to move keyboard focus to the add-task field (⌘N).
     private(set) var addFieldFocusRequests = 0
 
@@ -551,6 +553,28 @@ final class AppModel {
     /// Makes a task that follows GitHub a normal one.
     func unlink(_ task: TaskItem) {
         run { try store.unlink(id: task.id) }
+    }
+
+    /// Whether an issue can be opened from it: one that is open, doesn't repeat and follows none.
+    func canBecomeIssue(_ task: TaskItem) -> Bool {
+        syncInfo != nil && task.link == nil && task.repeat == nil && task.completedAt == nil
+    }
+
+    func issueDraft(_ id: String) -> IssueDraft? { run { try store.issueDraft(taskId: id) } }
+
+    /// The owner's GitHub as the server has it, or why it can't be asked.
+    func github() async -> (status: GithubStatus?, problem: String?) {
+        let store = store
+        do { return (try await store.github(), nil) } catch { return (nil, Self.describe(error)) }
+    }
+
+    /// Opens an issue; returns why it didn't work, if so.
+    func openIssue(_ taskID: String, in repo: GithubRepo, _ draft: IssueDraft) async -> String? {
+        let store = store
+        do {
+            _ = try await store.issueFromTask(taskId: taskID, repoId: repo.id, draft: draft)
+            return nil
+        } catch { return Self.describe(error) }
     }
 
     func toggle(_ task: TaskItem) {

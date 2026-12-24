@@ -428,6 +428,9 @@ mod client {
         retry_at: Instant,
     }
 
+    const NEEDS_SERVER: &str =
+        "Opening an issue needs your server, which can't be reached. Nothing was sent.";
+
     impl SyncClient {
         pub fn new(base_url: &str, token: &str) -> Self {
             let tls = Arc::new(tls_config());
@@ -560,6 +563,48 @@ mod client {
                 .send()
                 .await?;
             Ok(checked(response)?.json().await?)
+        }
+
+        /// Who is signed in to GitHub on the server, and where issues can be opened.
+        pub async fn github(&self) -> Result<not_protocol::GithubStatus> {
+            let request = self.http.get(format!("{}/github", self.base));
+            let response = request.bearer_auth(&self.token).send().await;
+            let response = response.map_err(|_| Error::Invalid(NEEDS_SERVER.into()))?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return Err(Error::Invalid(
+                    "Your server is too old to open issues: update it.".into(),
+                ));
+            }
+            Ok(checked(response)?.json().await?)
+        }
+
+        /// Opens an issue from a task and links them. Syncs first, as the server needs the task, and after,
+        /// for the link. Can be tried again: it never opens a second one.
+        pub async fn create_issue(
+            &self,
+            store: &Store,
+            issue: &not_protocol::CreateIssue,
+        ) -> Result<not_protocol::CreatedIssue> {
+            self.sync(store).await.map_err(|e| match e {
+                Error::Net(_) => Error::Invalid(NEEDS_SERVER.into()),
+                e => e,
+            })?;
+            let request = self.http.post(format!("{}/github/issues", self.base));
+            let response = request.bearer_auth(&self.token).json(issue).send().await;
+            let lost = |_| {
+                Error::Invalid(
+                    "The server didn't answer, so the issue may be there or not. Trying again won't open a second one."
+                        .into(),
+                )
+            };
+            let response = response.map_err(lost)?;
+            if response.status() == StatusCode::UNPROCESSABLE_ENTITY {
+                return Err(Error::Invalid(response.text().await.map_err(lost)?));
+            }
+            let created = checked(response)?.json().await.map_err(lost)?;
+            // The issue is there; its link also comes with the next round.
+            let _ = self.sync(store).await;
+            Ok(created)
         }
 
         /// The link stops working at once.

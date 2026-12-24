@@ -188,6 +188,42 @@ pub struct CreateShare {
     pub can_edit: bool,
 }
 
+/// The owner's GitHub, for making issues (`GET /github`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubStatus {
+    /// Who is signed in; `None` when GitHub isn't connected, or has to be again.
+    pub account: Option<String>,
+    /// Where the app is installed, by name.
+    pub repos: Vec<GithubRepoInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubRepoInfo {
+    /// GitHub's.
+    pub id: i64,
+    /// `owner/name`.
+    pub name: String,
+    pub private: bool,
+}
+
+/// Opens an issue from a task and links them (`POST /github/issues`, answered with [`CreatedIssue`]).
+/// Asking again for the same task never opens a second one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateIssue {
+    pub task_id: String,
+    pub repo_id: i64,
+    /// As the user saw them.
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedIssue {
+    /// `owner/name#12`.
+    pub name: String,
+    pub url: String,
+}
+
 /// Where a share link points, from the server URL a device syncs with.
 pub fn share_url(server_url: &str, token: &str) -> String {
     format!("{}/s/{token}", server_url.trim_end_matches('/'))

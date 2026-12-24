@@ -31,6 +31,7 @@ Look here before naming or drawing something, and add what's new.
 | On hold | A habit resting without breaking its streak | Paused (a timed habit's state) |
 | AI agent | A program such as Claude Code, let in over MCP | Bot, Assistant, MCP client |
 | Trash | Where deleted things wait 30 days | Bin, Deleted |
+| Create GitHub issue | Publishing a task as an issue, which it then follows | Export, Convert, Send |
 | Unlink | Making a task that follows GitHub a normal one | Disconnect (that's the whole of GitHub), Detach |
 
 The Mac writes buttons and menus in title case ("Same Again"), as Mac apps do; the others in sentence

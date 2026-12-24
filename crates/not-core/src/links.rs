@@ -87,13 +87,17 @@ pub struct GithubLink {
 
 impl GithubIssue {
     fn key(&self) -> String {
-        format!("github:{}/{}", self.repo_id, self.number)
+        key_of(self.repo_id, self.number)
     }
 
     fn one_line_title(&self) -> String {
         clean_title(&self.title.split_whitespace().collect::<Vec<_>>().join(" "))
             .unwrap_or_else(|_| format!("{}#{}", self.repo, self.number))
     }
+}
+
+fn key_of(repo_id: i64, number: u64) -> String {
+    format!("github:{repo_id}/{number}")
 }
 
 fn parse_key(key: &str) -> Option<(i64, u64)> {
@@ -200,6 +204,44 @@ impl Store {
         self.transact_with_origin(ORIGIN, || {
             // GitHub lists the newest first, and new tasks go on top.
             issues.iter().rev().try_for_each(|issue| self.follow(issue))
+        })
+    }
+
+    /// Whether an issue can be opened from a task: one that is open, doesn't repeat and follows none.
+    pub fn can_link(&self, id: &str) -> Result<()> {
+        let task = self.task_by_id(id)?;
+        if task.link.is_some() {
+            return Err(Error::Linked);
+        }
+        let why = if task.completed_at.is_some() {
+            "a task that is done can't become an issue"
+        } else if task.repeat.is_some() {
+            "a task that repeats can't become an issue, as issues don't"
+        } else {
+            return Ok(());
+        };
+        Err(Error::Invalid(why.into()))
+    }
+
+    /// Whether this issue has, or had, a task.
+    pub fn knows_issue(&self, repo_id: i64, number: u64) -> bool {
+        self.links.get(&key_of(repo_id, number)).is_some()
+    }
+
+    /// Makes a task follow the issue opened from it. Not `mine` when GitHub didn't assign it to the
+    /// owner: then it stays although it isn't theirs, as one taken out of the trash does. For the server.
+    pub fn link_issue(&self, id: &str, issue: &GithubIssue, mine: bool) -> Result<()> {
+        let node = self.node(id, &[projection::KIND_TASK])?;
+        let meta = self.tasks.get_meta(node)?;
+        refuse_linked(&meta)?;
+        self.transact_with_origin(ORIGIN, || {
+            meta.insert(LINK, issue.key())?;
+            self.links.insert(&issue.key(), Seen::Kept(node).write())?;
+            self.follow(issue)?;
+            if !mine {
+                self.links.insert(&issue.key(), Seen::Away(node).write())?;
+            }
+            Ok(())
         })
     }
 

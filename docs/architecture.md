@@ -243,7 +243,8 @@ owner ([ADR 0042](adr/0042-reviews-as-tasks.md)), also in public repositories wi
 `Store::follow_github` (`crates/not-core/src/links.rs`), which adds, renames, completes, reopens and trashes their tasks
 ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). It also runs, without asking GitHub, when a device syncs.
 The account, tokens and repositories are in the server's log database (`github_account`, `github_repo`), never
-in the synced doc.
+in the synced doc. An issue is opened from a task by `POST /v1/github/issues` (`github/create.rs`,
+[ADR 0045](adr/0045-issues-from-tasks.md)); what was sent waits in `github_sent` until GitHub's answer is known.
 
 ## Roadmap
 
