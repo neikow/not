@@ -347,6 +347,25 @@ async fn clients_with_a_handshake() {
     );
 }
 
+/// A stack overflow would end the test process, and the server with it, rather than fail one request.
+#[tokio::test]
+async fn json_nested_past_the_limit_gets_an_answer() {
+    let s = Setup::new().await;
+    let bearer = format!("Bearer {}", s.token);
+    let mut params = "1".to_owned();
+    for _ in 0..200 {
+        let nested = format!("{}{params}{}", "[".repeat(120), "]".repeat(120));
+        let nested = nested.replace('\\', "\\u005c").replace('"', "\\u0022");
+        params = format!(r#"{{"$serde_json::private::RawValue":"{nested}"}}"#);
+    }
+    let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{params}}}"#);
+    let (status, body) = s.send(&[("authorization", &bearer)], body).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::BAD_REQUEST, &json!(-32700))
+    );
+}
+
 #[tokio::test]
 async fn clients_of_the_current_protocol() {
     const NOW: &str = "2026-07-28";
