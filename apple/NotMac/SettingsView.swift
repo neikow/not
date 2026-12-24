@@ -206,6 +206,9 @@ private struct PairedView: View {
                 LabeledContent("Server", value: info.serverUrl)
                 LabeledContent("This Mac", value: info.deviceName)
                 LabeledContent("Status", value: status)
+                if case let .synced(problem?) = model.syncState {
+                    Text(problem).font(.caption).foregroundStyle(.secondary)
+                }
                 HStack {
                     Spacer()
                     // Lives here, not in the device list, which can't load once the server rejects us.

@@ -51,7 +51,7 @@ open class NotApp : Application() {
 
         override fun onSyncState(state: SyncState) {
             _syncState.value = state
-            if (state == SyncState.Synced) _lastSynced.value = System.currentTimeMillis()
+            if (state is SyncState.Synced) _lastSynced.value = System.currentTimeMillis()
         }
     }
 
