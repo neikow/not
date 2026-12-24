@@ -26,6 +26,7 @@ crates/
     src/notes.rs, checklist.rs, markdown.rs, images.rs   Notes, checklists, editor spans, blobs
     src/habits.rs, timed.rs, workouts.rs, catalog.rs     Habits (check-ins and timed), workouts, exercise catalogue
     src/trash.rs       Deleted items: list, restore, delete for good, 30-day purge
+    src/links.rs       Tasks linked to GitHub issues (ADR 0039)
     src/export.rs      JSON export, backup/restore
     src/sync.rs        SyncClient, LiveSync (push/pull/WebSocket)
     tests/             Integration tests, one file per area; tests/common = in-memory server log;
@@ -46,8 +47,9 @@ android/           Compose app. Own design system in ui/ (no Material 3). widget
 scripts/           build-apple.sh, build-android.sh (core + bindings), fetch-exercises.sh
 docs/              architecture.md, words-and-icons.md, adr/NNNN-*.md
 deploy/            portainer-stack.yml: production server stack (ghcr image, `nginx` network)
-.github/workflows/ ci.yml: tests on every push/PR; a version tag releases (APK, Mac installer,
-                   server image);
+.github/workflows/ ci.yml: tests on every push/PR, and the Mac app's build on a PR that touches it;
+                   a version tag releases (APK, Mac installer, server image);
+                   audit.yml: cargo audit, weekly and when Cargo.lock changes;
                    mac.yml: rebuild a release's Mac installer (.dmg), run by hand
 ```
 
@@ -124,9 +126,12 @@ A release is a version tag on `main`: `git tag v0.2.3 && git push origin v0.2.3`
 add the release's highlights to `crates/not-core/src/changelog.rs` (the apps' What's new, shown
 once after an update). Pushes to `main`
 and pull requests only run the tests (`.github/workflows/ci.yml`: Rust fmt, clippy, tests; Android
-core build and unit tests). A `vMAJOR.MINOR.PATCH` tag, once its tests pass, runs:
+core build and unit tests). A pull request that touches `apple/`, `crates/`, `scripts/`, the
+Cargo files or `ci.yml` also builds the Mac app, without packing it; the Swift code has no tests.
+A `vMAJOR.MINOR.PATCH` tag, once its tests pass, runs:
 
-- **android**: the release APK signed with the release key, `versionName` = the tag's version,
+- **android**, then **sign**: the release APK, built unsigned, then signed with the release key in a job of
+  its own, so no third-party action runs near the key; `versionName` = the tag's version,
   `versionCode` = MAJOR·10000 + MINOR·100 + PATCH (so minor and patch stay under 100, and each
   release installs over the last);
 - **mac**: the Release app, ad-hoc signed, packed as the drag-and-drop installer
@@ -143,8 +148,7 @@ checks that the built APK and Mac app say it before publishing them.
 - Signing secrets (repo settings → Secrets → Actions): `NOT_KEYSTORE_BASE64`, `NOT_KEYSTORE_PASSWORD`,
   `NOT_KEY_ALIAS`, `NOT_KEY_PASSWORD`. The keystore itself lives outside the repo
   (`~/.android/not-release.jks` + `not-release.env`). Losing it means users must uninstall to update.
-- Obtainium: add the GitHub repo URL as the source; the repo is private, so give Obtainium a GitHub
-  token with read access to it (Obtainium settings → GitHub personal access token).
+- Obtainium: add the GitHub repo URL as the source. The repo is public, so it needs no token.
 - Versions only go up: never reuse or lower a tag (the last push-based release was v0.1.11). v0.2.1 and
   v0.4.0 failed in CI and were never published.
 - The apps behave differently on a release's own version (What's new opens), so `make android-test` and

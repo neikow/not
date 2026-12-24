@@ -347,6 +347,25 @@ async fn clients_with_a_handshake() {
     );
 }
 
+/// A stack overflow would end the test process, and the server with it, rather than fail one request.
+#[tokio::test]
+async fn json_nested_past_the_limit_gets_an_answer() {
+    let s = Setup::new().await;
+    let bearer = format!("Bearer {}", s.token);
+    let mut params = "1".to_owned();
+    for _ in 0..200 {
+        let nested = format!("{}{params}{}", "[".repeat(120), "]".repeat(120));
+        let nested = nested.replace('\\', "\\u005c").replace('"', "\\u0022");
+        params = format!(r#"{{"$serde_json::private::RawValue":"{nested}"}}"#);
+    }
+    let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{params}}}"#);
+    let (status, body) = s.send(&[("authorization", &bearer)], body).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::BAD_REQUEST, &json!(-32700))
+    );
+}
+
 #[tokio::test]
 async fn clients_of_the_current_protocol() {
     const NOW: &str = "2026-07-28";
@@ -516,6 +535,30 @@ async fn tasks_are_added_changed_and_completed() {
 }
 
 #[tokio::test]
+async fn a_month_end_repeat_keeps_its_day_when_an_agent_edits_it() {
+    let s = Setup::new().await;
+    let added = s
+        .call(
+            "add_task",
+            json!({ "title": "Rent", "start": "2027-01-31", "repeat": "every month", "today": TODAY }),
+        )
+        .await;
+    let complete = json!({ "ids": [id(&added)], "today": "2027-01-31" });
+    let done = s.call("complete_tasks", complete).await;
+    let task = &done["tasks"][0];
+    assert_eq!(task["start"], "2027-02-28");
+    // What it read, sent back.
+    s.call(
+        "update_task",
+        json!({ "id": id(&added), "start": task["start"], "repeat": task["repeat"], "time": "09:00", "today": TODAY }),
+    )
+    .await;
+    let complete = json!({ "ids": [id(&added)], "today": "2027-02-28" });
+    let done = s.call("complete_tasks", complete).await;
+    assert_eq!(done["tasks"][0]["start"], "2027-03-31");
+}
+
+#[tokio::test]
 async fn lists_show_the_tasks_the_apps_would() {
     let s = Setup::new().await;
     let groceries = s.phone.create_view("Groceries", "#groceries").unwrap();
@@ -581,6 +624,116 @@ async fn lists_show_the_tasks_the_apps_would() {
         .refused("update_task", json!({ "id": id(&bread), "parent_id": id(rye) }))
         .await;
     assert!(text.contains("under itself"), "{text}");
+}
+
+#[tokio::test]
+async fn a_plan_is_added_in_one_call() {
+    let s = Setup::new().await;
+    let trip = s.call("add_task", json!({ "title": "Trip" })).await;
+    let added = s
+        .call(
+            "add_tasks",
+            json!({
+                "tasks": [
+                    { "title": "Pack\ntoday", "list": "today", "tags": ["home"], "subtasks": [
+                        { "title": "Clothes", "priority": "high", "notes": "warm", "subtasks": [{ "title": "Socks" }] },
+                        { "title": "Passport", "deadline": "2026-11-20" },
+                    ] },
+                    { "title": "Book hotel", "parent_id": id(&trip), "start": "2026-11-10", "time": "18:30" },
+                    { "title": "Rest" },
+                ],
+                "today": TODAY,
+            }),
+        )
+        .await;
+    let rows = added["tasks"].as_array().unwrap();
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|t| (t["title"].as_str().unwrap(), t["depth"].as_u64().unwrap_or(0)))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Pack today", 0),
+            ("Clothes", 1),
+            ("Socks", 2),
+            ("Passport", 1),
+            ("Book hotel", 0),
+            ("Rest", 0)
+        ]
+    );
+    assert_eq!(
+        (&rows[0]["start"], &rows[0]["tags"][0]),
+        (&json!(TODAY), &json!("home"))
+    );
+    assert_eq!(
+        (&rows[1]["priority"], &rows[1]["has_notes"]),
+        (&json!("high"), &json!(true))
+    );
+    assert_eq!(rows[3]["deadline"], "2026-11-20");
+    assert_eq!(
+        (&rows[4]["parent_id"], &rows[4]["time"]),
+        (&trip["id"], &json!("18:30"))
+    );
+
+    s.sync().await;
+    for row in rows {
+        assert_eq!(
+            s.phone.task_by_id(id(row)).unwrap().title,
+            row["title"].as_str().unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn one_refused_task_adds_none_and_says_which() {
+    let s = Setup::new().await;
+    let good = json!({ "title": "good" });
+    for (bad, says) in [
+        (json!({ "title": " " }), "tasks[1]: A task needs a title"),
+        (json!({}), "tasks[1]: Invalid arguments: missing field `title`"),
+        (json!("just text"), "tasks[1]: Invalid arguments"),
+        (
+            json!({ "title": "x", "start": "soon" }),
+            "tasks[1]: “soon” isn't a date",
+        ),
+        (json!({ "title": "x", "list": "nope" }), "tasks[1]: "),
+        (json!({ "title": "x", "parent_id": "7@7" }), "Look it up again"),
+        (json!({ "title": "x", "today": TODAY }), "unknown field `today`"),
+        (
+            json!({ "title": "x", "subtasks": "y" }),
+            "tasks[1]: subtasks must be",
+        ),
+        (
+            json!({ "title": "x", "subtasks": ["y"] }),
+            "tasks[1].subtasks[0]: ",
+        ),
+        (
+            json!({ "title": "x", "subtasks": [{ "title": "y", "subtasks": [{ "title": "z" }, { "title": "z", "priority": "urgent" }] }] }),
+            "tasks[1].subtasks[0].subtasks[1]: “urgent” isn't a priority",
+        ),
+        (
+            json!({ "title": "x", "subtasks": [{ "title": "y", "list": "today" }] }),
+            "tasks[1].subtasks[0]: Invalid arguments: unknown field `list`",
+        ),
+    ] {
+        let text = s.refused("add_tasks", json!({ "tasks": [good, bad] })).await;
+        assert!(text.contains(says), "{text}");
+        assert!(text.ends_with("Nothing was added."), "{text}");
+    }
+    s.refused("add_tasks", json!({ "tasks": [] })).await;
+    let parent = |n: usize| json!({ "title": "p", "subtasks": vec![good.clone(); n] });
+    let text = s
+        .refused("add_tasks", json!({ "tasks": [parent(50), parent(49)] }))
+        .await;
+    assert!(text.contains("101") && text.contains("at most 100"), "{text}");
+    let found = s.call("search", json!({ "query": "good" })).await;
+    assert_eq!(found["tasks"].as_array().unwrap().len(), 0);
+
+    let added = s
+        .call("add_tasks", json!({ "tasks": [parent(50), parent(48)] }))
+        .await;
+    assert_eq!(added["tasks"].as_array().unwrap().len(), 100);
 }
 
 #[tokio::test]

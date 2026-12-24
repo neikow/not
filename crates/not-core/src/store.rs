@@ -12,6 +12,7 @@ use not_protocol::Seq;
 use rusqlite::Connection;
 
 use crate::date::Date;
+use crate::links::{self, TaskLink};
 use crate::parse::{self, ParsedTask};
 use crate::projection::{
     self, COMPLETED_AT, DEADLINE, DELETED_AT, DUE, DUE_TIME, Dirty, KIND, KIND_TASK, NOTES, PRIORITY, REPEAT,
@@ -39,6 +40,8 @@ const VIEW_ORDER: &str = "view_order";
 const NOTE_SORT: &str = "note_sort";
 /// Pinned workouts: title key → mergeable map; see [`crate::workout_pins`].
 const WORKOUT_PINS: &str = "workout_pins";
+/// Issue → what became of it; see [`crate::links`].
+const LINKS: &str = "links";
 
 /// Completed tasks stay in their list this long; after that only the Logbook and views naming
 /// `done` show them.
@@ -51,6 +54,8 @@ pub const TODAY: &str = "today";
 /// Tasks starting or due after today.
 pub const UPCOMING: &str = "upcoming";
 pub const SOMEDAY_VIEW: &str = "someday";
+/// Every open task, those that start later and Someday ones included.
+pub const ALL_TASKS: &str = "all";
 
 /// How a view orders its open tasks (each level of subtasks too). Ties keep the manual order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -124,6 +129,56 @@ pub struct Task {
     pub repeat: Option<String>,
     /// Its own tags, sorted (subtasks also count their ancestors' in views).
     pub tags: Vec<String>,
+    /// The GitHub issue it follows, which decides its title and whether it's done.
+    pub link: Option<TaskLink>,
+}
+
+/// A task to add, with its subtasks (see [`Store::add_tasks`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTask {
+    pub title: String,
+    /// Markdown.
+    pub notes: String,
+    pub schedule: Schedule,
+    /// As in [`Task::priority`].
+    pub priority: u8,
+    pub tags: Vec<String>,
+    pub subtasks: Vec<NewTask>,
+}
+
+impl NewTask {
+    /// Cleaned up, or why it can't be written: a write that fails halfway keeps its first half.
+    fn checked(&self) -> Result<Self> {
+        if let Some(time) = self.schedule.time {
+            check_time(time)?;
+        }
+        check_priority(self.priority)?;
+        Ok(Self {
+            title: clean_title(&self.title)?,
+            notes: self.notes.clone(),
+            schedule: self.schedule,
+            priority: self.priority,
+            tags: self
+                .tags
+                .iter()
+                .map(|t| parse::normalize_tag(t))
+                .filter(|t| !t.is_empty())
+                .collect(),
+            subtasks: self.subtasks.iter().map(Self::checked).collect::<Result<_>>()?,
+        })
+    }
+
+    fn fill(&self, tree: &LoroTree, id: TreeID) -> Result<()> {
+        let meta = tree.get_meta(id)?;
+        fill_task(&meta, &self.title, &self.schedule, self.priority, &self.tags)?;
+        if !self.notes.trim().is_empty() {
+            write_notes(&meta, &self.notes)?;
+        }
+        for subtask in &self.subtasks {
+            subtask.fill(tree, tree.create(TreeParentId::Node(id))?)?;
+        }
+        Ok(())
+    }
 }
 
 /// A task in display order, with its nesting depth.
@@ -195,6 +250,7 @@ pub struct Store {
     pub(crate) view_order: LoroMap,
     pub(crate) note_sort: LoroMap,
     pub(crate) workout_pins: LoroMap,
+    pub(crate) links: LoroMap,
     pub(crate) inner: Mutex<Inner>,
     dirty: Arc<Mutex<Dirty>>,
     /// This session's local edits; remote changes are never undone.
@@ -268,6 +324,7 @@ impl Store {
         let view_order = doc.get_map(VIEW_ORDER);
         let note_sort = doc.get_map(NOTE_SORT);
         let workout_pins = doc.get_map(WORKOUT_PINS);
+        let links = doc.get_map(LINKS);
 
         let tx = db.transaction()?;
         if storage::needs_compaction(&tx, WORKSPACE)? {
@@ -305,6 +362,7 @@ impl Store {
         let history = {
             let mut history = UndoManager::new(&doc);
             history.add_exclude_origin_prefix(crate::checklist::MIGRATE_ORIGIN);
+            history.add_exclude_origin_prefix(crate::links::ORIGIN);
             Mutex::new(history)
         };
 
@@ -328,6 +386,7 @@ impl Store {
             view_order,
             note_sort,
             workout_pins,
+            links,
             dirty,
             history,
             edits: AtomicU64::new(0),
@@ -356,34 +415,52 @@ impl Store {
         tags: &[String],
         today: Date,
     ) -> Result<String> {
-        let title = clean_title(title)?;
-        let (parent, defaults) = self.target(target, today)?;
-        let mut schedule = *schedule;
-        let mut priority = priority;
-        let mut all_tags: Vec<String> = Vec::new();
-        if let Some(d) = defaults {
-            if schedule.start.is_none() && schedule.deadline.is_none() && !schedule.someday {
-                schedule.start = d.start;
-                schedule.someday = d.someday;
+        let task = NewTask {
+            title: title.to_owned(),
+            schedule: *schedule,
+            priority,
+            tags: tags.to_vec(),
+            ..NewTask::default()
+        };
+        let mut ids = self.add_tasks(&[(target.to_owned(), task)], today)?;
+        Ok(ids.remove(0))
+    }
+
+    /// Adds tasks with their subtasks, each to its target as [`Store::add_task_with`] does, but in the
+    /// order given. All or none, in one undo step. Returns their ids (not the subtasks') in that order.
+    pub fn add_tasks(&self, tasks: &[(String, NewTask)], today: Date) -> Result<Vec<String>> {
+        let mut ready = Vec::new();
+        for (target, task) in tasks {
+            let (parent, defaults) = self.target(target, today)?;
+            let mut task = task.checked()?;
+            if let Some(d) = defaults {
+                let schedule = &mut task.schedule;
+                if schedule.start.is_none() && schedule.deadline.is_none() && !schedule.someday {
+                    schedule.start = d.start;
+                    schedule.someday = d.someday;
+                }
+                if task.priority == 0 {
+                    task.priority = d.priority;
+                }
+                task.tags.extend(d.tags);
             }
-            if priority == 0 {
-                priority = d.priority;
-            }
-            all_tags = d.tags;
-        }
-        for tag in tags
-            .iter()
-            .map(|t| parse::normalize_tag(t))
-            .filter(|t| !t.is_empty())
-        {
-            if !all_tags.contains(&tag) {
-                all_tags.push(tag);
-            }
+            ready.push((parent, task));
         }
         self.write(|tree| {
-            let id = create_task_node(tree, parent)?;
-            fill_task(&tree.get_meta(id)?, &title, &schedule, priority, &all_tags)?;
-            Ok(id.to_string())
+            // New top-level tasks go first: each after the one before it, or they'd end up reversed.
+            let mut last_top: Option<TreeID> = None;
+            let mut ids = Vec::new();
+            for (parent, task) in &ready {
+                let id = create_task_node(tree, *parent)?;
+                if matches!(parent, TreeParentId::Root)
+                    && let Some(prev) = last_top.replace(id)
+                {
+                    tree.mov_after(id, prev)?;
+                }
+                task.fill(tree, id)?;
+                ids.push(id.to_string());
+            }
+            Ok(ids)
         })
     }
 
@@ -497,7 +574,13 @@ impl Store {
     /// date; a repeat needs a start date or deadline; a start date ends Someday.
     pub fn set_schedule(&self, id: &str, schedule: &Schedule) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
-        self.write(|tree| write_schedule(&tree.get_meta(id)?, schedule))
+        self.write(|tree| {
+            let meta = tree.get_meta(id)?;
+            if schedule.repeat.is_some() {
+                links::refuse_linked(&meta)?;
+            }
+            write_schedule(&meta, schedule)
+        })
     }
 
     /// Puts tasks off (one undo step) to a [`Snooze`] point, relative to `today` and the time of day
@@ -565,12 +648,17 @@ impl Store {
 
     /// Completes or reopens several tasks in one undo step, leaving alone those that already are and
     /// subtasks of another one in `ids`. Repeating ones move on as with [`Store::set_completed`].
+    /// Linked ones stay as they are; an error if there are no others.
     pub fn set_completed_all(&self, ids: &[String], completed: bool, today: Date) -> Result<()> {
         let mut ids = self.outermost(ids)?;
+        let linked = |id: &TreeID| self.tasks.get_meta(*id).is_ok_and(|m| links::is_linked(&m));
+        if !ids.is_empty() && ids.iter().all(linked) {
+            return Err(Error::Linked);
+        }
         ids.retain(|&id| {
             self.tasks
                 .get_meta(id)
-                .is_ok_and(|m| meta_i64(&m, COMPLETED_AT).is_some() != completed)
+                .is_ok_and(|m| !links::is_linked(&m) && meta_i64(&m, COMPLETED_AT).is_some() != completed)
         });
         self.write_each(&ids, |tree, id| complete_in(tree, id, completed, today))
     }
@@ -651,6 +739,10 @@ impl Store {
         let id = self.node(id, &[KIND_TASK])?;
         self.write(|tree| {
             let meta = tree.get_meta(id)?;
+            if meta_str(&meta, TITLE).as_deref() == Some(&title) {
+                return Ok(());
+            }
+            links::refuse_linked(&meta)?;
             Ok(meta.insert(TITLE, title)?)
         })
     }
@@ -658,19 +750,14 @@ impl Store {
     /// Replaces the notes; the text CRDT merges concurrent edits from other devices.
     pub fn set_notes(&self, id: &str, notes: &str) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
-        self.write(|tree| {
-            // Mergeable: two devices adding the first notes concurrently share one text.
-            let meta = tree.get_meta(id)?;
-            let text = meta.ensure_mergeable_text(NOTES)?;
-            text.update(notes, Default::default())
-                .map_err(|e| Error::Invalid(format!("notes: {e}")))
-        })
+        self.write(|tree| write_notes(&tree.get_meta(id)?, notes))
     }
 
     /// Completes or reopens a task. Completing a repeating task logs this occurrence as a completed
     /// copy and moves the task on to its next date after `today`, with its subtasks reopened.
     pub fn set_completed(&self, id: &str, completed: bool, today: Date) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
+        links::refuse_linked(&self.tasks.get_meta(id)?)?;
         self.write(|tree| complete_in(tree, id, completed, today))
     }
 
@@ -744,12 +831,18 @@ impl Store {
         self.write(|tree| Ok(tree.get_meta(id)?.insert(DELETED_AT, now_millis())?))
     }
 
-    /// Imports Loro bytes from outside sync (a backup), persisting and projecting them.
-    pub(crate) fn import_local(&self, bytes: &[u8]) -> Result<()> {
+    /// Imports Loro bytes from outside sync (a backup), persisting and projecting them, and keeps
+    /// the `images` (id and bytes, checked) that came along. If Loro refuses, neither stays.
+    pub(crate) fn import_local(&self, bytes: &[u8], images: &[(&str, &[u8])]) -> Result<()> {
         let (result, changed) = {
             let mut inner = self.lock();
-            let result = self.doc.import(bytes).map(|_| ()).map_err(Error::from);
-            (result, self.flush(&mut inner)?)
+            let tx = inner.db.transaction()?;
+            let added = crate::images::keep_restored(&tx, images)?;
+            let result = match self.doc.import(bytes) {
+                Ok(_) => tx.commit().map_err(Error::from),
+                Err(e) => tx.rollback().map_err(Error::from).and(Err(e.into())),
+            };
+            (result, self.flush(&mut inner)? || added)
         };
         if changed {
             self.migrate_lists()?;
@@ -797,14 +890,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Open tasks with a start date and a time, soonest first, for reminders. Subtasks of
-    /// completed tasks are left out.
+    /// Open tasks with a start date and a time, soonest first, for reminders. Those under a
+    /// completed task, at any depth, are left out.
     pub fn timed_tasks(&self) -> Result<Vec<Task>> {
         let inner = self.lock();
         let mut stmt = inner.db.prepare_cached(&format!(
-            "SELECT {TASK_COLUMNS} FROM task t LEFT JOIN task p ON p.id = t.parent_id
+            "SELECT {TASK_COLUMNS} FROM task t
              WHERE t.completed_at IS NULL AND t.start IS NOT NULL AND t.time IS NOT NULL
-               AND p.completed_at IS NULL
+               AND NOT EXISTS (
+                   WITH RECURSIVE above (parent_id, completed_at) AS (
+                       SELECT p.parent_id, p.completed_at FROM task p WHERE p.id = t.parent_id
+                       UNION ALL
+                       SELECT p.parent_id, p.completed_at FROM above JOIN task p ON p.id = above.parent_id
+                   )
+                   SELECT 1 FROM above WHERE completed_at IS NOT NULL
+               )
              ORDER BY t.start, t.time, t.id"
         ))?;
         let rows = stmt.query_map([], task_row)?;
@@ -856,6 +956,22 @@ impl Store {
     /// One task by id.
     pub fn task_by_id(&self, id: &str) -> Result<Task> {
         self.task(id)
+    }
+
+    /// Whether the task or one above it, at any depth, is completed. Completing a task leaves its
+    /// subtasks as they are, so their own `completed_at` doesn't say.
+    pub fn is_done(&self, id: &str) -> Result<bool> {
+        let inner = self.lock();
+        let mut stmt = inner.db.prepare_cached(
+            "WITH RECURSIVE line (parent_id, completed_at) AS (
+                 SELECT parent_id, completed_at FROM task WHERE id = ?1
+                 UNION ALL
+                 SELECT p.parent_id, p.completed_at FROM line JOIN task p ON p.id = line.parent_id
+             )
+             SELECT max(completed_at IS NOT NULL) FROM line",
+        )?;
+        stmt.query_row([id], |r| r.get::<_, Option<bool>>(0))?
+            .ok_or_else(|| Error::NotFound(id.to_owned()))
     }
 
     /// A task's direct subtasks, in order.
@@ -1035,7 +1151,7 @@ pub(crate) fn new_doc() -> LoroDoc {
 pub(crate) const SERVER_VV_KEY: &str = "server_vv:workspace";
 
 pub(crate) const TASK_COLUMNS: &str = "t.id, t.parent_id, t.title, t.notes, t.completed_at, t.start, t.time, \
-     t.deadline, t.someday, t.priority, t.repeat, t.tags";
+     t.deadline, t.someday, t.priority, t.repeat, t.tags, t.link, t.link_repo, t.link_url";
 
 pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let tags: String = r.get(11)?;
@@ -1056,6 +1172,14 @@ pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
             .collect(),
+        link: r
+            .get::<_, Option<String>>(12)?
+            .map(|key| -> rusqlite::Result<_> {
+                let text = |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.unwrap_or_default());
+                Ok(links::task_link(&key, text(13)?, text(14)?))
+            })
+            .transpose()?
+            .flatten(),
     })
 }
 
@@ -1075,9 +1199,28 @@ pub(crate) fn read_schedule(meta: &LoroMap) -> Schedule {
     }
 }
 
+/// Writes a schedule given from outside, with the day of the month its repeat means (ADR 0036):
+/// that of its date, or on the date the task already has, the one its repeat remembers.
+pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
+    let mut schedule = *schedule;
+    if let (Some(anchor), Some(repeat)) = (schedule.anchor(), &mut schedule.repeat) {
+        let before = read_schedule(meta);
+        if before.anchor().is_some_and(|b| b != anchor) {
+            repeat.month_day = 0;
+        } else if let Some(kept) = before
+            .repeat
+            .filter(|b| b.freq == repeat.freq && b.month_day != 0)
+        {
+            repeat.month_day = kept.month_day;
+        }
+        *repeat = repeat.anchored_on(anchor);
+    }
+    put_schedule(meta, &schedule)
+}
+
 /// A time only means something with a start date, a repeat with a start date or deadline;
 /// Someday only without a start date.
-pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
+fn put_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
     let set_date = |key, date: Option<Date>| match date {
         Some(d) => meta.insert(key, d.to_string()),
         None => meta.delete(key),
@@ -1085,8 +1228,10 @@ pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> 
     set_date(DUE, schedule.start)?;
     set_date(DEADLINE, schedule.deadline)?;
     match schedule.time.filter(|_| schedule.start.is_some()) {
-        Some(t) if t < 24 * 60 => meta.insert(DUE_TIME, i64::from(t))?,
-        Some(t) => return Err(Error::Invalid(format!("time {t} is past midnight"))),
+        Some(t) => {
+            check_time(t)?;
+            meta.insert(DUE_TIME, i64::from(t))?;
+        }
         None => meta.delete(DUE_TIME)?,
     }
     match schedule.repeat.filter(|_| schedule.anchor().is_some()) {
@@ -1119,12 +1264,35 @@ pub(crate) fn write_tags(meta: &LoroMap, tags: &[String]) -> Result<()> {
 }
 
 fn write_priority(meta: &LoroMap, priority: u8) -> Result<()> {
+    check_priority(priority)?;
     match priority {
         0 => meta.delete(PRIORITY)?,
-        1..=3 => meta.insert(PRIORITY, i64::from(priority))?,
-        _ => return Err(Error::Invalid(format!("priority {priority} is not 0-3"))),
+        p => meta.insert(PRIORITY, i64::from(p))?,
     }
     Ok(())
+}
+
+fn check_priority(priority: u8) -> Result<()> {
+    match priority {
+        0..=3 => Ok(()),
+        _ => Err(Error::Invalid(format!("priority {priority} is not 0-3"))),
+    }
+}
+
+/// Minutes after midnight.
+fn check_time(time: u32) -> Result<()> {
+    if time < 24 * 60 {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!("time {time} is past midnight")))
+    }
+}
+
+fn write_notes(meta: &LoroMap, notes: &str) -> Result<()> {
+    // Mergeable: two devices adding the first notes concurrently share one text.
+    let text = meta.ensure_mergeable_text(NOTES)?;
+    text.update(notes, Default::default())
+        .map_err(|e| Error::Invalid(format!("notes: {e}")))
 }
 
 pub(crate) fn push_subtree(
@@ -1155,7 +1323,7 @@ pub(crate) fn complete_in(tree: &LoroTree, id: TreeID, completed: bool, today: D
         meta.delete(COMPLETED_AT)?;
         return Ok(());
     }
-    let schedule = read_schedule(&meta);
+    let mut schedule = read_schedule(&meta);
     let (Some(anchor), Some(repeat), None) = (schedule.anchor(), schedule.repeat, meta.get(COMPLETED_AT))
     else {
         meta.insert(COMPLETED_AT, now_millis())?;
@@ -1172,7 +1340,8 @@ pub(crate) fn complete_in(tree: &LoroTree, id: TreeID, completed: bool, today: D
     // move with them.
     let next = repeat.next_for_completion(anchor, today);
     let shift = next.days_since(anchor);
-    write_schedule(&meta, &shifted(schedule, shift))?;
+    schedule.repeat = Some(repeat.anchored_on(anchor));
+    put_schedule(&meta, &shifted(schedule, shift))?;
     start_over(tree, id, copy, shift)?;
     Ok(())
 }
@@ -1217,7 +1386,8 @@ fn copy_task(from: &LoroMap, to: &LoroMap, schedule: Option<Schedule>) -> Result
 /// The subtasks of a repeating task that just moved on: each is copied under the logged
 /// occurrence `log` as it was (done or not), then reopened, its dates `shift` days later.
 /// Occurrences logged by repeating subtasks move to `log` instead: they belong to this round.
-/// Deleted subtasks stay as they are.
+/// Deleted subtasks stay as they are, and so do linked ones until their issue is closed: then they go
+/// to `log`, as they can't be reopened.
 fn start_over(tree: &LoroTree, from: TreeID, log: TreeID, shift: i64) -> Result<()> {
     for child in tree.children(from).unwrap_or_default() {
         let meta = tree.get_meta(child)?;
@@ -1226,6 +1396,12 @@ fn start_over(tree: &LoroTree, from: TreeID, log: TreeID, shift: i64) -> Result<
         }
         if meta.get(OCCURRENCE_OF).is_some() {
             tree.mov(child, TreeParentId::Node(log))?;
+            continue;
+        }
+        if links::is_linked(&meta) {
+            if meta.get(COMPLETED_AT).is_some() {
+                tree.mov(child, TreeParentId::Node(log))?;
+            }
             continue;
         }
         let copy = tree.create(TreeParentId::Node(log))?;

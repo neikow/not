@@ -514,6 +514,11 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
         .unwrap();
     client.sync(&phone).await.unwrap();
 
+    let (status, _, html) = send(&state, get("/l/all", Some(&cookie))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<h1>All tasks</h1>"), "{html}");
+    assert!(html.contains(">Tax</a>") && html.contains(">Paint</a>"), "{html}");
+
     let (status, _, html) = send(&state, get("/l/%23home", Some(&cookie))).await;
     assert_eq!(status, StatusCode::OK, "a tag is a page without saving a view");
     assert!(html.contains("<h1>#home</h1>"), "{html}");
@@ -973,6 +978,35 @@ async fn a_tasks_page_edits_everything_about_it() {
     let t = phone.task_by_id(&id).unwrap();
     assert!(t.someday && t.start.is_none() && t.time.is_none() && t.repeat.is_none());
     assert_eq!(t.deadline.as_deref(), Some("2026-12-05"), "left alone");
+}
+
+#[tokio::test]
+async fn a_month_end_repeat_keeps_its_day_when_edited_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let date = |d: &str| not_core::date::Date::parse(d).unwrap();
+    let id = phone
+        .quick_add("inbox", "Rent 31/1/2027 every month", day(), &[])
+        .unwrap();
+    phone.set_completed(&id, true, date("2027-01-31")).unwrap();
+    client.sync(&phone).await.unwrap();
+    let c = Some(cookie.as_str());
+    let page = format!("/t/{id}");
+
+    // Its time changed, then its repeat typed again in other words: still the 31st.
+    for edit in [("time", "09:00"), ("repeat", "every month")] {
+        let (_, _, html) = send(&state, get(&page, c)).await;
+        assert_eq!(value(&html, "repeat"), "Monthly");
+        let (status, ..) = send(&state, post(&page, &edited(&html, &[edit]), c)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+    }
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&id).unwrap().time, Some(9 * 60));
+    phone.set_completed(&id, true, date("2027-02-28")).unwrap();
+    assert_eq!(
+        phone.task_by_id(&id).unwrap().start.as_deref(),
+        Some("2027-03-31")
+    );
 }
 
 #[tokio::test]

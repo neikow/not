@@ -1,7 +1,10 @@
 //! Dates, views (smart lists), tags, order and migration from lists (ADR 0014).
 
 use not_core::date::Date;
-use not_core::{INBOX, Outline, SOMEDAY_VIEW, Schedule, Store, TODAY, Task, TaskSort, UPCOMING};
+use not_core::{
+    ALL_TASKS, INBOX, NewTask, Outline, Repeat, SOMEDAY_VIEW, Schedule, Snooze, Store, TODAY, Task, TaskSort,
+    UPCOMING,
+};
 mod common;
 
 use common::Log;
@@ -82,6 +85,37 @@ fn start_dates_hide_tasks_until_then() {
     // On Friday it shows again.
     let fri = rows(&s.view_outline(INBOX, day("2026-11-13")).unwrap());
     assert_eq!(fri, ["late", "later", "now"]);
+}
+
+#[test]
+fn all_tasks_has_every_open_task() {
+    let s = Store::open_in_memory().unwrap();
+    let tagged = add(&s, INBOX, "tagged #home");
+    let sub = add(&s, &tagged, "sub");
+    add(&s, INBOX, "later fri");
+    add(&s, INBOX, "maybe someday");
+    let done = add(&s, INBOX, "done");
+    s.set_completed(&done, true, today()).unwrap();
+    for view in [INBOX, TODAY, UPCOMING, SOMEDAY_VIEW] {
+        assert!(!open(&s, view).contains(&"tagged".to_owned()), "{view}");
+    }
+    let outline = s.view_outline(ALL_TASKS, today()).unwrap();
+    let mut shown: Vec<_> = outline.open.iter().map(|r| r.task.title.as_str()).collect();
+    shown.sort_unstable();
+    assert_eq!(shown, ["later", "maybe", "sub", "tagged"]);
+    let under = outline.open.iter().find(|r| r.task.id == sub).unwrap();
+    assert_eq!(under.depth, 1, "under its task, not beside it");
+    assert!(
+        s.view_later(ALL_TASKS, today()).unwrap().is_empty(),
+        "nothing is held back"
+    );
+
+    // It can be put in order, and a task added there gets no date or tag.
+    let new = add(&s, ALL_TASKS, "new");
+    let task = s.task_by_id(&new).unwrap();
+    assert_eq!((task.start, task.someday, task.tags), (None, false, vec![]));
+    s.move_in_view(ALL_TASKS, &tagged, Some(&new), today()).unwrap();
+    assert_eq!(open(&s, ALL_TASKS)[..3], ["tagged", "sub", "new"]);
 }
 
 #[test]
@@ -178,6 +212,143 @@ fn completing_a_repeating_task_moves_it_on() {
 
     assert!(s.undo().unwrap());
     assert_eq!(s.task_by_id(&id).unwrap().start.as_deref(), Some("2026-11-01"));
+}
+
+/// A task with this start, deadline and repeat rule.
+fn repeating(s: &Store, start: Option<&str>, deadline: Option<&str>, rule: &str) -> String {
+    let id = s.add_task(INBOX, "Pay rent", today()).unwrap();
+    let schedule = Schedule {
+        start: start.map(day),
+        deadline: deadline.map(day),
+        repeat: Some(Repeat::parse_rrule(rule).unwrap()),
+        ..Default::default()
+    };
+    s.set_schedule(&id, &schedule).unwrap();
+    id
+}
+
+/// Completes the task on its date `times` times; the dates it goes to.
+fn dates_after(s: &Store, id: &str, times: usize) -> Vec<String> {
+    let date = || {
+        let t = s.task_by_id(id).unwrap();
+        t.start.or(t.deadline).unwrap()
+    };
+    (0..times)
+        .map(|_| {
+            s.set_completed(id, true, day(&date())).unwrap();
+            date()
+        })
+        .collect()
+}
+
+fn rule_of(s: &Store, id: &str) -> String {
+    s.task_by_id(id).unwrap().repeat.unwrap()
+}
+
+#[test]
+fn month_end_repeats_do_not_drift() {
+    let s = Store::open_in_memory().unwrap();
+    let id = repeating(&s, Some("2027-01-31"), None, "FREQ=MONTHLY");
+    assert_eq!(
+        dates_after(&s, &id, 4),
+        ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]
+    );
+    let id = repeating(&s, Some("2027-01-30"), None, "FREQ=MONTHLY");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-30"]);
+    let id = repeating(&s, Some("2026-12-31"), None, "FREQ=MONTHLY;INTERVAL=2");
+    assert_eq!(
+        dates_after(&s, &id, 3),
+        ["2027-02-28", "2027-04-30", "2027-06-30"]
+    );
+    assert_eq!(dates_after(&s, &id, 1), ["2027-08-31"]);
+    let id = repeating(&s, Some("2028-02-29"), None, "FREQ=YEARLY");
+    assert_eq!(
+        dates_after(&s, &id, 4),
+        ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]
+    );
+    // Only a deadline: it counts from that.
+    let id = repeating(&s, None, Some("2027-01-31"), "FREQ=MONTHLY");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-31"]);
+    // Typed.
+    let id = add(&s, INBOX, "rent 31/1/2027 every month");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-31"]);
+    // Counted from the day it's done, no day of the month is meant.
+    let id = repeating(&s, Some("2027-01-31"), None, "FREQ=MONTHLY;X-FROM=COMPLETION");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-28"]);
+}
+
+#[test]
+fn a_month_end_repeat_keeps_the_days_to_its_deadline() {
+    let s = Store::open_in_memory().unwrap();
+    let id = repeating(&s, Some("2027-01-31"), Some("2027-02-02"), "FREQ=MONTHLY");
+    for (start, deadline) in [("2027-02-28", "2027-03-02"), ("2027-03-31", "2027-04-02")] {
+        dates_after(&s, &id, 1);
+        let t = s.task_by_id(&id).unwrap();
+        assert_eq!(
+            (t.start.as_deref(), t.deadline.as_deref()),
+            (Some(start), Some(deadline))
+        );
+    }
+}
+
+#[test]
+fn a_repeat_means_the_day_the_user_moved_it_to() {
+    let s = Store::open_in_memory().unwrap();
+    let ids = |id: &str| [id.to_owned()];
+    let id = repeating(&s, Some("2027-01-31"), None, "FREQ=MONTHLY");
+    dates_after(&s, &id, 1);
+    let kept = rule_of(&s, &id);
+
+    // Saved again on the same day, as the apps (its rule) and the web (its words) do.
+    for rule in [kept.as_str(), "FREQ=MONTHLY"] {
+        let same = Schedule {
+            start: Some(day("2027-02-28")),
+            time: Some(540),
+            repeat: Some(Repeat::parse_rrule(rule).unwrap()),
+            ..Default::default()
+        };
+        s.set_schedule(&id, &same).unwrap();
+        assert_eq!(rule_of(&s, &id), kept);
+    }
+    // Put off within its day.
+    s.snooze(&ids(&id), Snooze::ThisEvening, day("2027-02-28"), 600)
+        .unwrap();
+    assert_eq!(rule_of(&s, &id), kept);
+
+    // Moved, with the rule the app read before: even to a day that could be the 31st cut short.
+    let moved = Schedule {
+        start: Some(day("2027-04-30")),
+        repeat: Some(Repeat::parse_rrule(&kept).unwrap()),
+        ..Default::default()
+    };
+    s.set_schedule(&id, &moved).unwrap();
+    assert_eq!(dates_after(&s, &id, 1), ["2027-05-30"]);
+
+    s.reschedule(&ids(&id), Some(day("2027-06-15"))).unwrap();
+    assert_eq!(rule_of(&s, &id), "FREQ=MONTHLY");
+    assert_eq!(dates_after(&s, &id, 1), ["2027-07-15"]);
+    s.reschedule(&ids(&id), Some(day("2027-08-31"))).unwrap();
+    assert_eq!(dates_after(&s, &id, 2), ["2027-09-30", "2027-10-31"]);
+}
+
+#[test]
+fn a_month_end_repeat_syncs_and_undoes_with_its_day() {
+    let mut log = Log::default();
+    let mac = Store::open_in_memory().unwrap();
+    let phone = Store::open_in_memory().unwrap();
+    let id = repeating(&mac, Some("2027-01-31"), None, "FREQ=MONTHLY");
+    log.sync(&mac);
+    log.sync(&phone);
+    assert_eq!(dates_after(&phone, &id, 1), ["2027-02-28"]);
+    phone.undo().unwrap();
+    assert_eq!(
+        phone.task_by_id(&id).unwrap().start.as_deref(),
+        Some("2027-01-31")
+    );
+    assert_eq!(dates_after(&phone, &id, 1), ["2027-02-28"]);
+    log.sync(&phone);
+    log.sync(&mac);
+    assert_eq!(dates_after(&mac, &id, 1), ["2027-03-31"]);
 }
 
 #[test]
@@ -347,6 +518,33 @@ fn today_spans_tags_and_skips_done_parents() {
 }
 
 #[test]
+fn tasks_anywhere_under_a_completed_one_do_not_ring() {
+    let s = Store::open_in_memory().unwrap();
+    let timed =
+        |s: &Store| -> Vec<String> { s.timed_tasks().unwrap().into_iter().map(|t| t.title).collect() };
+    let under = |parent: &str, input: &str| s.quick_add(parent, input, today(), &[]).unwrap();
+    add(&s, INBOX, "other tomorrow 8am");
+    let top = add(&s, INBOX, "top");
+    let child = under(&top, "child tomorrow 11am");
+    let grandchild = under(&child, "grandchild tomorrow 9am");
+    under(&grandchild, "deepest tomorrow 10am");
+    let all = ["other", "grandchild", "deepest", "child"];
+    assert_eq!(timed(&s), all, "soonest first");
+    assert!(!s.is_done(&grandchild).unwrap());
+
+    s.set_completed(&top, true, today()).unwrap();
+    assert_eq!(timed(&s), ["other"]);
+    assert!(s.is_done(&top).unwrap() && s.is_done(&grandchild).unwrap());
+    s.set_completed(&top, false, today()).unwrap();
+    assert_eq!(timed(&s), all);
+    // Done in the middle: only what's below it is silent.
+    s.set_completed(&grandchild, true, today()).unwrap();
+    assert_eq!(timed(&s), ["other", "child"]);
+    assert!(s.is_done(&grandchild).unwrap() && !s.is_done(&child).unwrap());
+    assert!(matches!(s.is_done("999@1"), Err(not_core::Error::NotFound(_))));
+}
+
+#[test]
 fn concurrent_schedule_edits_merge() {
     let mut log = Log::default();
     let mac = Store::open_in_memory().unwrap();
@@ -409,6 +607,7 @@ fn saved_views_filter_and_give_new_tasks_what_they_show() {
             ("Today", 0),
             ("Upcoming", 0),
             ("Someday", 0),
+            ("All tasks", 6),
             ("Urgent work", 3),
             ("Work", 4)
         ]
@@ -416,11 +615,11 @@ fn saved_views_filter_and_give_new_tasks_what_they_show() {
     s.move_view(&work, 0).unwrap();
     s.update_view(&urgent, "Fires", "!1").unwrap();
     let titles: Vec<_> = s.views(today()).unwrap().into_iter().map(|v| v.title).collect();
-    assert_eq!(&titles[4..], ["Work", "Fires"]);
+    assert_eq!(&titles[5..], ["Work", "Fires"]);
     s.delete_view(&work).unwrap();
-    assert_eq!(s.views(today()).unwrap().len(), 5);
-    assert!(s.undo().unwrap());
     assert_eq!(s.views(today()).unwrap().len(), 6);
+    assert!(s.undo().unwrap());
+    assert_eq!(s.views(today()).unwrap().len(), 7);
 
     // A tag can be browsed without saving a view.
     assert_eq!(open(&s, "#groceries"), ["milk"]);
@@ -851,7 +1050,7 @@ fn devices_migrating_at_once_converge() {
     assert_eq!(mac.all_tasks().unwrap(), phone.all_tasks().unwrap());
     let ids = |s: &Store| -> Vec<String> { s.views(today()).unwrap().into_iter().map(|v| v.id).collect() };
     assert_eq!(ids(&mac), ids(&phone));
-    assert_eq!(ids(&mac).len(), 6, "one view per list, no duplicates");
+    assert_eq!(ids(&mac).len(), 7, "one view per list, no duplicates");
     assert_eq!(open(&mac, GROCERIES), open(&phone, GROCERIES));
 }
 
@@ -891,6 +1090,114 @@ fn snoozing_puts_tasks_off() {
     assert_eq!(at(&b).0, "2026-11-09");
     assert!(s.undo().unwrap());
     assert_eq!(at(&b).0, "2026-11-21");
+}
+
+#[test]
+fn several_tasks_are_added_in_order_and_in_one_step() {
+    let s = Store::open_in_memory().unwrap();
+    let work = s.create_view("Work", "#work").unwrap();
+    let old = s.add_task(&work, "old", today()).unwrap();
+    s.add_task(&old, "first", today()).unwrap();
+    let task = |title: &str| NewTask {
+        title: title.into(),
+        ..NewTask::default()
+    };
+    let plan = NewTask {
+        notes: "why".into(),
+        priority: 2,
+        tags: vec!["#Big".into(), "work".into()],
+        schedule: Schedule {
+            deadline: Some(day("2026-12-01")),
+            ..Schedule::default()
+        },
+        subtasks: vec![
+            NewTask {
+                subtasks: vec![task("deep")],
+                ..task("a")
+            },
+            NewTask {
+                notes: "how".into(),
+                tags: vec!["home".into()],
+                ..task("b")
+            },
+        ],
+        ..task(" plan ")
+    };
+    let to = |target: &str, task: NewTask| (target.to_owned(), task);
+    let ids = s
+        .add_tasks(
+            &[
+                to(&work, plan),
+                to(&old, task("second")),
+                to(&work, task("ship")),
+                to(&old, task("third")),
+            ],
+            today(),
+        )
+        .unwrap();
+    let titles: Vec<_> = ids.iter().map(|id| s.task_by_id(id).unwrap().title).collect();
+    assert_eq!(titles, ["plan", "second", "ship", "third"]);
+    let rows = s.view_outline(&work, today()).unwrap().open;
+    let shown: Vec<_> = rows.iter().map(|r| (r.depth, r.task.title.as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            (0, "plan"),
+            (1, "a"),
+            (2, "deep"),
+            (1, "b"),
+            (0, "ship"),
+            (0, "old"),
+            (1, "first"),
+            (1, "second"),
+            (1, "third")
+        ]
+    );
+    let plan = &rows[0].task;
+    assert_eq!((plan.notes.as_str(), plan.priority), ("why", 2));
+    assert_eq!(plan.tags, ["big", "work"]);
+    assert_eq!(plan.deadline.as_deref(), Some("2026-12-01"));
+    assert_eq!(find(&s, "b").notes, "how");
+    assert_eq!(find(&s, "b").tags, ["home"]);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.all_tasks().unwrap().len(), 2, "one undo step");
+}
+
+#[test]
+fn one_bad_task_adds_none() {
+    let s = Store::open_in_memory().unwrap();
+    let task = |title: &str| NewTask {
+        title: title.into(),
+        ..NewTask::default()
+    };
+    let late = Schedule {
+        start: Some(today()),
+        time: Some(24 * 60),
+        ..Schedule::default()
+    };
+    for bad in [
+        task(" "),
+        NewTask {
+            priority: 4,
+            ..task("x")
+        },
+        NewTask {
+            schedule: late,
+            ..task("x")
+        },
+        NewTask {
+            subtasks: vec![task("")],
+            ..task("x")
+        },
+    ] {
+        let tasks = [(INBOX.to_owned(), task("good")), (INBOX.to_owned(), bad)];
+        assert!(s.add_tasks(&tasks, today()).is_err());
+    }
+    let tasks = [(INBOX.to_owned(), task("good")), ("nope".to_owned(), task("x"))];
+    assert!(s.add_tasks(&tasks, today()).is_err());
+    assert!(s.all_tasks().unwrap().is_empty());
+    assert!(!s.can_undo());
 }
 
 #[test]

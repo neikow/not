@@ -67,7 +67,9 @@ import dev.lysen.not.widget.HabitsWidgetReceiver
 import dev.lysen.not.widget.NoteWidgetReceiver
 import dev.lysen.not.widget.NotesWidgetReceiver
 import dev.lysen.not.widget.TasksWidgetReceiver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What Settings holds, one page each. A page with a [parent] opens from it, and back returns there. */
 private enum class SettingsPage(val title: String, val icon: Int, val parent: SettingsPage? = null) {
@@ -285,6 +287,18 @@ private fun WorkoutsPage(viewModel: WorkoutsViewModel) {
     }
 }
 
+/** What saving a backup says: how many pictures it lacks, if any aren't on this device. */
+internal fun backupSaved(missing: Int): String = when (missing) {
+    0 -> "Backup saved"
+    1 -> "Backup saved, without a picture that isn't on this device"
+    else -> "Backup saved, without $missing pictures that aren't on this device"
+}
+
+/** Merges the backup file at [uri] in. Reads it whole, so call it off the main thread. */
+internal fun restoreBackup(context: android.content.Context, store: dev.lysen.not.core.NotStore, uri: android.net.Uri): Result<Unit> = runCatching {
+    store.restoreBackup(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+}
+
 /** Files go wherever the system picker says: Downloads, Drive, a USB stick. */
 @Composable
 private fun BackupPage(toasts: ToastState) {
@@ -292,26 +306,33 @@ private fun BackupPage(toasts: ToastState) {
     val store = (context.applicationContext as NotApp).store
     val scope = rememberCoroutineScope()
     fun say(message: String) = scope.launch { toasts.show(message) }
-    fun write(uri: android.net.Uri?, bytes: () -> ByteArray, done: String) {
+    // Off the main thread: with pictures, a backup can take a while.
+    fun write(uri: android.net.Uri?, bytes: () -> ByteArray, done: () -> String) {
         uri ?: return
-        runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes()) } }
-            .onSuccess { say(done) }
-            .onFailure { say("Couldn't save: ${it.message}") }
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = bytes()
+                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(content) }
+                    done()
+                }.getOrElse { "Couldn't save: ${it.message}" }
+            }
+            toasts.show(message)
+        }
     }
     val stamp = java.time.LocalDate.now().toString()
     val exportJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        write(uri, { store.exportJson(stamp).toByteArray() }, "Exported")
+        write(uri, { store.exportJson(stamp).toByteArray() }, { "Exported" })
     }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        write(uri, { store.backup() }, "Backup saved")
+        write(uri, { store.backup() }) { backupSaved(store.backupImagesMissing().toInt()) }
     }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-            store.restoreBackup(bytes)
-        }.onSuccess { say("Backup merged in") }
-            .onFailure { say(if (it is dev.lysen.not.core.NotException) it.userMessage else "Couldn't read that file") }
+        scope.launch {
+            val restored = withContext(Dispatchers.IO) { restoreBackup(context, store, uri) }
+            toasts.show(restored.fold({ "Backup merged in" }, { if (it is dev.lysen.not.core.NotException) it.userMessage else "Couldn't read that file" }))
+        }
     }
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -320,14 +341,14 @@ private fun BackupPage(toasts: ToastState) {
             .onFailure { say(TaskImport.failure(it)) }
     }
     Section("Backup", padded = false) {
-        SettingRow("Save a backup", R.drawable.ic_copy) { saveBackup.launch("not-backup-$stamp.notbackup") }
+        SettingRow("Save a backup", R.drawable.ic_copy, "Everything, pictures too") { saveBackup.launch("not-backup-$stamp.notbackup") }
         RowDivider()
         SettingRow("Restore a backup", R.drawable.ic_history, "Adds to what's here") { restore.launch(arrayOf("*/*")) }
     }
     Section("Other apps", padded = false) {
         SettingRow("Import from Todoist or TickTick", R.drawable.ic_add_task) { importFile.launch(TaskImport.types) }
         RowDivider()
-        SettingRow("Export as JSON", R.drawable.ic_code) { exportJson.launch("not-export-$stamp.json") }
+        SettingRow("Export as JSON", R.drawable.ic_code, "Without pictures") { exportJson.launch("not-export-$stamp.json") }
     }
 }
 

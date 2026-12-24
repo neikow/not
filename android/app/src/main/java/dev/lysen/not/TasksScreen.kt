@@ -82,7 +82,6 @@ import dev.lysen.not.ui.Menu
 import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.PromptDialog
-import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.OnTabGesture
 import dev.lysen.not.ui.PullAction
 import dev.lysen.not.ui.PagePosition
@@ -244,6 +243,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                             EmptyState(R.drawable.ic_check, "All done", "Everything in $title is checked off.", Modifier.padding(bottom = 24.dp))
                         state.isInbox ->
                             EmptyState(R.drawable.ic_inbox, "Inbox zero", "Anything you jot down without a #tag lands here first.")
+                        state.isAllTasks ->
+                            EmptyState(R.drawable.ic_task_alt, "No tasks", "Every open task shows here, whatever its date or tag.")
                         // What's planned for later follows, under "Later".
                         else -> EmptyState(
                             R.drawable.ic_list,
@@ -333,7 +334,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                         state.isToday -> "New task for today"
                         state.isUpcoming -> "New task — say when, like “fri”"
                         state.isSomeday -> "Someday…"
-                        state.isInbox -> "New task — try “call mum fri 6pm #home”"
+                        state.isInbox || state.isAllTasks -> "New task — try “call mum fri 6pm #home”"
                         else -> "New task in $title"
                     },
                     onAdd = { viewModel.quickAdd(it.text, it.dismissed) },
@@ -572,7 +573,8 @@ private fun TaskRow(
     val indent by animateDpAsState(ROW_INDENT * level, spring(stiffness = Spring.StiffnessMedium), label = "indent")
     val checkSize by animateDpAsState(if (level > 0) 20.dp else 24.dp, label = "check")
     SwipeRow(
-        start = SwipeAction(if (done) "Reopen" else "Complete", if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
+        // GitHub completes a linked one.
+        start = if (row.task.link != null) null else SwipeAction(if (done) "Reopen" else "Complete", if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
         end = SwipeAction("Delete", R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             viewModel.delete(row.task)
@@ -594,13 +596,7 @@ private fun TaskRow(
                 .padding(start = 12.dp + indent.coerceAtLeast(0.dp), end = 24.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundCheck(
-                done,
-                { viewModel.toggle(row.task) },
-                size = checkSize,
-                contentDescription = checkLabel(row.task),
-                ring = colors.priority(row.task.priority).takeUnless { row.done },
-            )
+            TaskCheck(row.task, viewModel, size = checkSize, ring = colors.priority(row.task.priority).takeUnless { row.done })
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(
                     row.task.title,
@@ -966,7 +962,7 @@ internal fun firstLists(saved: List<TaskView>, selectedId: String): List<TaskVie
     if (saved.size <= FIRST_LISTS + 1) saved
     else saved.filterIndexed { i, view -> i < FIRST_LISTS || view.id == selectedId }
 
-/** Inbox, Today, Upcoming or Someday in the lists sheet: half a row wide. */
+/** A built-in list in the lists sheet: half a row wide, or a whole one for the last of an odd number. */
 @Composable
 private fun ViewTile(view: TaskView, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = Not.colors
@@ -989,6 +985,7 @@ fun builtInIcon(id: String): Int = when (id) {
     TODAY_ID -> R.drawable.ic_today
     UPCOMING_ID -> R.drawable.ic_calendar
     SOMEDAY_ID -> R.drawable.ic_someday
+    ALL_TASKS_ID -> R.drawable.ic_task_alt
     else -> R.drawable.ic_inbox
 }
 
@@ -1179,7 +1176,7 @@ private fun SyncStatus(state: SyncState?, onClick: () -> Unit) {
         is SyncState.Offline -> Triple(R.drawable.ic_cloud_off, "Offline", Not.colors.inkMuted)
         SyncState.Syncing -> if (slow) Triple(R.drawable.ic_sync, "Syncing", Not.colors.inkMuted) else return
         // Signed out: the profile figure beside it says so, on every tab.
-        null, SyncState.Synced, SyncState.Unauthorized -> return
+        null, is SyncState.Synced, SyncState.Unauthorized -> return
     }
     IconButton(icon, label, onClick, tint = tint)
 }

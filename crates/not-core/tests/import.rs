@@ -136,6 +136,29 @@ fn a_ticktick_backup_keeps_lists_times_repeats_and_subtasks() {
 }
 
 #[test]
+fn a_ticktick_repeat_keeps_the_day_a_short_month_cut() {
+    let s = Store::open_in_memory().unwrap();
+    let header = TICKTICK.split_inclusive('\n').take(7).collect::<String>();
+    let row = |title: &str, day: &str| {
+        format!(
+            "\"\",\"Inbox\",\"{title}\",\"TEXT\",\"\",\"\",\"N\",\"2027-02-28T00:00:00+0000\",\"2027-02-28T00:00:00+0000\",\"\",\"RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY={day}\",\"0\",\"0\",\"2026-11-01T10:00:00+0000\",\"\",\"-1\",\"Europe/Paris\",\"true\",\"false\",\"\",\"\",\"list\",\"\",\"\"\n"
+        )
+    };
+    let csv = header + &row("On the 31st", "31") + &row("Last day", "-1") + &row("On the 28th", "28");
+    s.import_tasks(&csv, "TickTick-backup.csv", today(), 0).unwrap();
+    for (title, next) in [
+        ("On the 31st", "2027-03-31"),
+        ("Last day", "2027-03-31"),
+        ("On the 28th", "2027-03-28"),
+    ] {
+        let id = find(&s, title).id;
+        s.set_completed(&id, true, Date::parse("2027-02-28").unwrap())
+            .unwrap();
+        assert_eq!(s.task_by_id(&id).unwrap().start.as_deref(), Some(next), "{title}");
+    }
+}
+
+#[test]
 fn other_files_are_refused_and_change_nothing() {
     let s = Store::open_in_memory().unwrap();
     let err = s

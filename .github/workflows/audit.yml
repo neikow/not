@@ -1,0 +1,27 @@
+# Known vulnerabilities in the Rust dependencies (https://rustsec.org): on pull requests that change
+# Cargo.lock, and weekly, since advisories come out for code that hasn't changed. Its own workflow,
+# so a new advisory never holds up a release tag. Don't make it a required check: pull requests that
+# leave Cargo.lock alone never run it, and would wait for it forever.
+name: Audit
+
+on:
+  pull_request:
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit
+      # Fails on vulnerabilities; "unmaintained" and "unsound" are only printed.
+      - run: cargo audit

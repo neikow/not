@@ -1,0 +1,83 @@
+# Connecting GitHub
+
+> **In progress.** Issues come in as tasks. Review requests don't yet
+> ([#113](https://github.com/neikow/not/issues/113)).
+
+The server acts as a GitHub App that you register yourself, so no keys are shared between servers. It
+will bring in issues and review requests as tasks ([#110](https://github.com/neikow/not/issues/110)).
+
+You need a server that GitHub can reach over HTTPS. Below, `https://not.example.com` stands for its
+address (`NOT_PUBLIC_URL`).
+
+## 1. Register the app
+
+Open [github.com/settings/apps/new](https://github.com/settings/apps/new), signed in as the account whose
+repositories you want, and fill in:
+
+| Field | Value |
+| --- | --- |
+| GitHub App name | Any name not taken on GitHub, up to 34 characters |
+| Homepage URL | `https://github.com/neikow/not` |
+| Callback URL | `https://not.example.com/github/callback`, with wildcard matching off |
+| Expire user authorization tokens | On |
+| Request user authorization (OAuth) during installation | On |
+| Enable Device Flow | Off |
+| Setup URL | Leave empty (not available with the authorization option on) |
+| Webhook: Active | On |
+| Webhook URL | `https://not.example.com/github/webhook` |
+| Webhook secret | What `openssl rand -hex 32` prints |
+| SSL verification | Enabled |
+| Repository permissions | Issues: read and write. Pull requests: read-only. Metadata: read-only, if GitHub adds it. Nothing else |
+| Organization and account permissions | None |
+| Subscribe to events | Issues, Pull request, Pull request review |
+| Where can this app be installed | Only on this account |
+
+GitHub sends the events about installations and their repositories without subscribing.
+
+Why these permissions: issues are written to create one from a task, under your name. Pull requests are
+only read, for reviews waiting for you. The app never gets access to code.
+
+## 2. Get its keys
+
+On the app's page, copy the **Client ID**, then generate a **client secret** (copy it right away). The
+server needs no private key: it only acts as you, never as the app itself. If you made
+one, the downloaded `.pem` file can be deleted, though GitHub
+[doesn't let you remove an app's only key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
+
+## 3. Give them to the server
+
+Set these in the server's environment, beside `NOT_DB_KEY`:
+
+| Variable | Value |
+| --- | --- |
+| `NOT_GITHUB_CLIENT_ID` | The client ID |
+| `NOT_GITHUB_CLIENT_SECRET` | The client secret |
+| `NOT_GITHUB_WEBHOOK_SECRET` | The webhook secret from step 1 |
+
+`NOT_PUBLIC_URL` must be set too, to the address used in step 1. If only some of the three are set,
+or it isn't, the server doesn't start, and says what is missing.
+
+The client secret and the webhook secret are secrets: keep a copy in a password manager, and never commit
+them. Set `NOT_DB_KEY` as well: your GitHub sign-in is kept in the server's database, encrypted only with it.
+
+## 4. Install and connect it
+
+1. Choose **Install App** on the app's page, and the repositories it may see. GitHub then sends you to your
+   server.
+2. There, or later under **GitHub** beside Sign out in the web pages, choose **Connect GitHub**. That's needed
+   even after installing: the server only accepts a sign-in that was started from its own page.
+3. Your repositories are listed. Choose those where every open issue should come in, not only yours.
+
+Open issues assigned to you come in as tasks tagged `#github`, and so does every open issue of the repositories you
+chose. They are completed by closing the issue on GitHub; tap GitHub's mark on a task to go there, or to unlink
+it and make it a normal task ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)).
+
+**Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
+installed until you uninstall it at GitHub. Tasks from issues stay, as normal ones.
+
+## More
+
+GitHub's own pages: [registering an app](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app),
+[the callback URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url),
+[events and their permissions](https://docs.github.com/en/webhooks/webhook-events-and-payloads),
+[expiring tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).

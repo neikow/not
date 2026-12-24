@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
+import dev.lysen.not.ALL_TASKS_ID
 import dev.lysen.not.FirstRun
 import dev.lysen.not.HabitsViewModel
 import dev.lysen.not.INBOX_ID
@@ -56,7 +57,7 @@ class ListNamesTest {
         val list = app.store.createView(long, "#errands")
         val tasks = TasksViewModel(app)
         compose.setContent { NotTheme { NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {}) } }
-        val names = listOf(INBOX_ID to "Inbox", TODAY_ID to "Today", UPCOMING_ID to "Upcoming", SOMEDAY_ID to "Someday", list to long)
+        val names = listOf(INBOX_ID to "Inbox", TODAY_ID to "Today", UPCOMING_ID to "Upcoming", SOMEDAY_ID to "Someday", ALL_TASKS_ID to "All tasks", list to long)
         for ((id, name) in names) {
             tasks.select(id)
             compose.waitForIdle()

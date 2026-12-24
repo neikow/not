@@ -1,6 +1,6 @@
 # Privacy
 
-Last updated: 23 December 2026.
+Last updated: 24 December 2026.
 
 not is a tasks, notes, habits and workouts app for Android and macOS. It's built so that your data
 stays yours: it lives on your devices, and only goes where you send it.
@@ -21,10 +21,14 @@ before sending. Nothing is sent otherwise, and there is no crash-reporting servi
 - **On your devices.** Tasks, notes, habits, workouts and settings are stored in the app's private
   storage on each device.
 - **On your sync server, if you pair one.** Sync is optional. When you pair a device with a
-  server, your data is sent to that server over HTTPS and kept there (encrypted at rest when the
-  server is set up with a key), so your other devices can fetch it. The server is one you (or someone you trust) run; the developer has
+  server, your data is sent to that server and kept there (encrypted at rest when the server is set
+  up with a key), so your other devices can fetch it. It travels encrypted when the server's address
+  starts with `https://`. The apps also accept `http://` addresses, for a server on your own machine or
+  network: then nothing is encrypted on the way, and anyone on that network could read your data and
+  the device's token. The server is one you (or someone you trust) run; the developer has
   no access to it.
 - **With an AI agent, if you add one.** See below.
+- **With GitHub, if you connect it.** See below.
 - **In files you export.** Exports and backups go wherever you save them.
 
 ## AI agents
@@ -40,6 +44,22 @@ Code, use your sync server: you make it a token in Settings → Sync or on the s
   one. The developer of not receives none of it.
 - To stop its access, remove it from the devices in Settings → Sync. That doesn't delete what it has
   already read: for that, ask the company that runs it.
+
+## GitHub
+
+You can connect your sync server to GitHub, through a GitHub App that you register yourself. Without that, the
+server never contacts GitHub.
+
+- The server then asks GitHub who you are and which repositories the app is installed on, and GitHub tells it when
+  something changes there. The app can read and write issues and read pull requests in the repositories you choose; it
+  can't read code.
+- It reads the titles and addresses of open issues that are assigned to you or in the repositories you choose. They
+  become tasks, so they are kept and synced to your devices like your other tasks.
+- Your GitHub name, the names of those repositories and the keys to your GitHub sign-in are kept on your server
+  (encrypted when it is set up with a key). The list and the keys aren't sent to your devices.
+- GitHub sees your server's address and what it asks for, under GitHub's own privacy policy. The developer of not
+  receives none of it.
+- Disconnect GitHub in the server's web pages to delete the sign-in and the list from the server and take the access back. The tasks stay, as normal ones.
 
 ## Permissions
 
