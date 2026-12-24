@@ -3,11 +3,12 @@
 //! Dates and times are floating: a task starting "Friday 9:00" starts at 9:00 wherever the user is,
 //! like a paper planner. Repeat rules are stored as a small subset of iCalendar RRULE
 //! (`FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH`, `FREQ=MONTHLY;BYDAY=-1FR`), which is also what TickTick
-//! exports, plus `X-FROM=COMPLETION` for rules counted from the day the task was done.
+//! exports, plus `X-FROM=COMPLETION` for rules counted from the day the task was done, and
+//! `BYMONTHDAY` for days shorter months don't have (ADR 0036).
 
 use std::fmt::Write;
 
-use crate::date::Date;
+use crate::date::{Date, days_in_month};
 use crate::{Error, Result};
 
 /// Start date (when the user plans to do it; hidden before), optional time of day, deadline,
@@ -50,6 +51,9 @@ pub struct Repeat {
     pub weekdays: u8,
     /// Monthly rules: which weekday of the month — 1…4, or -1 for the last. 0 = same day of month.
     pub nth: i8,
+    /// Monthly rules, and yearly ones from 29 February: the day of the month meant (29…31), which
+    /// shorter months cut short. 0 = the date's own day. See [`Repeat::anchored_on`].
+    pub month_day: u8,
     /// Count from the day it was completed rather than from the date it was planned for.
     pub from_completion: bool,
 }
@@ -70,6 +74,7 @@ impl Repeat {
             interval: interval.max(1),
             weekdays: 0,
             nth: 0,
+            month_day: 0,
             from_completion: false,
         }
     }
@@ -97,6 +102,7 @@ impl Repeat {
         let rule = rule.strip_prefix("RRULE:").unwrap_or(rule);
         let (mut freq, mut interval, mut weekdays, mut nth, mut setpos) = (None, 1, 0u8, 0i8, 0i8);
         let mut from_completion = false;
+        let mut month_day = 0i8;
         for part in rule.split(';').filter(|p| !p.is_empty()) {
             let (key, value) = part.split_once('=').ok_or_else(bad)?;
             match key {
@@ -122,6 +128,14 @@ impl Repeat {
                     }
                 }
                 "BYSETPOS" => setpos = value.parse().map_err(|_| bad())?,
+                // -1, the last day, is the 31st cut short. A list of days is more than a rule can say here.
+                "BYMONTHDAY" => {
+                    month_day = match value.parse() {
+                        Ok(-1) => 31,
+                        Ok(day @ 29..=31) => day,
+                        _ => 0,
+                    }
+                }
                 "X-FROM" => from_completion = value == "COMPLETION",
                 _ => {}
             }
@@ -136,6 +150,7 @@ impl Repeat {
         } else {
             0
         };
+        let by_date = matches!(freq, Freq::Monthly | Freq::Yearly) && weekdays == 0 && !from_completion;
         Ok(Self {
             freq,
             interval,
@@ -145,6 +160,7 @@ impl Repeat {
                 _ => 0,
             },
             nth,
+            month_day: if by_date { month_day as u8 } else { 0 },
             from_completion,
         })
     }
@@ -167,10 +183,45 @@ impl Repeat {
             let days: Vec<_> = days_of(self.weekdays).map(|d| DAY_CODES[d]).collect();
             let _ = write!(rule, ";BYDAY={}", days.join(","));
         }
+        if self.month_day != 0 {
+            let _ = write!(rule, ";BYMONTHDAY={}", self.month_day);
+        }
         if self.from_completion {
             rule.push_str(";X-FROM=COMPLETION");
         }
         rule
+    }
+
+    /// This rule for a task whose date is `anchor`, remembering the day of the month it means when
+    /// a shorter month could cut it: 31 January monthly means the 31st, also once it's 28 February.
+    /// The day already remembered stays while `anchor` can be that day cut short; otherwise the
+    /// date was moved, and its own day counts.
+    pub fn anchored_on(&self, anchor: Date) -> Self {
+        let day = self.day_meant(anchor);
+        let needed = match self.freq {
+            Freq::Monthly => self.nth == 0 && day > 28,
+            Freq::Yearly => anchor.month() == 2 && day > 28,
+            Freq::Daily | Freq::Weekly => false,
+        };
+        Self {
+            month_day: if needed && !self.from_completion {
+                day as u8
+            } else {
+                0
+            },
+            ..*self
+        }
+    }
+
+    fn day_meant(&self, date: Date) -> i64 {
+        // Yearly rules stay in their month, and only February changes length.
+        let longest = if self.freq == Freq::Yearly { 29 } else { 31 };
+        let day = i64::from(self.month_day).min(longest);
+        if day.min(days_in_month(date.year(), date.month())) == date.day() {
+            day
+        } else {
+            date.day()
+        }
     }
 
     /// Where a task completed on `done` goes next, its repeat anchored on `anchor`: the first
@@ -179,9 +230,10 @@ impl Repeat {
         if self.from_completion {
             return self.next_after(done.max(anchor));
         }
-        let mut next = self.next_after(anchor);
+        let rule = self.anchored_on(anchor);
+        let mut next = rule.next_after(anchor);
         while next <= done {
-            next = self.next_after(next);
+            next = rule.next_after(next);
         }
         next
     }
@@ -210,9 +262,16 @@ impl Repeat {
                     .find(|d| self.on_weekday(*d) && (d.monday().days_since(anchor) / 7) % n == 0)
                     .unwrap_or_else(|| date.add_days(7 * n))
             }
-            Freq::Monthly => date.add_months(n),
-            Freq::Yearly => date.add_months(12 * n),
+            Freq::Monthly => self.months_after(date, n),
+            Freq::Yearly => self.months_after(date, 12 * n),
         }
+    }
+
+    /// The day meant, `months` after `date`'s month, cut to that month's length.
+    fn months_after(&self, date: Date, months: i64) -> Date {
+        let first = date.with_first_day().add_months(months);
+        let last = days_in_month(first.year(), first.month());
+        first.add_days(self.day_meant(date).min(last) - 1)
     }
 
     fn is_occurrence(&self, date: Date) -> bool {
@@ -412,6 +471,46 @@ mod tests {
         let weekdays = Repeat::weekly_on(WEEKDAYS);
         assert_eq!(weekdays.next_after(d("2026-11-13")), d("2026-11-16"));
         assert_eq!(weekdays.first_from(d("2026-11-08")), d("2026-11-09"));
+    }
+
+    #[test]
+    fn the_day_of_the_month_is_kept_only_when_needed() {
+        let rule = |r: &str| Repeat::parse_rrule(r).unwrap();
+        let on = |r: &str, date: &str| rule(r).anchored_on(d(date)).to_rrule();
+        assert_eq!(on("FREQ=MONTHLY", "2027-01-28"), "FREQ=MONTHLY");
+        assert_eq!(on("FREQ=MONTHLY", "2027-01-31"), "FREQ=MONTHLY;BYMONTHDAY=31");
+        assert_eq!(
+            on("FREQ=MONTHLY;INTERVAL=2", "2027-04-30"),
+            "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=30"
+        );
+        assert_eq!(on("FREQ=YEARLY", "2027-01-31"), "FREQ=YEARLY");
+        assert_eq!(on("FREQ=YEARLY", "2028-02-29"), "FREQ=YEARLY;BYMONTHDAY=29");
+        for other in [
+            "FREQ=DAILY",
+            "FREQ=WEEKLY",
+            "FREQ=MONTHLY;BYDAY=-1SU",
+            "FREQ=MONTHLY;X-FROM=COMPLETION",
+        ] {
+            assert_eq!(on(other, "2027-01-31"), other);
+        }
+        // Kept on the day cut short, dropped on another one.
+        let the_31st = "FREQ=MONTHLY;BYMONTHDAY=31";
+        assert_eq!(on(the_31st, "2027-02-28"), the_31st);
+        assert_eq!(on(the_31st, "2027-03-28"), "FREQ=MONTHLY");
+        assert_eq!(rule(the_31st).label(), "Monthly");
+        // From other apps.
+        assert_eq!(rule("FREQ=MONTHLY;BYMONTHDAY=-1").to_rrule(), the_31st);
+        for plain in ["15", "1,31", "-3", "x"] {
+            assert_eq!(
+                rule(&format!("FREQ=MONTHLY;BYMONTHDAY={plain}")).to_rrule(),
+                "FREQ=MONTHLY"
+            );
+        }
+        // Done months late, the months between don't cut it either.
+        assert_eq!(
+            rule("FREQ=MONTHLY").next_for_completion(d("2027-01-31"), d("2027-03-02")),
+            d("2027-03-31")
+        );
     }
 
     #[test]

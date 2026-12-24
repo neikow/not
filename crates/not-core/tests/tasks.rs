@@ -1,7 +1,9 @@
 //! Dates, views (smart lists), tags, order and migration from lists (ADR 0014).
 
 use not_core::date::Date;
-use not_core::{INBOX, Outline, SOMEDAY_VIEW, Schedule, Store, TODAY, Task, TaskSort, UPCOMING};
+use not_core::{
+    INBOX, Outline, Repeat, SOMEDAY_VIEW, Schedule, Snooze, Store, TODAY, Task, TaskSort, UPCOMING,
+};
 mod common;
 
 use common::Log;
@@ -180,6 +182,143 @@ fn completing_a_repeating_task_moves_it_on() {
     assert_eq!(s.task_by_id(&id).unwrap().start.as_deref(), Some("2026-11-01"));
 }
 
+/// A task with this start, deadline and repeat rule.
+fn repeating(s: &Store, start: Option<&str>, deadline: Option<&str>, rule: &str) -> String {
+    let id = s.add_task(INBOX, "Pay rent", today()).unwrap();
+    let schedule = Schedule {
+        start: start.map(day),
+        deadline: deadline.map(day),
+        repeat: Some(Repeat::parse_rrule(rule).unwrap()),
+        ..Default::default()
+    };
+    s.set_schedule(&id, &schedule).unwrap();
+    id
+}
+
+/// Completes the task on its date `times` times; the dates it goes to.
+fn dates_after(s: &Store, id: &str, times: usize) -> Vec<String> {
+    let date = || {
+        let t = s.task_by_id(id).unwrap();
+        t.start.or(t.deadline).unwrap()
+    };
+    (0..times)
+        .map(|_| {
+            s.set_completed(id, true, day(&date())).unwrap();
+            date()
+        })
+        .collect()
+}
+
+fn rule_of(s: &Store, id: &str) -> String {
+    s.task_by_id(id).unwrap().repeat.unwrap()
+}
+
+#[test]
+fn month_end_repeats_do_not_drift() {
+    let s = Store::open_in_memory().unwrap();
+    let id = repeating(&s, Some("2027-01-31"), None, "FREQ=MONTHLY");
+    assert_eq!(
+        dates_after(&s, &id, 4),
+        ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]
+    );
+    let id = repeating(&s, Some("2027-01-30"), None, "FREQ=MONTHLY");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-30"]);
+    let id = repeating(&s, Some("2026-12-31"), None, "FREQ=MONTHLY;INTERVAL=2");
+    assert_eq!(
+        dates_after(&s, &id, 3),
+        ["2027-02-28", "2027-04-30", "2027-06-30"]
+    );
+    assert_eq!(dates_after(&s, &id, 1), ["2027-08-31"]);
+    let id = repeating(&s, Some("2028-02-29"), None, "FREQ=YEARLY");
+    assert_eq!(
+        dates_after(&s, &id, 4),
+        ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]
+    );
+    // Only a deadline: it counts from that.
+    let id = repeating(&s, None, Some("2027-01-31"), "FREQ=MONTHLY");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-31"]);
+    // Typed.
+    let id = add(&s, INBOX, "rent 31/1/2027 every month");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-31"]);
+    // Counted from the day it's done, no day of the month is meant.
+    let id = repeating(&s, Some("2027-01-31"), None, "FREQ=MONTHLY;X-FROM=COMPLETION");
+    assert_eq!(dates_after(&s, &id, 2), ["2027-02-28", "2027-03-28"]);
+}
+
+#[test]
+fn a_month_end_repeat_keeps_the_days_to_its_deadline() {
+    let s = Store::open_in_memory().unwrap();
+    let id = repeating(&s, Some("2027-01-31"), Some("2027-02-02"), "FREQ=MONTHLY");
+    for (start, deadline) in [("2027-02-28", "2027-03-02"), ("2027-03-31", "2027-04-02")] {
+        dates_after(&s, &id, 1);
+        let t = s.task_by_id(&id).unwrap();
+        assert_eq!(
+            (t.start.as_deref(), t.deadline.as_deref()),
+            (Some(start), Some(deadline))
+        );
+    }
+}
+
+#[test]
+fn a_repeat_means_the_day_the_user_moved_it_to() {
+    let s = Store::open_in_memory().unwrap();
+    let ids = |id: &str| [id.to_owned()];
+    let id = repeating(&s, Some("2027-01-31"), None, "FREQ=MONTHLY");
+    dates_after(&s, &id, 1);
+    let kept = rule_of(&s, &id);
+
+    // Saved again on the same day, as the apps (its rule) and the web (its words) do.
+    for rule in [kept.as_str(), "FREQ=MONTHLY"] {
+        let same = Schedule {
+            start: Some(day("2027-02-28")),
+            time: Some(540),
+            repeat: Some(Repeat::parse_rrule(rule).unwrap()),
+            ..Default::default()
+        };
+        s.set_schedule(&id, &same).unwrap();
+        assert_eq!(rule_of(&s, &id), kept);
+    }
+    // Put off within its day.
+    s.snooze(&ids(&id), Snooze::ThisEvening, day("2027-02-28"), 600)
+        .unwrap();
+    assert_eq!(rule_of(&s, &id), kept);
+
+    // Moved, with the rule the app read before: even to a day that could be the 31st cut short.
+    let moved = Schedule {
+        start: Some(day("2027-04-30")),
+        repeat: Some(Repeat::parse_rrule(&kept).unwrap()),
+        ..Default::default()
+    };
+    s.set_schedule(&id, &moved).unwrap();
+    assert_eq!(dates_after(&s, &id, 1), ["2027-05-30"]);
+
+    s.reschedule(&ids(&id), Some(day("2027-06-15"))).unwrap();
+    assert_eq!(rule_of(&s, &id), "FREQ=MONTHLY");
+    assert_eq!(dates_after(&s, &id, 1), ["2027-07-15"]);
+    s.reschedule(&ids(&id), Some(day("2027-08-31"))).unwrap();
+    assert_eq!(dates_after(&s, &id, 2), ["2027-09-30", "2027-10-31"]);
+}
+
+#[test]
+fn a_month_end_repeat_syncs_and_undoes_with_its_day() {
+    let mut log = Log::default();
+    let mac = Store::open_in_memory().unwrap();
+    let phone = Store::open_in_memory().unwrap();
+    let id = repeating(&mac, Some("2027-01-31"), None, "FREQ=MONTHLY");
+    log.sync(&mac);
+    log.sync(&phone);
+    assert_eq!(dates_after(&phone, &id, 1), ["2027-02-28"]);
+    phone.undo().unwrap();
+    assert_eq!(
+        phone.task_by_id(&id).unwrap().start.as_deref(),
+        Some("2027-01-31")
+    );
+    assert_eq!(dates_after(&phone, &id, 1), ["2027-02-28"]);
+    log.sync(&phone);
+    log.sync(&mac);
+    assert_eq!(dates_after(&mac, &id, 1), ["2027-03-31"]);
+}
+
 #[test]
 fn a_repeating_task_logs_its_subtasks_with_each_occurrence() {
     let s = Store::open_in_memory().unwrap();
@@ -344,6 +483,29 @@ fn today_spans_tags_and_skips_done_parents() {
     // A task added in Today starts today.
     let id = s.add_task(TODAY, "new", today()).unwrap();
     assert_eq!(s.task_by_id(&id).unwrap().start.as_deref(), Some("2026-11-08"));
+}
+
+#[test]
+fn tasks_anywhere_under_a_completed_one_do_not_ring() {
+    let s = Store::open_in_memory().unwrap();
+    let timed =
+        |s: &Store| -> Vec<String> { s.timed_tasks().unwrap().into_iter().map(|t| t.title).collect() };
+    let under = |parent: &str, input: &str| s.quick_add(parent, input, today(), &[]).unwrap();
+    add(&s, INBOX, "other tomorrow 8am");
+    let top = add(&s, INBOX, "top");
+    let child = under(&top, "child tomorrow 11am");
+    let grandchild = under(&child, "grandchild tomorrow 9am");
+    under(&grandchild, "deepest tomorrow 10am");
+    let all = ["other", "grandchild", "deepest", "child"];
+    assert_eq!(timed(&s), all, "soonest first");
+
+    s.set_completed(&top, true, today()).unwrap();
+    assert_eq!(timed(&s), ["other"]);
+    s.set_completed(&top, false, today()).unwrap();
+    assert_eq!(timed(&s), all);
+    // Done in the middle: only what's below it is silent.
+    s.set_completed(&grandchild, true, today()).unwrap();
+    assert_eq!(timed(&s), ["other", "child"]);
 }
 
 #[test]
