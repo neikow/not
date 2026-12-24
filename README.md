@@ -83,8 +83,10 @@ docker compose exec not not-server mcp https://not.example.ts.net   # prints the
 claude mcp add --scope user --transport http not https://not.example.ts.net/mcp --header "Authorization: Bearer TOKEN"
 ```
 
-The token gives full access to your data, and what the agent reads goes to whoever runs its model. It's listed among your
-devices: revoke it there, or with `not-server revoke <id>`. What an agent deletes waits in the trash for 30 days.
+The token lets the agent read and change all your tasks, notes and workouts, but not sync, open the web pages, share
+lists or add devices. What it reads goes to whoever runs its model. The agent is listed among your devices: revoke it
+there, or with `not-server revoke <id>`. Agents added with 0.6.1 have a device's full access until you revoke them and
+add them again. What an agent deletes waits in the trash for 30 days.
 
 ## License
 

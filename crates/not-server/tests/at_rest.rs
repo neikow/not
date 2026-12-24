@@ -1,11 +1,20 @@
 //! The server's databases encrypted at rest (SQLCipher), and moving a plain one over.
 
 use not_core::{INBOX, Store, SyncClient};
-use not_server::AppState;
+use not_server::{AppState, PairOutcome};
 use rusqlite::Connection;
 
 fn day() -> not_core::date::Date {
     not_core::date::Date::parse("2026-11-16").unwrap()
+}
+
+/// Pairs a device with a code, and returns its token.
+fn pair(state: &AppState, name: &str) -> String {
+    let code = state.create_pairing_code().unwrap().code;
+    match state.pair_throttled(&code, name, 0).unwrap() {
+        PairOutcome::Paired(paired) => paired.token,
+        _ => panic!("{name} didn't pair"),
+    }
 }
 
 /// A fresh directory with the server database path in it, removed when dropped.
@@ -152,7 +161,7 @@ fn plain_with_wal(dir: &Dir, devices: &[&str]) {
     let live = Dir::new(&format!("{}-live", dir.0.file_name().unwrap().to_str().unwrap()));
     let state = AppState::open(live.db()).unwrap();
     for (i, device) in devices.iter().enumerate() {
-        state.add_device(device).unwrap();
+        pair(&state, device);
         if i == 0 && devices.len() > 1 {
             let db = Connection::open(live.db()).unwrap();
             db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
@@ -207,7 +216,7 @@ fn a_whole_copy_never_replaces_a_database_that_is_there() {
     plain_with_wal(&dir, &["Phone", "Mac"]);
     dir.export(false);
     // The plain database went on after the copy: started without the key in between, say.
-    AppState::open(dir.db()).unwrap().add_device("Laptop").unwrap();
+    pair(&AppState::open(dir.db()).unwrap(), "Laptop");
     assert_starts_with(&dir, &["Phone", "Mac", "Laptop"]);
 
     // Nor an encrypted one, which is what 0.6.1 had if it was started again after the crash.
@@ -298,12 +307,12 @@ fn a_torn_copy_is_refused_even_if_it_got_to_the_end() {
 fn a_database_in_use_is_not_encrypted_under_its_server() {
     let dir = Dir::new("in-use");
     let running = AppState::open(dir.db()).unwrap();
-    running.add_device("Phone").unwrap();
+    pair(&running, "Phone");
     let error = AppState::open_for_command(dir.db(), Some(KEY)).err().unwrap();
     assert!(error.to_string().contains("start the server once"), "{error}");
     let error = dir.start().err().unwrap();
     assert!(error.to_string().contains("another process"), "{error}");
-    running.add_device("Mac").unwrap();
+    pair(&running, "Mac");
     drop(running);
     assert_starts_with(&dir, &["Phone", "Mac"]);
     // Commands open it once it is encrypted.

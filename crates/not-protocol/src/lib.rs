@@ -134,8 +134,8 @@ pub struct PairingCode {
     pub expires_at: i64,
 }
 
-/// `POST /agents`: lets an AI agent in (ADR 0034). It becomes a device, and the answer is a
-/// [`PairResponse`], as if it had paired.
+/// `POST /agents`: lets an AI agent in (ADR 0034). It's listed among the devices, and the answer is
+/// a [`PairResponse`], as if it had paired, but its token only opens `/mcp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddAgent {
     /// Shown in the device list, e.g. "Claude Code".
@@ -164,6 +164,9 @@ pub struct DeviceInfo {
     pub created_at: i64,
     /// Unix millis; updated at most once a minute.
     pub last_seen_at: Option<i64>,
+    /// An AI agent, whose token only opens `/mcp`. Left out for the others, and by older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
 }
 
 /// A link that shows one task list in a browser, to anyone who has it: `<server>/s/<token>`.

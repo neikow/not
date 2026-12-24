@@ -904,9 +904,13 @@ fn task_rows(
     out
 }
 
+/// The browser's device. An AI agent's token isn't a session: it only opens `/mcp`.
 fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<crate::DeviceId> {
     let token = cookie(headers, SESSION_COOKIE)?;
-    state.authenticate(&token).ok().flatten()
+    match state.authenticate(&token).ok().flatten()? {
+        crate::Caller::Device(device) => Some(device),
+        crate::Caller::Agent => None,
+    }
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {

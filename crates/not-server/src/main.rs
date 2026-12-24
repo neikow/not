@@ -136,18 +136,19 @@ fn pair(db_path: &str, public_url: Option<String>) -> CliResult {
     Ok(())
 }
 
-/// A token for an AI agent, which is a device like any other (ADR 0034). Shown this once: the
-/// server only keeps its hash.
+/// A token for an AI agent, listed among the devices but only let in at `/mcp` (ADR 0034). Shown
+/// this once: the server only keeps its hash.
 fn mcp(db_path: &str, public_url: Option<String>, name: &str) -> CliResult {
     let url = public_url
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| "http://localhost:8080".into());
-    let added = open_log(db_path)?.add_device(name)?;
+    let added = open_log(db_path)?.add_agent(name)?;
     let (id, token) = (added.device.id, added.token);
     println!(
         "Token for {} (device {id}, shown only now):\n\n    {token}\n\n\
-         It gives full access to your data. To take it back: not-server revoke {id}\n\n\
+         It lets an agent read and change all your tasks, notes and workouts.\n\
+         To take it back: not-server revoke {id}\n\n\
          Claude Code:\n\n    {}",
         not_protocol::mcp_url(&url),
         not_protocol::claude_code_command(&url, &token),
@@ -181,13 +182,17 @@ fn devices(db_path: &str) -> CliResult {
         .max()
         .unwrap_or(0)
         .max(4);
-    println!("{:<4}  {:<width$}  {:<10}  LAST SEEN", "ID", "NAME", "PAIRED");
+    println!(
+        "{:<4}  {:<width$}  {:<6}  {:<10}  LAST SEEN",
+        "ID", "NAME", "KIND", "PAIRED"
+    );
     for d in devices {
         let seen = d.last_seen_at.map_or_else(|| "never".into(), ago);
         println!(
-            "{:<4}  {:<width$}  {:<10}  {seen}",
+            "{:<4}  {:<width$}  {:<6}  {:<10}  {seen}",
             d.id,
             d.name,
+            if d.agent { "agent" } else { "device" },
             ago(d.created_at)
         );
     }
