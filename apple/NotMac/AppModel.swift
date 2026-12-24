@@ -83,6 +83,10 @@ final class AppModel {
     /// Bumped to move keyboard focus to the add-task field (⌘N).
     private(set) var addFieldFocusRequests = 0
 
+    /// Tasks whose subtasks are hidden in the lists; on this Mac only.
+    private(set) var collapsed = Set(UserDefaults.standard.stringArray(forKey: AppModel.collapsedKey) ?? [])
+    private static let collapsedKey = "collapsedTasks"
+
     /// The list shown in the menu bar extra, remembered across launches.
     var panelListID: String = UserDefaults.standard.string(forKey: AppModel.panelListKey) ?? inboxId() {
         didSet {
@@ -673,12 +677,42 @@ final class AppModel {
         place(task, before: siblings.indices.contains(anchorIndex) ? siblings[anchorIndex].id : nil)
     }
 
+    /// Hides a task's subtasks in the lists, or shows them.
+    func collapse(_ id: String, _ hide: Bool) {
+        guard hide != collapsed.contains(id) else { return }
+        if hide { collapsed.insert(id) } else { collapsed.remove(id) }
+        // Deleted tasks drop out here, so the set doesn't grow forever.
+        collapsed = collapsed.filter { (try? store.taskById(id: $0)) != nil }
+        UserDefaults.standard.set(Array(collapsed), forKey: Self.collapsedKey)
+        reloadTasks()
+    }
+
+    /// ← / →: hides or shows the selected task's subtasks. False when it has none to hide or show.
+    func collapseSelected(_ hide: Bool) -> Bool {
+        guard let id = selectedTaskID, !isSearching,
+              let row = (outline.open + outline.completed).first(where: { $0.task.id == id }),
+              row.subtasks > 0, hide != collapsed.contains(id)
+        else { return false }
+        collapse(id, hide)
+        return true
+    }
+
+    /// Shows a task that may be under collapsed ones.
+    private func uncover(_ id: String) {
+        var parent = (try? store.taskById(id: id))?.parentId
+        while let id = parent {
+            collapse(id, false)
+            parent = (try? store.taskById(id: id))?.parentId
+        }
+    }
+
     /// Opens the inline field for a subtask under `taskID` (the selected task by default).
     func beginSubtask(of taskID: String? = nil) {
         guard let id = taskID ?? selectedTaskID, !isDateView,
               outline.open.contains(where: { $0.task.id == id })
         else { return }
         editingTaskID = nil
+        collapse(id, false)
         addingSubtaskTo = id
     }
 
@@ -686,6 +720,9 @@ final class AppModel {
     func indentSelected() {
         guard let id = selectedTaskID, !isDateView, let view = selectedListID else { return }
         run { _ = try store.indentInView(view: view, id: id, today: today) }
+        // It would vanish under a collapsed one, and with it the selection.
+        uncover(id)
+        selectedTaskID = id
     }
 
     /// ⇧Tab / ⌘[: the selected subtask moves out a level.
@@ -950,6 +987,7 @@ final class AppModel {
     func reveal(taskID: String) {
         guard run({ try store.taskById(id: taskID) }) != nil else { return }
         selection = .today
+        uncover(taskID)
         selectedTaskID = taskID
         NSApp.activate()
     }
@@ -1311,7 +1349,7 @@ final class AppModel {
                 open: found.filter { $0.completedAt == nil }.map { OutlineRow(task: $0, depth: 0, done: false, subtasks: 0, subtasksDone: 0) },
                 completed: found.filter { $0.completedAt != nil }.map { OutlineRow(task: $0, depth: 0, done: true, subtasks: 0, subtasksDone: 0) }
             )
-        } else if let list = selectedListID, let outline = run({ try store.viewOutline(view: list, today: today) }) {
+        } else if let list = selectedListID, let outline = run({ try store.viewOutlineCollapsed(view: list, today: today, collapsed: Array(collapsed)) }) {
             self.outline = outline
         } else {
             outline = Outline(open: [], completed: [])

@@ -143,3 +143,36 @@ fn nested_edits_never_break_views() {
         }
     }
 }
+
+#[test]
+fn a_collapsed_task_hides_everything_under_it() {
+    let store = Store::open_in_memory().unwrap();
+    let today = Date::parse("2026-11-08").unwrap();
+    let add = |parent: &str, title: &str| store.add_task(parent, title, today).unwrap();
+    // New top-level tasks go first.
+    let last = add(INBOX, "Last");
+    let trip = add(INBOX, "Trip");
+    let packing = add(&trip, "Packing");
+    add(&packing, "Socks");
+    add(&trip, "Tickets");
+    let done = add(INBOX, "Done");
+    add(&done, "Part");
+    store.set_completed(&done, true, today).unwrap();
+    let shown = |collapsed: &[&String]| {
+        let mut outline = store.view_outline(INBOX, today).unwrap();
+        outline.collapse(&collapsed.iter().map(|id| (*id).clone()).collect());
+        let titles =
+            |rows: Vec<not_core::OutlineRow>| rows.into_iter().map(|r| r.task.title).collect::<Vec<_>>();
+        (titles(outline.open), titles(outline.completed))
+    };
+    let all = ["Trip", "Packing", "Socks", "Tickets", "Last"];
+    assert_eq!(shown(&[]).0, all);
+    assert_eq!(shown(&[&last]).0, all, "nothing under it");
+    assert_eq!(shown(&[&packing]).0, ["Trip", "Packing", "Tickets", "Last"]);
+    assert_eq!(shown(&[&trip]).0, ["Trip", "Last"]);
+    assert_eq!(shown(&[&trip, &packing]).0, ["Trip", "Last"]);
+    assert_eq!(
+        shown(&[&done]),
+        (all.map(String::from).to_vec(), vec!["Done".to_owned()])
+    );
+}

@@ -207,6 +207,12 @@ fn outlines_carry_depth_and_subtask_progress() {
     assert_eq!(rows[0], ("Trip", 0, false));
     assert!(rows.contains(&("Tickets", 1, false)));
     assert_eq!((outline.open[0].subtasks, outline.open[0].subtasks_done), (2, 1));
+
+    let outline = store
+        .view_outline_collapsed(not_ffi::inbox_id(), TODAY.into(), vec![trip, "gone".into()])
+        .unwrap();
+    assert_eq!(outline.open.len(), 1);
+    assert_eq!((outline.open[0].subtasks, outline.open[0].subtasks_done), (2, 1));
 }
 
 #[test]

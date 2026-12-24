@@ -27,6 +27,11 @@ class ScreenMemory(context: Context) {
     /** What was being typed in quick add: its text, then each word kept as text, a line each. */
     var draft: String? by string(DRAFT)
 
+    /** Tasks whose subtasks are hidden in the lists. */
+    var collapsed: Set<String>
+        get() = prefs.getStringSet(COLLAPSED, null)?.toSet().orEmpty()
+        set(value) = prefs.edit { putStringSet(COLLAPSED, value) }
+
     /** Sets are typed as shorthand ("24kg x 10") instead of by their numbers. */
     var typesSets: Boolean
         get() = prefs.getBoolean(TYPES_SETS, false)
@@ -48,5 +53,6 @@ class ScreenMemory(context: Context) {
         const val DRAFT = "draft"
         const val ONE_MORE_IN = "one_more_in"
         const val TYPES_SETS = "types_sets"
+        const val COLLAPSED = "collapsed"
     }
 }

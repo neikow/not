@@ -12,6 +12,7 @@ Look here before naming or drawing something, and add what's new.
 | Today | Sun | `sun.max` | `ic_today` | `today` |
 | Upcoming | Calendar | `calendar` | `ic_calendar` | `upcoming` |
 | Someday | Cloud | `cloud` | `ic_someday` | `someday` |
+| Show or hide subtasks | Chevron, turning | `chevron.right` | `ic_expand_more` | – |
 
 - **Settings on Android opens from a profile figure**, not a gear, at the top right of each tab, with a red dot
   when sync is signed out. There is no account behind it; it's how the owner likes it.

@@ -2035,7 +2035,19 @@ impl NotStore {
 
     /// A view's tasks as shown (`view` may also be a `#tag` query, to browse a tag).
     pub fn view_outline(&self, view: String, today: String) -> Result<Outline, NotError> {
-        let outline = self.store.view_outline(&view, date(&today)?)?;
+        self.view_outline_collapsed(view, today, Vec::new())
+    }
+
+    /// [`Self::view_outline`] without the subtasks of the tasks in `collapsed`. The app keeps those
+    /// ids; ones that aren't in the view are ignored.
+    pub fn view_outline_collapsed(
+        &self,
+        view: String,
+        today: String,
+        collapsed: Vec<String>,
+    ) -> Result<Outline, NotError> {
+        let mut outline = self.store.view_outline(&view, date(&today)?)?;
+        outline.collapse(&collapsed.into_iter().collect());
         let rows = |rows: Vec<not_core::OutlineRow>| {
             rows.into_iter()
                 .map(|r| OutlineRow {
