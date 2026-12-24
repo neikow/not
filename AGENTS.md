@@ -26,6 +26,7 @@ crates/
     src/notes.rs, checklist.rs, markdown.rs, images.rs   Notes, checklists, editor spans, blobs
     src/habits.rs, timed.rs, workouts.rs, catalog.rs     Habits (check-ins and timed), workouts, exercise catalogue
     src/trash.rs       Deleted items: list, restore, delete for good, 30-day purge
+    src/links.rs       Tasks linked to GitHub issues (ADR 0039)
     src/export.rs      JSON export, backup/restore
     src/sync.rs        SyncClient, LiveSync (push/pull/WebSocket)
     tests/             Integration tests, one file per area; tests/common = in-memory server log;
