@@ -536,3 +536,38 @@ fn letting_an_agent_in_needs_a_server() {
         .unwrap_err();
     assert!(matches!(error, NotError::Invalid { .. }), "{error}");
 }
+
+#[test]
+fn a_task_that_follows_an_issue_crosses_with_its_link() {
+    // Only the server follows issues; the apps get what it wrote.
+    let server = not_core::Store::open_in_memory().unwrap();
+    let issue = |number, title: &str, state| not_core::GithubIssue {
+        repo_id: 1,
+        repo: "octocat/hello".into(),
+        number,
+        title: title.into(),
+        url: format!("https://github.com/octocat/hello/issues/{number}"),
+        state,
+    };
+    let issues = |state| [issue(12, "Fix the crash", state)];
+    server
+        .follow_github(&issues(not_core::IssueState::Wanted))
+        .unwrap();
+    let db = TempDb::new("link");
+    let store = NotStore::new(db.path()).unwrap();
+    store.restore_backup(server.backup().unwrap()).unwrap();
+
+    let id = store.search_tasks("crash".into(), 1).unwrap()[0].id.clone();
+    let link = store.task_by_id(id.clone()).unwrap().link.unwrap();
+    assert_eq!(link.name, "octocat/hello#12");
+    assert_eq!(link.url, "https://github.com/octocat/hello/issues/12");
+    let error = store.set_completed(id.clone(), true, TODAY.into()).unwrap_err();
+    assert!(matches!(error, NotError::Invalid { .. }), "{error}");
+
+    store.unlink(id.clone()).unwrap();
+    assert_eq!(store.task_by_id(id.clone()).unwrap().link, None);
+    assert!(store.undo().unwrap());
+    assert_eq!(store.task_by_id(id.clone()).unwrap().link, Some(link));
+    store.unlink(id.clone()).unwrap();
+    store.set_completed(id, true, TODAY.into()).unwrap();
+}

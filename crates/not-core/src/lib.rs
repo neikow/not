@@ -10,6 +10,7 @@ mod filter;
 mod habits;
 mod images;
 mod import;
+mod links;
 pub mod markdown;
 mod notes;
 mod parse;
@@ -33,6 +34,7 @@ pub use error::{Error, Result};
 pub use filter::Defaults as ViewDefaults;
 pub use habits::{EVERY_DAY, Habit, HabitDay, HabitSummary, Period};
 pub use import::{ImportReport, ImportSource};
+pub use links::{GithubIssue, GithubLink, IssueState, TaskLink};
 pub use not_protocol::{
     IMAGE_SCHEME, PairingLink, ShareInfo, claude_code_command, image_mime, is_image_id, mcp_url, share_url,
 };

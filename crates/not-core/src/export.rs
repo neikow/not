@@ -33,6 +33,7 @@ impl Store {
                     "repeat": t.repeat,
                     "priority": t.priority,
                     "completed_at": t.completed_at,
+                    "link": t.link.map(|l| l.url),
                 })
             })
             .collect();

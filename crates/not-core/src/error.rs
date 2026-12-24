@@ -10,6 +10,11 @@ pub enum Error {
     NotFound(String),
     #[error("invalid: {0}")]
     Invalid(String),
+    /// Refused on a task linked to a GitHub issue (ADR 0039).
+    #[error(
+        "this task follows a GitHub issue: it's completed, reopened and renamed there, and can't repeat. Unlink it to change that here"
+    )]
+    Linked,
     #[cfg(feature = "net")]
     #[error("network: {}", with_causes(.0))]
     Net(#[from] reqwest::Error),
