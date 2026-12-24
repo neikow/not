@@ -243,6 +243,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                             EmptyState(R.drawable.ic_check, "All done", "Everything in $title is checked off.", Modifier.padding(bottom = 24.dp))
                         state.isInbox ->
                             EmptyState(R.drawable.ic_inbox, "Inbox zero", "Anything you jot down without a #tag lands here first.")
+                        state.isAllTasks ->
+                            EmptyState(R.drawable.ic_task_alt, "No tasks", "Every open task shows here, whatever its date or tag.")
                         // What's planned for later follows, under "Later".
                         else -> EmptyState(
                             R.drawable.ic_list,
@@ -331,7 +333,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                         state.isToday -> "New task for today"
                         state.isUpcoming -> "New task — say when, like “fri”"
                         state.isSomeday -> "Someday…"
-                        state.isInbox -> "New task — try “call mum fri 6pm #home”"
+                        state.isInbox || state.isAllTasks -> "New task — try “call mum fri 6pm #home”"
                         else -> "New task in $title"
                     },
                     onAdd = { viewModel.quickAdd(it.text, it.dismissed) },
@@ -952,7 +954,7 @@ internal fun firstLists(saved: List<TaskView>, selectedId: String): List<TaskVie
     if (saved.size <= FIRST_LISTS + 1) saved
     else saved.filterIndexed { i, view -> i < FIRST_LISTS || view.id == selectedId }
 
-/** Inbox, Today, Upcoming or Someday in the lists sheet: half a row wide. */
+/** A built-in list in the lists sheet: half a row wide, or a whole one for the last of an odd number. */
 @Composable
 private fun ViewTile(view: TaskView, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = Not.colors
@@ -975,6 +977,7 @@ fun builtInIcon(id: String): Int = when (id) {
     TODAY_ID -> R.drawable.ic_today
     UPCOMING_ID -> R.drawable.ic_calendar
     SOMEDAY_ID -> R.drawable.ic_someday
+    ALL_TASKS_ID -> R.drawable.ic_task_alt
     else -> R.drawable.ic_inbox
 }
 

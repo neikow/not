@@ -109,8 +109,8 @@ pub fn owner_page(
     side.push_str(r#"</nav><nav class="lists" aria-label="Lists" data-live="lists">"#);
     let views = store.views(today).unwrap_or_default();
     for v in &views {
-        // Someday is out of the way on purpose: no number asking for attention.
-        let count = if v.id == not_core::SOMEDAY_VIEW {
+        // Someday is out of the way on purpose, and All tasks has it too: no number asking for attention.
+        let count = if [not_core::SOMEDAY_VIEW, not_core::ALL_TASKS].contains(&v.id.as_str()) {
             0
         } else {
             v.open_count
@@ -203,7 +203,7 @@ pub fn empty(kind: &str, title: &str, hint: &str) -> String {
 /// A 24 × 24 line icon in the text's colour. What each stands for is in docs/words-and-icons.md.
 pub fn icon(name: &str) -> String {
     let paths = match name {
-        "tasks" => r#"<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/>"#,
+        "tasks" | "all" => r#"<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/>"#,
         "habits" => {
             r#"<path d="M4 11a7 7 0 0 1 7-6h5"/><path d="m13 2 3 3-3 3"/><path d="M20 13a7 7 0 0 1-7 6H8"/><path d="m11 22-3-3 3-3"/>"#
         }

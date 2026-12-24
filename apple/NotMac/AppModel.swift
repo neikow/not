@@ -12,6 +12,7 @@ final class AppModel {
     let todayID = todayViewId()
     let upcomingID = upcomingViewId()
     let somedayID = somedayViewId()
+    let allTasksID = allTasksViewId()
     /// Built-in views (Inbox, Today, Upcoming, Someday), then the user's smart lists.
     private(set) var lists: [TaskView] = []
     private(set) var tags: [TagInfo] = []

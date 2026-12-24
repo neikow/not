@@ -1,7 +1,7 @@
 //! Dates, views (smart lists), tags, order and migration from lists (ADR 0014).
 
 use not_core::date::Date;
-use not_core::{INBOX, Outline, SOMEDAY_VIEW, Schedule, Store, TODAY, Task, TaskSort, UPCOMING};
+use not_core::{ALL_TASKS, INBOX, Outline, SOMEDAY_VIEW, Schedule, Store, TODAY, Task, TaskSort, UPCOMING};
 mod common;
 
 use common::Log;
@@ -82,6 +82,37 @@ fn start_dates_hide_tasks_until_then() {
     // On Friday it shows again.
     let fri = rows(&s.view_outline(INBOX, day("2026-11-13")).unwrap());
     assert_eq!(fri, ["late", "later", "now"]);
+}
+
+#[test]
+fn all_tasks_has_every_open_task() {
+    let s = Store::open_in_memory().unwrap();
+    let tagged = add(&s, INBOX, "tagged #home");
+    let sub = add(&s, &tagged, "sub");
+    add(&s, INBOX, "later fri");
+    add(&s, INBOX, "maybe someday");
+    let done = add(&s, INBOX, "done");
+    s.set_completed(&done, true, today()).unwrap();
+    for view in [INBOX, TODAY, UPCOMING, SOMEDAY_VIEW] {
+        assert!(!open(&s, view).contains(&"tagged".to_owned()), "{view}");
+    }
+    let outline = s.view_outline(ALL_TASKS, today()).unwrap();
+    let mut shown: Vec<_> = outline.open.iter().map(|r| r.task.title.as_str()).collect();
+    shown.sort_unstable();
+    assert_eq!(shown, ["later", "maybe", "sub", "tagged"]);
+    let under = outline.open.iter().find(|r| r.task.id == sub).unwrap();
+    assert_eq!(under.depth, 1, "under its task, not beside it");
+    assert!(
+        s.view_later(ALL_TASKS, today()).unwrap().is_empty(),
+        "nothing is held back"
+    );
+
+    // It can be put in order, and a task added there gets no date or tag.
+    let new = add(&s, ALL_TASKS, "new");
+    let task = s.task_by_id(&new).unwrap();
+    assert_eq!((task.start, task.someday, task.tags), (None, false, vec![]));
+    s.move_in_view(ALL_TASKS, &tagged, Some(&new), today()).unwrap();
+    assert_eq!(open(&s, ALL_TASKS)[..3], ["tagged", "sub", "new"]);
 }
 
 #[test]
@@ -409,6 +440,7 @@ fn saved_views_filter_and_give_new_tasks_what_they_show() {
             ("Today", 0),
             ("Upcoming", 0),
             ("Someday", 0),
+            ("All tasks", 6),
             ("Urgent work", 3),
             ("Work", 4)
         ]
@@ -416,11 +448,11 @@ fn saved_views_filter_and_give_new_tasks_what_they_show() {
     s.move_view(&work, 0).unwrap();
     s.update_view(&urgent, "Fires", "!1").unwrap();
     let titles: Vec<_> = s.views(today()).unwrap().into_iter().map(|v| v.title).collect();
-    assert_eq!(&titles[4..], ["Work", "Fires"]);
+    assert_eq!(&titles[5..], ["Work", "Fires"]);
     s.delete_view(&work).unwrap();
-    assert_eq!(s.views(today()).unwrap().len(), 5);
-    assert!(s.undo().unwrap());
     assert_eq!(s.views(today()).unwrap().len(), 6);
+    assert!(s.undo().unwrap());
+    assert_eq!(s.views(today()).unwrap().len(), 7);
 
     // A tag can be browsed without saving a view.
     assert_eq!(open(&s, "#groceries"), ["milk"]);
@@ -851,7 +883,7 @@ fn devices_migrating_at_once_converge() {
     assert_eq!(mac.all_tasks().unwrap(), phone.all_tasks().unwrap());
     let ids = |s: &Store| -> Vec<String> { s.views(today()).unwrap().into_iter().map(|v| v.id).collect() };
     assert_eq!(ids(&mac), ids(&phone));
-    assert_eq!(ids(&mac).len(), 6, "one view per list, no duplicates");
+    assert_eq!(ids(&mac).len(), 7, "one view per list, no duplicates");
     assert_eq!(open(&mac, GROCERIES), open(&phone, GROCERIES));
 }
 

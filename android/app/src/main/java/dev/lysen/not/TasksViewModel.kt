@@ -25,6 +25,7 @@ import dev.lysen.not.core.inboxId
 import dev.lysen.not.core.normalizeTag
 import dev.lysen.not.core.somedayViewId
 import dev.lysen.not.core.todayViewId
+import dev.lysen.not.core.allTasksViewId
 import dev.lysen.not.core.upcomingViewId
 import dev.lysen.not.core.parsePairingLink
 import kotlinx.coroutines.channels.Channel
@@ -71,6 +72,7 @@ data class UiState(
     val isUpcoming: Boolean get() = selectedViewId == UPCOMING_ID
     val isInbox: Boolean get() = selectedViewId == INBOX_ID
     val isSomeday: Boolean get() = selectedViewId == SOMEDAY_ID
+    val isAllTasks: Boolean get() = selectedViewId == ALL_TASKS_ID
     /** Browsing a tag that has no saved view. */
     val isTag: Boolean get() = selectedViewId.startsWith("#")
     val title: String get() = selectedView?.title ?: selectedViewId
@@ -90,6 +92,7 @@ val INBOX_ID: String = inboxId()
 val TODAY_ID: String = todayViewId()
 val UPCOMING_ID: String = upcomingViewId()
 val SOMEDAY_ID: String = somedayViewId()
+val ALL_TASKS_ID: String = allTasksViewId()
 
 /** Minutes after midnight now, for "in 2 hours" and snoozing. */
 fun nowMinute(): UInt = java.time.LocalTime.now().let { (it.hour * 60 + it.minute).toUInt() }

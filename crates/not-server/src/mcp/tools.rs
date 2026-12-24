@@ -58,7 +58,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_task_lists",
         title: "List task lists",
-        description: "The lists tasks are seen through: the built-in ones (inbox, today, upcoming, someday), the user's smart lists, and their tags, with how many open tasks each has.",
+        description: "The lists tasks are seen through: the built-in ones (inbox, today, upcoming, someday, all), the user's smart lists, and their tags, with how many open tasks each has.",
         effect: Effect::Read,
         input: || (json!({ "today": today_schema() }), &[]),
         run: list_task_lists,
@@ -73,7 +73,7 @@ const TOOLS: &[Tool] = &[
                 json!({
                     "list": {
                         "type": "string",
-                        "description": "inbox, today, upcoming, someday, a smart list's id, or #tag. Default: today.",
+                        "description": "inbox, today, upcoming, someday, all (every open task), a smart list's id, or #tag. Default: today.",
                     },
                     "include_completed": {
                         "type": "boolean",
