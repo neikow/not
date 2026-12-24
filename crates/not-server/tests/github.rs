@@ -28,6 +28,8 @@ struct Hub {
     user: (i64, &'static str),
     /// By installation.
     repos: Vec<Vec<(i64, String, bool)>>,
+    /// Public ones without the app.
+    public: Vec<(i64, String, bool)>,
     issues: Vec<Issue>,
     /// What a search finds, by repository name and number; by default what's true.
     search: Option<Vec<(&'static str, u64)>>,
@@ -44,6 +46,9 @@ struct Hub {
     refuses: Option<&'static str>,
     /// How often the repositories were read from the start.
     checks: u32,
+    /// Issues, pull requests and repositories read without signing in, and whether that is allowed.
+    anonymous: u32,
+    limited: bool,
     revoked: Vec<String>,
 }
 
@@ -61,6 +66,8 @@ struct Issue {
     reviewers: Vec<i64>,
     /// Deleted at GitHub.
     gone: bool,
+    /// Stands in for `updated_at`.
+    version: u32,
 }
 
 fn issue(repo: i64, number: u64, title: &str, mine: bool) -> Issue {
@@ -74,12 +81,17 @@ fn issue(repo: i64, number: u64, title: &str, mine: bool) -> Issue {
         draft: false,
         reviewers: Vec::new(),
         gone: false,
+        version: 0,
     }
 }
 
 type Shared = Arc<Mutex<Hub>>;
 
 impl Hub {
+    fn all_repos(&self) -> impl Iterator<Item = &(i64, String, bool)> {
+        self.repos.iter().flatten().chain(&self.public)
+    }
+
     fn mint(&mut self) -> Json<Value> {
         self.minted += 1;
         self.access = format!("access-{}", self.minted);
@@ -91,7 +103,7 @@ impl Hub {
     }
 
     fn issue_json(&self, i: &Issue) -> Value {
-        let (id, name, private) = self.repos.iter().flatten().find(|r| r.0 == i.repo).unwrap();
+        let (id, name, private) = self.all_repos().find(|r| r.0 == i.repo).unwrap();
         let mut out = json!({
             "id": i.repo * 1000 + i.number as i64, "number": i.number, "title": i.title,
             "state": if i.open { "open" } else { "closed" },
@@ -109,6 +121,23 @@ impl Hub {
     fn open_issues(&self, which: impl Fn(&Issue) -> bool) -> Vec<Value> {
         let open = self.issues.iter().filter(|i| i.open && !i.gone && which(i));
         open.map(|i| self.issue_json(i)).collect()
+    }
+
+    /// The repository `name`, if who asks can read it. Without signing in, that's any public one; the
+    /// app's token is only for those with the app.
+    fn readable(&mut self, headers: &HeaderMap, name: &str) -> Result<i64, StatusCode> {
+        let signed_in = headers.contains_key(header::AUTHORIZATION);
+        if signed_in {
+            self.accepts(headers)?;
+        } else if self.limited {
+            return Err(StatusCode::FORBIDDEN);
+        } else {
+            self.anonymous += 1;
+        }
+        let with_app = self.repos.iter().flatten().filter(|_| signed_in);
+        let public = self.public.iter().filter(|_| !signed_in);
+        let found = with_app.chain(public).find(|r| r.1 == name);
+        Ok(found.ok_or(StatusCode::NOT_FOUND)?.0)
     }
 
     fn accepts(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
@@ -200,7 +229,10 @@ async fn assigned(
     let hub = hub.lock().unwrap();
     hub.accepts(&headers)?;
     assert_eq!((q["filter"].as_str(), q["state"].as_str()), ("assigned", "open"));
-    Ok(Json(page_of(&hub.open_issues(|i| i.mine), &q).into()))
+    let with_app = |i: &Issue| hub.repos.iter().flatten().any(|r| r.0 == i.repo);
+    Ok(Json(
+        page_of(&hub.open_issues(|i| i.mine && with_app(i)), &q).into(),
+    ))
 }
 
 async fn of_repo(
@@ -212,7 +244,7 @@ async fn of_repo(
     let hub = hub.lock().unwrap();
     hub.accepts(&headers)?;
     let name = format!("{owner}/{name}");
-    let repo = hub.repos.iter().flatten().find(|r| r.1 == name);
+    let repo = hub.all_repos().find(|r| r.1 == name);
     let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
     Ok(Json(page_of(&hub.open_issues(|i| i.repo == id), &q).into()))
 }
@@ -222,11 +254,8 @@ async fn one_issue(
     headers: HeaderMap,
     Path((owner, name, number)): Path<(String, String, u64)>,
 ) -> Answer {
-    let hub = hub.lock().unwrap();
-    hub.accepts(&headers)?;
-    let name = format!("{owner}/{name}");
-    let repo = hub.repos.iter().flatten().find(|r| r.1 == name);
-    let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
+    let mut hub = hub.lock().unwrap();
+    let id = hub.readable(&headers, &format!("{owner}/{name}"))?;
     let found = hub.issues.iter().find(|i| (i.repo, i.number) == (id, number));
     match found {
         Some(i) if !i.gone => Ok(Json(hub.issue_json(i))),
@@ -240,28 +269,65 @@ async fn search(
     Query(q): Query<HashMap<String, String>>,
 ) -> Answer {
     let hub = hub.lock().unwrap();
-    hub.accepts(&headers)?;
-    assert_eq!(
-        q["q"],
-        "is:pull-request is:open draft:false user-review-requested:@me"
-    );
+    let signed_in = headers.contains_key(header::AUTHORIZATION);
+    if signed_in {
+        hub.accepts(&headers)?;
+    } else if hub.limited {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let reviews = match (q["q"].as_str(), signed_in) {
+        ("is:pull-request is:open draft:false user-review-requested:@me", true)
+        | ("is:pull-request is:open draft:false user-review-requested:octocat", false) => true,
+        ("is:issue is:open assignee:octocat", false) => false,
+        other => panic!("{other:?}"),
+    };
+    let repos: Vec<_> = if signed_in {
+        hub.repos.iter().flatten().collect()
+    } else {
+        hub.public.iter().collect()
+    };
     let true_now = || {
-        let waiting = |i: &&Issue| i.open && !i.gone && !i.draft && i.reviewers.contains(&7);
-        let name = |id| &hub.repos.iter().flatten().find(|r| r.0 == id).unwrap().1;
+        let waiting = |i: &&Issue| {
+            let asked = i.pull_request && !i.draft && i.reviewers.contains(&7);
+            i.open && !i.gone && if reviews { asked } else { i.mine && !i.pull_request }
+        };
         let found = hub.issues.iter().filter(waiting);
-        found.map(|i| (name(i.repo).clone(), i.number)).collect()
+        found
+            .filter_map(|i| Some((repos.iter().find(|r| r.0 == i.repo)?.1.clone(), i.number)))
+            .collect()
     };
     let found: Vec<(String, u64)> = match &hub.search {
         Some(found) => found.iter().map(|(name, n)| ((*name).to_owned(), *n)).collect(),
         None => true_now(),
     };
+    let updated = |name: &str, number| {
+        let id = hub.all_repos().find(|r| r.1 == name).map(|r| r.0);
+        let issue = hub
+            .issues
+            .iter()
+            .find(|i| (Some(i.repo), i.number) == (id, number));
+        issue.map_or(0, |i| i.version)
+    };
     let items: Vec<Value> = found
         .iter()
-        .map(|(name, n)| json!({ "number": n, "repository_url": format!("https://api.github.com/repos/{name}") }))
+        .map(|(name, n)| {
+            json!({ "number": n, "repository_url": format!("https://api.github.com/repos/{name}"),
+                "updated_at": updated(name, *n).to_string() })
+        })
         .collect();
     Ok(Json(
         json!({ "total_count": items.len(), "items": page_of(&items, &q) }),
     ))
+}
+
+async fn one_repo(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+) -> Answer {
+    let name = format!("{owner}/{name}");
+    let id = hub.lock().unwrap().readable(&headers, &name)?;
+    Ok(Json(json!({ "id": id, "full_name": name, "private": false })))
 }
 
 async fn one_pull(
@@ -269,11 +335,8 @@ async fn one_pull(
     headers: HeaderMap,
     Path((owner, name, number)): Path<(String, String, u64)>,
 ) -> Answer {
-    let hub = hub.lock().unwrap();
-    hub.accepts(&headers)?;
-    let name = format!("{owner}/{name}");
-    let repo = hub.repos.iter().flatten().find(|r| r.1 == name);
-    let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
+    let mut hub = hub.lock().unwrap();
+    let id = hub.readable(&headers, &format!("{owner}/{name}"))?;
     let found = hub.issues.iter().find(|i| (i.repo, i.number) == (id, number));
     let pull = found.filter(|i| i.pull_request && !i.gone);
     let pull = pull.ok_or(StatusCode::NOT_FOUND)?;
@@ -318,6 +381,7 @@ async fn start() -> (AppState, Shared) {
     let hub = Arc::new(Mutex::new(Hub {
         user: (7, "octocat"),
         repos: vec![vec![repo(1, "octocat/one"), repo(2, "octocat/two")]],
+        public: Vec::new(),
         issues: Vec::new(),
         search: None,
         access: String::new(),
@@ -329,6 +393,8 @@ async fn start() -> (AppState, Shared) {
         renewals: 0,
         refuses: None,
         checks: 0,
+        anonymous: 0,
+        limited: false,
         revoked: Vec::new(),
     }));
     let router = Router::new()
@@ -337,6 +403,7 @@ async fn start() -> (AppState, Shared) {
         .route("/user/installations", on_get(installations))
         .route("/user/installations/{id}/repositories", on_get(repositories))
         .route("/issues", on_get(assigned))
+        .route("/repos/{owner}/{name}", on_get(one_repo))
         .route("/repos/{owner}/{name}/issues", on_get(of_repo))
         .route("/repos/{owner}/{name}/issues/{number}", on_get(one_issue))
         .route("/repos/{owner}/{name}/pulls/{number}", on_get(one_pull))
@@ -725,7 +792,10 @@ impl Phone {
 
 fn change(hub: &Shared, number: u64, change: impl FnOnce(&mut Issue)) {
     let mut hub = hub.lock().unwrap();
-    change(hub.issues.iter_mut().find(|i| i.number == number).unwrap());
+    let issue = hub.issues.iter_mut().find(|i| i.number == number).unwrap();
+    let version = issue.version + 1;
+    change(issue);
+    issue.version = version;
 }
 
 #[tokio::test]
@@ -848,6 +918,79 @@ async fn reviews_asked_of_the_owner_become_tasks() {
     state.check_github().await;
     assert_eq!(phone.titles().await.len(), 3);
     assert_eq!(phone.task("to review").await.completed_at, None);
+}
+
+#[tokio::test]
+async fn public_repositories_dont_need_the_app() {
+    let (state, hub) = start().await;
+    {
+        let mut hub = hub.lock().unwrap();
+        hub.public = vec![repo(9, "rust-lang/rust")];
+        hub.issues = vec![
+            issue(1, 1, "with the app", true),
+            issue(9, 2, "assigned", true),
+            issue(9, 3, "someone's", false),
+            review(9, 4, "to review"),
+            issue(9, 5, "to be closed", true),
+        ];
+    }
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    let mut titles = phone.titles().await;
+    titles.sort();
+    assert_eq!(titles, ["assigned", "to be closed", "to review", "with the app"]);
+    assert_eq!(phone.task("assigned").await.tags, ["github", "rust"]);
+    assert_eq!(
+        names(&state),
+        ["octocat/one", "octocat/two"],
+        "not one to choose from"
+    );
+
+    // GitHub answers few requests without signing in: nothing is read again until it changes.
+    let read = || hub.lock().unwrap().anonymous;
+    let before = read();
+    state.check_github().await;
+    assert_eq!(read(), before);
+    change(&hub, 2, |i| i.title = "renamed".into());
+    state.check_github().await;
+    assert_eq!(read(), before + 1);
+    assert!(phone.titles().await.contains(&"renamed".to_owned()));
+
+    // Over the limit, what has the app still follows, and the rest stays.
+    hub.lock().unwrap().limited = true;
+    change(&hub, 1, |i| i.title = "still follows".into());
+    change(&hub, 5, |i| i.open = false);
+    state.check_github().await;
+    assert!(phone.titles().await.contains(&"still follows".to_owned()));
+    assert_eq!(phone.task("to be closed").await.completed_at, None);
+    hub.lock().unwrap().limited = false;
+
+    // What's no longer found is looked at: closed, reviewed and unassigned differ.
+    change(&hub, 4, |i| i.reviewers.clear());
+    change(&hub, 2, |i| i.mine = false);
+    state.check_github().await;
+    assert!(phone.task("to be closed").await.completed_at.is_some());
+    assert!(phone.task("to review").await.completed_at.is_some());
+    assert!(!phone.titles().await.contains(&"renamed".to_owned()));
+
+    // A search that is behind doesn't reopen one.
+    hub.lock().unwrap().search = Some(vec![("rust-lang/rust", 5)]);
+    state.check_github().await;
+    assert!(phone.task("to be closed").await.completed_at.is_some());
+
+    // Installing the app there keeps the same tasks.
+    {
+        let mut hub = hub.lock().unwrap();
+        hub.search = None;
+        let moved = hub.public.remove(0);
+        hub.repos[0].push(moved);
+    }
+    change(&hub, 5, |i| i.open = true);
+    state.check_github().await;
+    let titles = phone.titles().await;
+    assert_eq!(titles.iter().filter(|t| *t == "to be closed").count(), 1);
+    assert_eq!(phone.task("to be closed").await.completed_at, None);
 }
 
 #[tokio::test]

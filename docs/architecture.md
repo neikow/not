@@ -238,7 +238,8 @@ The server can act as a GitHub App its owner registers by hand ([ADR 0038](adr/0
 access token renewed, and reads the repositories the app is installed on; `web/github.rs` is its page. `POST
 /github/webhook` checks GitHub's signature and only sets off a check, which also runs at start and every 15 minutes.
 A check reads the open issues assigned to the owner, those of the chosen repositories and the reviews asked of the
-owner ([ADR 0042](adr/0042-reviews-as-tasks.md)), and hands them to
+owner ([ADR 0042](adr/0042-reviews-as-tasks.md)), also in public repositories without the app
+([ADR 0044](adr/0044-public-repositories-without-the-app.md)), and hands them to
 `Store::follow_github` (`crates/not-core/src/links.rs`), which adds, renames, completes, reopens and trashes their tasks
 ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). It also runs, without asking GitHub, when a device syncs.
 The account, tokens and repositories are in the server's log database (`github_account`, `github_repo`), never

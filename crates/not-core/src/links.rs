@@ -78,6 +78,8 @@ pub enum IssueState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubLink {
     pub repo_id: i64,
+    /// `owner/name`, as last seen.
+    pub repo: String,
     pub number: u64,
     /// Whether the task is done, so its issue was closed when last seen.
     pub done: bool,
@@ -210,6 +212,7 @@ impl Store {
                 let (repo_id, number) = parse_key(&key)?;
                 Some(GithubLink {
                     repo_id,
+                    repo: meta_str(&meta, LINK_REPO).unwrap_or_default(),
                     number,
                     done: meta.get(COMPLETED_AT).is_some(),
                 })
