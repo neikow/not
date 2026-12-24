@@ -52,6 +52,22 @@ fn change_with_an_old_app(s: &Store, id: &str) {
 }
 
 #[test]
+fn a_link_says_who_completes_its_task() {
+    let s = store();
+    let review = GithubIssue {
+        url: "https://github.com/octocat/hello.world/pull/2".into(),
+        ..wanted(2, "Review")
+    };
+    s.follow_github(&[wanted(1, "Issue"), review]).unwrap();
+    let link = |title| find(&s, title).link.unwrap();
+    assert!(!link("Issue").is_review() && link("Review").is_review());
+    assert_eq!(link("Issue").says(false), "Closes on GitHub");
+    assert_eq!(link("Issue").says(true), "Closed on GitHub");
+    assert_eq!(link("Review").says(false), "Done when you review on GitHub");
+    assert_eq!(link("Review").says(true), "Done on GitHub");
+}
+
+#[test]
 fn issues_come_in_once_and_follow_github() {
     let s = store();
     let list = [wanted(2, "Newer"), wanted(1, "Older\n one")];

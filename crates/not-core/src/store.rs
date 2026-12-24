@@ -129,7 +129,7 @@ pub struct Task {
     pub repeat: Option<String>,
     /// Its own tags, sorted (subtasks also count their ancestors' in views).
     pub tags: Vec<String>,
-    /// The GitHub issue it follows, which decides its title and whether it's done.
+    /// The GitHub issue or review it follows, which decides its title and whether it's done.
     pub link: Option<TaskLink>,
 }
 

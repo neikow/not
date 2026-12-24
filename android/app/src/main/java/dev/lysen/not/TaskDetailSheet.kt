@@ -447,7 +447,7 @@ internal fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, save: (()
         timed = true,
         says = { day, time, typed ->
             when {
-                task.link != null && typed?.repeat != null -> "Follows a GitHub issue: it can't repeat"
+                task.link != null && typed?.repeat != null -> "Follows GitHub: it can't repeat"
                 typed?.someday == true || (typed == null && day == null && task.someday) -> "Someday"
                 day == null -> typed?.deadline?.let { "Due " + (scheduleLabel(it, null, null) ?: it) } ?: "No date"
                 else -> scheduleLabel(day.toString(), time, if (typed != null) typed.repeat else task.repeat).orEmpty()

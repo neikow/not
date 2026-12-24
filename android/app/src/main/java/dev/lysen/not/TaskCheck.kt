@@ -27,8 +27,8 @@ import dev.lysen.not.ui.Text
 import dev.lysen.not.ui.pressable
 
 /**
- * A task's check. One that follows a GitHub issue can't be ticked here (ADR 0039): it shows GitHub's
- * mark until the issue closes, and tapping it says so, with the way there and the way out.
+ * A task's check. One that follows a GitHub issue or review can't be ticked here (ADR 0039): it shows
+ * GitHub's mark until that's done there, and tapping it says so, with the way there and the way out.
  */
 @Composable
 fun TaskCheck(
@@ -46,7 +46,7 @@ fun TaskCheck(
         return
     }
     val context = LocalContext.current
-    val says = linkSays(done)
+    val says = link.says
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
@@ -71,6 +71,3 @@ fun TaskCheck(
         }
     }
 }
-
-/** Who completes a linked task, or did. */
-fun linkSays(done: Boolean): String = if (done) "Closed on GitHub" else "Closes on GitHub"

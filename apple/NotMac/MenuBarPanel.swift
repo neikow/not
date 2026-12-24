@@ -127,8 +127,8 @@ private struct PanelTaskRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let link = row.task.link, let url = URL(string: link.url) {
                 Link(destination: url) { GitHubMark() }
-                    .help("\(linkSays(done: false)): open \(link.name)")
-                    .accessibilityLabel("\(linkSays(done: false)): \(row.task.title)")
+                    .help("\(link.says): open \(link.name)")
+                    .accessibilityLabel("\(link.says): \(row.task.title)")
             } else {
                 Toggle("", isOn: Binding(get: { ticked }, set: { if $0 { tick() } }))
                     .toggleStyle(.check)
