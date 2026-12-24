@@ -2093,3 +2093,57 @@ async fn workouts_are_started_logged_and_edited_in_the_browser() {
     client.sync(&phone).await.unwrap();
     assert_eq!(phone.workouts().unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn a_calendar_reads_dated_tasks_from_a_private_link() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    phone
+        .quick_add("inbox", "Dentist tomorrow 9:00", day(), &[])
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let cookie = Some(cookie.as_str());
+
+    // Only the owner makes one.
+    let (_, to, _) = send(&state, post("/calendar/link", "", None)).await;
+    assert_eq!(to.as_deref(), Some("/login"));
+    let (_, _, html) = send(&state, get("/calendar", cookie)).await;
+    assert!(html.contains("Make a link") && !html.contains(".ics"));
+
+    let link = async || {
+        send(&state, post("/calendar/link", "", cookie)).await;
+        let mut request = get("/calendar", cookie);
+        let headers = request.headers_mut();
+        headers.insert(header::HOST, "not.example.com".parse().unwrap());
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        let (_, _, html) = send(&state, request).await;
+        let (_, rest) = html.split_once(r#"value="https://not.example.com"#).unwrap();
+        let path = rest.split('"').next().unwrap().to_owned();
+        assert!(html.contains(&format!("webcal://not.example.com{path}")));
+        path
+    };
+    let first = link().await;
+    let response = not_server::router(state.clone())
+        .oneshot(get(&first, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/calendar; charset=utf-8"
+    );
+    let (_, _, feed) = send(&state, get(&first, None)).await;
+    assert!(feed.contains("SUMMARY:Dentist\r\n") && feed.contains("DTSTART:20261117T090000\r\n"));
+
+    // A new link ends the one before, and turning it off ends both.
+    let second = link().await;
+    let status = async |path: &str| send(&state, get(path, None)).await.0;
+    assert_eq!(status(&first).await, StatusCode::NOT_FOUND);
+    assert_eq!(status(&second).await, StatusCode::OK);
+    assert_eq!(
+        status(second.trim_end_matches(".ics")).await,
+        StatusCode::NOT_FOUND
+    );
+    send(&state, post("/calendar/off", "", cookie)).await;
+    assert_eq!(status(&second).await, StatusCode::NOT_FOUND);
+    assert_eq!(status("/calendar/.ics").await, StatusCode::NOT_FOUND);
+}
