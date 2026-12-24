@@ -76,19 +76,13 @@ impl Store {
         Ok(())
     }
 
-    /// Ids notes point at that aren't here yet: what sync downloads.
+    /// Ids notes point at that aren't here yet: what sync downloads. Those of notes in the trash too, so
+    /// a note restored offline, or a backup, has its pictures.
     pub(crate) fn missing_images(&self) -> Result<Vec<String>> {
         let inner = self.lock();
-        let mut stmt = inner
-            .db
-            .prepare_cached("SELECT body FROM note WHERE body LIKE '%not-image:%'")?;
-        let mut wanted = BTreeSet::new();
-        for body in stmt.query_map([], |r| r.get::<_, String>(0))? {
-            wanted.extend(markdown::images(&body?).into_iter().map(|i| i.id));
-        }
         let mut have = inner.db.prepare_cached("SELECT 1 FROM blob WHERE id = ?1")?;
         let mut missing = Vec::new();
-        for id in wanted {
+        for id in self.wanted_images() {
             if !have.exists([&id])? {
                 missing.push(id);
             }
@@ -110,10 +104,9 @@ impl Store {
         Ok(())
     }
 
-    /// The images notes point at, notes in the trash included since they can come back. Read from
-    /// the doc, as the read model leaves the trash out. Images no note points at any more stay out:
-    /// nothing could show them.
-    pub(crate) fn backup_images(&self, db: &Connection) -> Result<BackupImages> {
+    /// Ids of the images notes point at, notes in the trash included since they can come back. Read
+    /// from the doc, as the read model leaves the trash out.
+    fn wanted_images(&self) -> BTreeSet<String> {
         let mut wanted = BTreeSet::new();
         for node in self.notes.get_nodes(false) {
             let Some(body) = node_body(&self.notes, node.id) else {
@@ -121,12 +114,17 @@ impl Store {
             };
             wanted.extend(markdown::images(&body).into_iter().map(|i| i.id));
         }
+        wanted
+    }
+
+    /// The images notes point at. Those no note points at any more stay out: nothing could show them.
+    pub(crate) fn backup_images(&self, db: &Connection) -> Result<BackupImages> {
         let mut size = db.prepare_cached("SELECT length(data) FROM blob WHERE id = ?1")?;
         let mut images = BackupImages {
             here: Vec::new(),
             missing: 0,
         };
-        for id in wanted {
+        for id in self.wanted_images() {
             match size.query_row([&id], |r| r.get(0)).optional()? {
                 Some(len) => images.here.push((id, len)),
                 None => images.missing += 1,
