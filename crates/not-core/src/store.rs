@@ -8,6 +8,7 @@ use loro::{
     ContainerTrait, ExportMode, LoroDoc, LoroMap, LoroResult, LoroTree, Subscription, TreeID, TreeParentId,
     UndoManager, VersionVector,
 };
+use not_protocol::Seq;
 use rusqlite::Connection;
 
 use crate::date::Date;
@@ -17,7 +18,7 @@ use crate::projection::{
     Roots, SOMEDAY, TAGS, TITLE, meta_bool, meta_i64, meta_str, meta_text,
 };
 use crate::schedule::{Repeat, Schedule};
-use crate::{Error, Result, habits, notes, storage, workouts};
+use crate::{Error, Result, habits, notes, storage, sync, workouts};
 
 pub const WORKSPACE: &str = "workspace";
 const TASKS_TREE: &str = "tasks";
@@ -193,6 +194,9 @@ pub(crate) struct Inner {
     saved_vv: VersionVector,
     /// Version the server is known to hold; pushes export everything after it.
     pub(crate) server_vv: VersionVector,
+    /// How far into the server's log `doc` has pulled. Kept here, not read back from the file:
+    /// another process on the same file may move the stored one past what `doc` holds.
+    pub(crate) pull_seq: Seq,
 }
 
 impl Store {
@@ -223,17 +227,9 @@ impl Store {
     fn load(mut db: Connection) -> Result<Self> {
         storage::init(&db)?;
 
-        let doc = LoroDoc::new();
-        // Notes saved by a version that linked checklist lines to tasks carry `task` text marks;
-        // they mean nothing now, but Loro needs to know how text typed next to one behaves.
-        let mut styles = loro::StyleConfigMap::new();
-        styles.insert(
-            "task".into(),
-            loro::StyleConfig {
-                expand: loro::ExpandType::None,
-            },
-        );
-        doc.config_text_style(styles);
+        // Before the doc: should another process be writing, it's behind what gets loaded, not ahead.
+        let pull_seq = sync::stored_cursor(&db)?;
+        let doc = new_doc();
         for blob in storage::load_doc(&db, WORKSPACE)? {
             doc.import(&blob)?;
         }
@@ -297,6 +293,7 @@ impl Store {
                 db,
                 saved_vv: doc.oplog_vv(),
                 server_vv,
+                pull_seq,
             }),
             doc,
             tasks,
@@ -996,6 +993,22 @@ impl Store {
             ))),
         }
     }
+}
+
+/// An empty workspace doc, set up to import one.
+pub(crate) fn new_doc() -> LoroDoc {
+    let doc = LoroDoc::new();
+    // Notes saved by a version that linked checklist lines to tasks carry `task` text marks;
+    // they mean nothing now, but Loro needs to know how text typed next to one behaves.
+    let mut styles = loro::StyleConfigMap::new();
+    styles.insert(
+        "task".into(),
+        loro::StyleConfig {
+            expand: loro::ExpandType::None,
+        },
+    );
+    doc.config_text_style(styles);
+    doc
 }
 
 pub(crate) const SERVER_VV_KEY: &str = "server_vv:workspace";

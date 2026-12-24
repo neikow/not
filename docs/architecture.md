@@ -137,7 +137,9 @@ fine; a private CA is not, yet).
 Compaction: past 2000 workspace rows, a push sets off a background compaction on the server. The rows
 up to what its replica has merged become one Loro snapshot row that keeps the last row's seq; devices
 behind it import the snapshot (a merge, like any update) and devices past it never see it, so the
-protocol is unchanged. `not-server compact` runs it on demand ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
+protocol is unchanged. `not-server compact` runs it on demand, also beside a running server: it folds the
+log rows themselves, as commands never open the replica (the server has it in memory). No row is replaced
+by a snapshot that lacks one of its changes ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
 
 Encoding: JSON with base64 payloads for now (easy to debug, web-friendly); can move to a binary framing
 without changing the model.
@@ -146,7 +148,8 @@ without changing the model.
 
 - One container: `not-server` binary + SQLite volume. Litestream optional for continuous backup.
 - At rest, the log and the replica are encrypted with SQLCipher when `NOT_DB_KEY` is set; the apps'
-  databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
+  databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)). Encrypting a
+  plain log is safe to interrupt: the encrypted copy (`not.encrypting`) replaces it in one rename.
 - Single user, no secrets in the environment. Devices pair with one-time codes and get revocable
   per-device tokens (stored hashed). The first code comes from the CLI on the host
   (`not-server pair`); paired devices mint more. See [ADR 0006](adr/0006-device-pairing.md).

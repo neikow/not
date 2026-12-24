@@ -2,6 +2,8 @@ use not_core::{Credentials, INBOX, Store, Task};
 mod common;
 
 use common::Log;
+use not_core::Snapshot;
+use not_protocol::{LoggedUpdate, PullResponse};
 
 fn today() -> not_core::date::Date {
     not_core::date::Date::parse("2026-11-08").unwrap()
@@ -452,4 +454,87 @@ fn move_before_anchors_on_a_sibling() {
         s.move_task_before(&c, Some(&p), Some(&sub)).is_err(),
         "anchor under another parent"
     );
+}
+
+/// What `store` has to push, as the log's row `seq`.
+fn logged(store: &Store, seq: u64) -> LoggedUpdate {
+    let out = store.outgoing().unwrap().unwrap();
+    let data = out.request.updates[0].data.clone();
+    store.ack_push(out).unwrap();
+    LoggedUpdate {
+        seq,
+        doc: not_core::WORKSPACE.into(),
+        data,
+    }
+}
+
+fn pulled(updates: &[&LoggedUpdate], seq: u64) -> PullResponse {
+    PullResponse {
+        updates: updates.iter().map(|&u| u.clone()).collect(),
+        seq,
+        more: false,
+    }
+}
+
+/// Two processes with the same file open: each trusts only what it pulled itself.
+#[test]
+fn the_cursor_only_covers_what_this_store_pulled() {
+    let dir = std::env::temp_dir().join(format!("not-core-cursor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let phone = Store::open_in_memory().unwrap();
+    phone.add_task(INBOX, "one", today()).unwrap();
+    let one = logged(&phone, 1);
+    phone.add_task(INBOX, "two", today()).unwrap();
+    let two = logged(&phone, 2);
+
+    let running = Store::open(dir.join("not.db")).unwrap();
+    let other = Store::open(dir.join("not.db")).unwrap();
+    other.apply_pull(&pulled(&[&one, &two], 2)).unwrap();
+    assert_eq!(
+        (running.pull_cursor().unwrap(), all(&running).len()),
+        (0, 2),
+        "the file moved on"
+    );
+    assert_eq!(other.pull_cursor().unwrap(), 2);
+
+    // A round that got less doesn't take the file's cursor back.
+    running.apply_pull(&pulled(&[&one], 1)).unwrap();
+    assert_eq!(running.pull_cursor().unwrap(), 1);
+    assert_eq!(Store::open(dir.join("not.db")).unwrap().pull_cursor().unwrap(), 2);
+    running.apply_pull(&pulled(&[&two], 2)).unwrap();
+    // Nor does a round that started earlier and ends later (LiveSync beside a background worker).
+    running.apply_pull(&pulled(&[&one], 1)).unwrap();
+    assert_eq!(running.pull_cursor().unwrap(), 2);
+    drop((running, other));
+    let reopened = Store::open(dir.join("not.db")).unwrap();
+    assert_eq!((reopened.pull_cursor().unwrap(), all(&reopened).len()), (2, 2));
+    // Pairing again starts over, at once and after a restart.
+    reopened.set_credentials(&credentials("https://new")).unwrap();
+    assert_eq!(reopened.pull_cursor().unwrap(), 0);
+    drop(reopened);
+    assert_eq!(Store::open(dir.join("not.db")).unwrap().pull_cursor().unwrap(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_snapshot_of_updates_holds_all_of_them_or_fails() {
+    let phone = Store::open_in_memory().unwrap();
+    let rows: Vec<_> = (1..=3)
+        .map(|seq| {
+            phone.add_task(INBOX, &format!("task {seq}"), today()).unwrap();
+            logged(&phone, seq)
+        })
+        .collect();
+
+    let snapshot = Snapshot::of_updates(&rows).unwrap();
+    assert!(rows.iter().all(|r| snapshot.holds(&r.data).unwrap()));
+    let two = Snapshot::of_updates(&rows[..2]).unwrap();
+    assert!(!two.holds(&rows[2].data).unwrap());
+    assert!(!two.holds(&snapshot.data).unwrap());
+    assert!(two.holds(b"garbage").is_err());
+
+    let gap = [rows[0].clone(), rows[2].clone()];
+    let error = Snapshot::of_updates(&gap).unwrap_err().to_string();
+    assert!(error.contains("update 3"), "{error}");
 }
