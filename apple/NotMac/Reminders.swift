@@ -25,6 +25,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let timedStop = "timedStop"
     /// A habit's own time: check in from the notification, or switch a timed one on.
     nonisolated private static let habitCategory = "habit"
+    nonisolated private static let linkedCategory = "linkedTask"
     nonisolated private static let habitTimed = "habitTimed"
     nonisolated private static let checkIn = "checkIn"
     nonisolated private static let switchBack = "switchBack"
@@ -56,6 +57,12 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
                     UNNotificationAction(identifier: Self.done, title: "Done"),
                     UNNotificationAction(identifier: Self.snooze, title: "In 15 Minutes"),
                 ],
+                intentIdentifiers: []
+            ),
+            // GitHub completes a linked one.
+            UNNotificationCategory(
+                identifier: Self.linkedCategory,
+                actions: [UNNotificationAction(identifier: Self.snooze, title: "In 15 Minutes")],
                 intentIdentifiers: []
             ),
             UNNotificationCategory(identifier: Self.habitCategory, actions: [UNNotificationAction(identifier: Self.checkIn, title: "Check In")], intentIdentifiers: []),
@@ -99,7 +106,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
                 content.title = task.title
                 content.body = [timeLabel(task), task.tags.isEmpty ? nil : task.tags.map { "#" + $0 }.joined(separator: " ")].compactMap { $0 }.joined(separator: " · ")
                 content.sound = .default
-                content.categoryIdentifier = Self.category
+                content.categoryIdentifier = task.link == nil ? Self.category : Self.linkedCategory
                 content.userInfo = ["id": task.id]
                 requests.append(request("task-\(task.id)", content, at: at))
                 if requests.count >= Self.maxTasks { break }
@@ -250,7 +257,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
             again.title = content.title
             again.body = content.body
             again.sound = .default
-            again.categoryIdentifier = Self.category
+            again.categoryIdentifier = content.categoryIdentifier
             again.userInfo = ["id": id]
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 15 * 60, repeats: false)
             try? await center.add(UNNotificationRequest(identifier: "snooze-\(id)", content: again, trigger: trigger))

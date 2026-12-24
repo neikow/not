@@ -40,7 +40,6 @@ import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.Menu
 import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
-import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
 import dev.lysen.not.ui.ToastHost
@@ -63,7 +62,9 @@ private enum class Editing { When, Deadline, Tags, Parent, Place }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, toasts: ToastState, onDismiss: () -> Unit) {
-    var title by remember(task.id) { mutableStateOf(task.title) }
+    // GitHub names a linked one, also while this is open.
+    val linked = task.link != null
+    var title by remember(task.id, linked) { mutableStateOf(task.title) }
     var notes by remember(task.id) { mutableStateOf(task.notes) }
     var subtaskDraft by remember(task.id) { mutableStateOf("") }
     // The subtask whose title is being changed in place, and what it says so far.
@@ -89,7 +90,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
     }
 
     fun saveTitle() {
-        if (title.isNotBlank() && title != task.title) viewModel.rename(task.id, title)
+        if (!linked && title.isNotBlank() && title != task.title) viewModel.rename(task.id, title)
     }
     fun writeNote() {
         saveTitle()
@@ -99,7 +100,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
     fun saveRenamed() {
         val (id, text) = renaming ?: return
         renaming = null
-        if (text.isNotBlank() && state.openSubtasks.any { it.id == id && it.title != text.trim() }) viewModel.rename(id, text)
+        if (text.isNotBlank() && state.openSubtasks.any { it.id == id && it.link == null && it.title != text.trim() }) viewModel.rename(id, text)
     }
     fun addDraft() {
         if (subtaskDraft.isNotBlank()) viewModel.addSubtask(subtaskDraft, parentId = task.id)
@@ -123,8 +124,9 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                 .padding(bottom = 20.dp),
         ) {
             Row(Modifier.padding(start = 12.dp, end = 20.dp)) {
-                RoundCheck(task.completedAt != null, { viewModel.toggle(task) }, ring = colors.priority(task.priority), contentDescription = checkLabel(task))
-                Field(
+                TaskCheck(task, viewModel, ring = colors.priority(task.priority))
+                val titleModifier = Modifier.weight(1f).padding(start = 4.dp, top = 4.dp)
+                if (linked) Text(task.title, style = Not.type.title, color = colors.ink, modifier = titleModifier.padding(vertical = 4.dp)) else Field(
                     title,
                     // A title is one line, however many it wraps to: a keyboard's Enter goes on to the note.
                     {
@@ -136,7 +138,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                     singleLine = false,
                     imeAction = ImeAction.Next,
                     onDone = ::writeNote,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp, top = 4.dp),
+                    modifier = titleModifier,
                 )
             }
             if (notes.isNotEmpty() || noteAsked > 0) {
@@ -271,7 +273,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
 }
 
 /**
- * A subtask: tap its title to change it in place ([draft] is what it says meanwhile), ⋮ or holding it for
+ * A subtask: tap its title to change it in place ([draft] is what it says meanwhile; a linked one opens), ⋮ or holding it for
  * the rest. [index] is its place among its [siblings].
  */
 @Composable
@@ -295,7 +297,7 @@ private fun SubtaskRow(
         action()
     }
     Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundCheck(done, { viewModel.toggle(subtask) }, size = 20.dp, contentDescription = checkLabel(subtask))
+        TaskCheck(subtask, viewModel, size = 20.dp)
         if (draft != null) {
             val focus = remember { FocusRequester() }
             var focused by remember { mutableStateOf(false) }
@@ -323,9 +325,9 @@ private fun SubtaskRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .pressable(
-                            onRename,
+                            if (subtask.link == null) onRename else onOpen,
                             pressedScale = 0.985f,
-                            onClickLabel = "Rename",
+                            onClickLabel = if (subtask.link == null) "Rename" else "Open",
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 menu = true
@@ -438,13 +440,14 @@ private fun DeadlineDialog(task: TaskItem, viewModel: TasksViewModel, onDismiss:
 internal fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, save: (() -> Unit) -> Unit = { it() }, onDismiss: () -> Unit) {
     DateDialog(
         title = "When",
-        placeholder = "fri 9am, every last fri, in 2 hours…",
+        placeholder = if (task.link == null) "fri 9am, every last fri, in 2 hours…" else "fri 9am, next month, in 2 hours…",
         chips = listOf("Today" to "today", "This evening" to "tonight", "Tomorrow" to "tomorrow", "This weekend" to "this weekend", "Next week" to "next week", "Someday" to "someday"),
         day = task.start?.let(LocalDate::parse),
         time = task.time,
         timed = true,
         says = { day, time, typed ->
             when {
+                task.link != null && typed?.repeat != null -> "Follows a GitHub issue: it can't repeat"
                 typed?.someday == true || (typed == null && day == null && task.someday) -> "Someday"
                 day == null -> typed?.deadline?.let { "Due " + (scheduleLabel(it, null, null) ?: it) } ?: "No date"
                 else -> scheduleLabel(day.toString(), time, if (typed != null) typed.repeat else task.repeat).orEmpty()

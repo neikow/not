@@ -290,7 +290,7 @@ struct ProcessInboxSheet: View {
             HStack(spacing: 6) {
                 Button { tagDraft = ""; tagging = true } label: { shortcutLabel("Tag…", "G", "number") }
                     .keyboardShortcut("g", modifiers: [])
-                key("Done", "D", "checkmark") { model.toggle(task) }
+                if task.link == nil { key("Done", "D", "checkmark") { model.toggle(task) } }
                 Button(role: .destructive) { model.delete(id: task.id); next() } label: { shortcutLabel("Delete", "⌫", "trash") }
                     .keyboardShortcut(.delete, modifiers: [])
                 Spacer()
@@ -387,10 +387,14 @@ struct LogbookSheet: View {
                         Section(Self.label(day)) {
                             ForEach(days[day] ?? [], id: \.id) { task in
                                 HStack {
-                                    Button { model.toggle(task) } label: { Image(systemName: "checkmark.circle.fill") }
-                                        .buttonStyle(.plain)
-                                        .foregroundStyle(.tint)
-                                        .help("Reopen")
+                                    if task.link != nil {
+                                        TaskCheck(model: model, task: task)
+                                    } else {
+                                        Button { model.toggle(task) } label: { Image(systemName: "checkmark.circle.fill") }
+                                            .buttonStyle(.plain)
+                                            .foregroundStyle(.tint)
+                                            .help("Reopen")
+                                    }
                                     Text(task.title).strikethrough().foregroundStyle(.secondary)
                                     Spacer()
                                     if !task.tags.isEmpty {
@@ -414,6 +418,66 @@ struct LogbookSheet: View {
         return day.formatted(date: .abbreviated, time: .omitted)
     }
 }
+
+/// A task's check. One that follows a GitHub issue can't be ticked here (ADR 0039): it shows GitHub's
+/// mark until the issue closes, and clicking it says so, with the way there and the way out.
+struct TaskCheck: View {
+    let model: AppModel
+    let task: TaskItem
+    @State private var open = false
+
+    private var done: Bool { task.completedAt != nil }
+
+    var body: some View {
+        if let link = task.link {
+            Button { open = true } label: {
+                Group {
+                    if done { Image(systemName: "checkmark.circle.fill").imageScale(.large).foregroundStyle(.tint) } else { GitHubMark() }
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(linkSays(done: done))
+            .accessibilityLabel("\(linkSays(done: done)): \(task.title)")
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(linkSays(done: done)).foregroundStyle(.secondary)
+                    if let url = URL(string: link.url) {
+                        Link(destination: url) { Label(link.name, systemImage: "arrow.up.forward.square") }
+                    }
+                    Button("Unlink") {
+                        open = false
+                        model.unlink(task)
+                    }
+                    .help("Make it a normal task (⌘Z links it again)")
+                }
+                .padding(14)
+            }
+        } else {
+            Toggle("", isOn: Binding(
+                get: { done },
+                set: { _ in withAnimation(.snappy) { model.toggle(task) } }
+            ))
+            .toggleStyle(.check)
+            .labelsHidden()
+        }
+    }
+}
+
+/// Drawn as large as the round check it stands in for.
+struct GitHubMark: View {
+    var body: some View {
+        Image("github")
+            .resizable()
+            .frame(width: 15, height: 15)
+            .foregroundStyle(.secondary)
+            // An image has no baseline of its own; this lines it up with the title as the check is.
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+    }
+}
+
+/// Who completes a linked task, or did.
+func linkSays(done: Bool) -> String { done ? "Closed on GitHub" : "Closes on GitHub" }
 
 /// A task's check: round, as on Android and the web (docs/words-and-icons.md). Boxes in a note's text stay square.
 struct CheckStyle: ToggleStyle {

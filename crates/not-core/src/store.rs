@@ -8,16 +8,19 @@ use loro::{
     ContainerTrait, ExportMode, LoroDoc, LoroMap, LoroResult, LoroTree, Subscription, TreeID, TreeParentId,
     UndoManager, VersionVector,
 };
+use not_protocol::Seq;
 use rusqlite::Connection;
 
 use crate::date::Date;
+use crate::links::{self, TaskLink};
 use crate::parse::{self, ParsedTask};
 use crate::projection::{
     self, COMPLETED_AT, DEADLINE, DELETED_AT, DUE, DUE_TIME, Dirty, KIND, KIND_TASK, NOTES, PRIORITY, REPEAT,
     Roots, SOMEDAY, TAGS, TITLE, meta_bool, meta_i64, meta_str, meta_text,
 };
 use crate::schedule::{Repeat, Schedule};
-use crate::{Error, Result, habits, notes, storage, workouts};
+use crate::sync::SyncRound;
+use crate::{Error, Result, habits, notes, storage, sync, workouts};
 
 pub const WORKSPACE: &str = "workspace";
 const TASKS_TREE: &str = "tasks";
@@ -37,6 +40,8 @@ const VIEW_ORDER: &str = "view_order";
 const NOTE_SORT: &str = "note_sort";
 /// Pinned workouts: title key → mergeable map; see [`crate::workout_pins`].
 const WORKOUT_PINS: &str = "workout_pins";
+/// Issue → what became of it; see [`crate::links`].
+const LINKS: &str = "links";
 
 /// Completed tasks stay in their list this long; after that only the Logbook and views naming
 /// `done` show them.
@@ -49,6 +54,8 @@ pub const TODAY: &str = "today";
 /// Tasks starting or due after today.
 pub const UPCOMING: &str = "upcoming";
 pub const SOMEDAY_VIEW: &str = "someday";
+/// Every open task, those that start later and Someday ones included.
+pub const ALL_TASKS: &str = "all";
 
 /// How a view orders its open tasks (each level of subtasks too). Ties keep the manual order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -122,6 +129,8 @@ pub struct Task {
     pub repeat: Option<String>,
     /// Its own tags, sorted (subtasks also count their ancestors' in views).
     pub tags: Vec<String>,
+    /// The GitHub issue it follows, which decides its title and whether it's done.
+    pub link: Option<TaskLink>,
 }
 
 /// A task to add, with its subtasks (see [`Store::add_tasks`]).
@@ -224,6 +233,7 @@ pub struct Store {
     pub(crate) view_order: LoroMap,
     pub(crate) note_sort: LoroMap,
     pub(crate) workout_pins: LoroMap,
+    pub(crate) links: LoroMap,
     pub(crate) inner: Mutex<Inner>,
     dirty: Arc<Mutex<Dirty>>,
     /// This session's local edits; remote changes are never undone.
@@ -241,6 +251,11 @@ pub(crate) struct Inner {
     saved_vv: VersionVector,
     /// Version the server is known to hold; pushes export everything after it.
     pub(crate) server_vv: VersionVector,
+    /// How far into the server's log `doc` has pulled. Kept here, not read back from the file:
+    /// another process on the same file may move the stored one past what `doc` holds.
+    pub(crate) pull_seq: Seq,
+    /// Goes up each time what the server has is forgotten; see [`crate::sync::SyncRound`].
+    pub(crate) sync_round: SyncRound,
 }
 
 impl Store {
@@ -271,17 +286,9 @@ impl Store {
     fn load(mut db: Connection) -> Result<Self> {
         storage::init(&db)?;
 
-        let doc = LoroDoc::new();
-        // Notes saved by a version that linked checklist lines to tasks carry `task` text marks;
-        // they mean nothing now, but Loro needs to know how text typed next to one behaves.
-        let mut styles = loro::StyleConfigMap::new();
-        styles.insert(
-            "task".into(),
-            loro::StyleConfig {
-                expand: loro::ExpandType::None,
-            },
-        );
-        doc.config_text_style(styles);
+        // Before the doc: should another process be writing, it's behind what gets loaded, not ahead.
+        let pull_seq = sync::stored_cursor(&db)?;
+        let doc = new_doc();
         for blob in storage::load_doc(&db, WORKSPACE)? {
             doc.import(&blob)?;
         }
@@ -300,6 +307,7 @@ impl Store {
         let view_order = doc.get_map(VIEW_ORDER);
         let note_sort = doc.get_map(NOTE_SORT);
         let workout_pins = doc.get_map(WORKOUT_PINS);
+        let links = doc.get_map(LINKS);
 
         let tx = db.transaction()?;
         if storage::needs_compaction(&tx, WORKSPACE)? {
@@ -337,6 +345,7 @@ impl Store {
         let history = {
             let mut history = UndoManager::new(&doc);
             history.add_exclude_origin_prefix(crate::checklist::MIGRATE_ORIGIN);
+            history.add_exclude_origin_prefix(crate::links::ORIGIN);
             Mutex::new(history)
         };
 
@@ -345,6 +354,8 @@ impl Store {
                 db,
                 saved_vv: doc.oplog_vv(),
                 server_vv,
+                pull_seq,
+                sync_round: SyncRound::default(),
             }),
             doc,
             tasks,
@@ -358,6 +369,7 @@ impl Store {
             view_order,
             note_sort,
             workout_pins,
+            links,
             dirty,
             history,
             edits: AtomicU64::new(0),
@@ -545,7 +557,13 @@ impl Store {
     /// date; a repeat needs a start date or deadline; a start date ends Someday.
     pub fn set_schedule(&self, id: &str, schedule: &Schedule) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
-        self.write(|tree| write_schedule(&tree.get_meta(id)?, schedule))
+        self.write(|tree| {
+            let meta = tree.get_meta(id)?;
+            if schedule.repeat.is_some() {
+                links::refuse_linked(&meta)?;
+            }
+            write_schedule(&meta, schedule)
+        })
     }
 
     /// Puts tasks off (one undo step) to a [`Snooze`] point, relative to `today` and the time of day
@@ -613,12 +631,17 @@ impl Store {
 
     /// Completes or reopens several tasks in one undo step, leaving alone those that already are and
     /// subtasks of another one in `ids`. Repeating ones move on as with [`Store::set_completed`].
+    /// Linked ones stay as they are; an error if there are no others.
     pub fn set_completed_all(&self, ids: &[String], completed: bool, today: Date) -> Result<()> {
         let mut ids = self.outermost(ids)?;
+        let linked = |id: &TreeID| self.tasks.get_meta(*id).is_ok_and(|m| links::is_linked(&m));
+        if !ids.is_empty() && ids.iter().all(linked) {
+            return Err(Error::Linked);
+        }
         ids.retain(|&id| {
             self.tasks
                 .get_meta(id)
-                .is_ok_and(|m| meta_i64(&m, COMPLETED_AT).is_some() != completed)
+                .is_ok_and(|m| !links::is_linked(&m) && meta_i64(&m, COMPLETED_AT).is_some() != completed)
         });
         self.write_each(&ids, |tree, id| complete_in(tree, id, completed, today))
     }
@@ -699,6 +722,10 @@ impl Store {
         let id = self.node(id, &[KIND_TASK])?;
         self.write(|tree| {
             let meta = tree.get_meta(id)?;
+            if meta_str(&meta, TITLE).as_deref() == Some(&title) {
+                return Ok(());
+            }
+            links::refuse_linked(&meta)?;
             Ok(meta.insert(TITLE, title)?)
         })
     }
@@ -713,6 +740,7 @@ impl Store {
     /// copy and moves the task on to its next date after `today`, with its subtasks reopened.
     pub fn set_completed(&self, id: &str, completed: bool, today: Date) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
+        links::refuse_linked(&self.tasks.get_meta(id)?)?;
         self.write(|tree| complete_in(tree, id, completed, today))
     }
 
@@ -786,12 +814,18 @@ impl Store {
         self.write(|tree| Ok(tree.get_meta(id)?.insert(DELETED_AT, now_millis())?))
     }
 
-    /// Imports Loro bytes from outside sync (a backup), persisting and projecting them.
-    pub(crate) fn import_local(&self, bytes: &[u8]) -> Result<()> {
+    /// Imports Loro bytes from outside sync (a backup), persisting and projecting them, and keeps
+    /// the `images` (id and bytes, checked) that came along. If Loro refuses, neither stays.
+    pub(crate) fn import_local(&self, bytes: &[u8], images: &[(&str, &[u8])]) -> Result<()> {
         let (result, changed) = {
             let mut inner = self.lock();
-            let result = self.doc.import(bytes).map(|_| ()).map_err(Error::from);
-            (result, self.flush(&mut inner)?)
+            let tx = inner.db.transaction()?;
+            let added = crate::images::keep_restored(&tx, images)?;
+            let result = match self.doc.import(bytes) {
+                Ok(_) => tx.commit().map_err(Error::from),
+                Err(e) => tx.rollback().map_err(Error::from).and(Err(e.into())),
+            };
+            (result, self.flush(&mut inner)? || added)
         };
         if changed {
             self.migrate_lists()?;
@@ -839,14 +873,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Open tasks with a start date and a time, soonest first, for reminders. Subtasks of
-    /// completed tasks are left out.
+    /// Open tasks with a start date and a time, soonest first, for reminders. Those under a
+    /// completed task, at any depth, are left out.
     pub fn timed_tasks(&self) -> Result<Vec<Task>> {
         let inner = self.lock();
         let mut stmt = inner.db.prepare_cached(&format!(
-            "SELECT {TASK_COLUMNS} FROM task t LEFT JOIN task p ON p.id = t.parent_id
+            "SELECT {TASK_COLUMNS} FROM task t
              WHERE t.completed_at IS NULL AND t.start IS NOT NULL AND t.time IS NOT NULL
-               AND p.completed_at IS NULL
+               AND NOT EXISTS (
+                   WITH RECURSIVE above (parent_id, completed_at) AS (
+                       SELECT p.parent_id, p.completed_at FROM task p WHERE p.id = t.parent_id
+                       UNION ALL
+                       SELECT p.parent_id, p.completed_at FROM above JOIN task p ON p.id = above.parent_id
+                   )
+                   SELECT 1 FROM above WHERE completed_at IS NOT NULL
+               )
              ORDER BY t.start, t.time, t.id"
         ))?;
         let rows = stmt.query_map([], task_row)?;
@@ -898,6 +939,22 @@ impl Store {
     /// One task by id.
     pub fn task_by_id(&self, id: &str) -> Result<Task> {
         self.task(id)
+    }
+
+    /// Whether the task or one above it, at any depth, is completed. Completing a task leaves its
+    /// subtasks as they are, so their own `completed_at` doesn't say.
+    pub fn is_done(&self, id: &str) -> Result<bool> {
+        let inner = self.lock();
+        let mut stmt = inner.db.prepare_cached(
+            "WITH RECURSIVE line (parent_id, completed_at) AS (
+                 SELECT parent_id, completed_at FROM task WHERE id = ?1
+                 UNION ALL
+                 SELECT p.parent_id, p.completed_at FROM line JOIN task p ON p.id = line.parent_id
+             )
+             SELECT max(completed_at IS NOT NULL) FROM line",
+        )?;
+        stmt.query_row([id], |r| r.get::<_, Option<bool>>(0))?
+            .ok_or_else(|| Error::NotFound(id.to_owned()))
     }
 
     /// A task's direct subtasks, in order.
@@ -1058,10 +1115,26 @@ impl Store {
     }
 }
 
+/// An empty workspace doc, set up to import one.
+pub(crate) fn new_doc() -> LoroDoc {
+    let doc = LoroDoc::new();
+    // Notes saved by a version that linked checklist lines to tasks carry `task` text marks;
+    // they mean nothing now, but Loro needs to know how text typed next to one behaves.
+    let mut styles = loro::StyleConfigMap::new();
+    styles.insert(
+        "task".into(),
+        loro::StyleConfig {
+            expand: loro::ExpandType::None,
+        },
+    );
+    doc.config_text_style(styles);
+    doc
+}
+
 pub(crate) const SERVER_VV_KEY: &str = "server_vv:workspace";
 
 pub(crate) const TASK_COLUMNS: &str = "t.id, t.parent_id, t.title, t.notes, t.completed_at, t.start, t.time, \
-     t.deadline, t.someday, t.priority, t.repeat, t.tags";
+     t.deadline, t.someday, t.priority, t.repeat, t.tags, t.link, t.link_repo, t.link_url";
 
 pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let tags: String = r.get(11)?;
@@ -1082,6 +1155,14 @@ pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
             .collect(),
+        link: r
+            .get::<_, Option<String>>(12)?
+            .map(|key| -> rusqlite::Result<_> {
+                let text = |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.unwrap_or_default());
+                Ok(links::task_link(&key, text(13)?, text(14)?))
+            })
+            .transpose()?
+            .flatten(),
     })
 }
 
@@ -1101,9 +1182,28 @@ pub(crate) fn read_schedule(meta: &LoroMap) -> Schedule {
     }
 }
 
+/// Writes a schedule given from outside, with the day of the month its repeat means (ADR 0036):
+/// that of its date, or on the date the task already has, the one its repeat remembers.
+pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
+    let mut schedule = *schedule;
+    if let (Some(anchor), Some(repeat)) = (schedule.anchor(), &mut schedule.repeat) {
+        let before = read_schedule(meta);
+        if before.anchor().is_some_and(|b| b != anchor) {
+            repeat.month_day = 0;
+        } else if let Some(kept) = before
+            .repeat
+            .filter(|b| b.freq == repeat.freq && b.month_day != 0)
+        {
+            repeat.month_day = kept.month_day;
+        }
+        *repeat = repeat.anchored_on(anchor);
+    }
+    put_schedule(meta, &schedule)
+}
+
 /// A time only means something with a start date, a repeat with a start date or deadline;
 /// Someday only without a start date.
-pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
+fn put_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> {
     let set_date = |key, date: Option<Date>| match date {
         Some(d) => meta.insert(key, d.to_string()),
         None => meta.delete(key),
@@ -1206,7 +1306,7 @@ pub(crate) fn complete_in(tree: &LoroTree, id: TreeID, completed: bool, today: D
         meta.delete(COMPLETED_AT)?;
         return Ok(());
     }
-    let schedule = read_schedule(&meta);
+    let mut schedule = read_schedule(&meta);
     let (Some(anchor), Some(repeat), None) = (schedule.anchor(), schedule.repeat, meta.get(COMPLETED_AT))
     else {
         meta.insert(COMPLETED_AT, now_millis())?;
@@ -1223,7 +1323,8 @@ pub(crate) fn complete_in(tree: &LoroTree, id: TreeID, completed: bool, today: D
     // move with them.
     let next = repeat.next_for_completion(anchor, today);
     let shift = next.days_since(anchor);
-    write_schedule(&meta, &shifted(schedule, shift))?;
+    schedule.repeat = Some(repeat.anchored_on(anchor));
+    put_schedule(&meta, &shifted(schedule, shift))?;
     start_over(tree, id, copy, shift)?;
     Ok(())
 }
@@ -1268,7 +1369,8 @@ fn copy_task(from: &LoroMap, to: &LoroMap, schedule: Option<Schedule>) -> Result
 /// The subtasks of a repeating task that just moved on: each is copied under the logged
 /// occurrence `log` as it was (done or not), then reopened, its dates `shift` days later.
 /// Occurrences logged by repeating subtasks move to `log` instead: they belong to this round.
-/// Deleted subtasks stay as they are.
+/// Deleted subtasks stay as they are, and so do linked ones until their issue is closed: then they go
+/// to `log`, as they can't be reopened.
 fn start_over(tree: &LoroTree, from: TreeID, log: TreeID, shift: i64) -> Result<()> {
     for child in tree.children(from).unwrap_or_default() {
         let meta = tree.get_meta(child)?;
@@ -1277,6 +1379,12 @@ fn start_over(tree: &LoroTree, from: TreeID, log: TreeID, shift: i64) -> Result<
         }
         if meta.get(OCCURRENCE_OF).is_some() {
             tree.mov(child, TreeParentId::Node(log))?;
+            continue;
+        }
+        if links::is_linked(&meta) {
+            if meta.get(COMPLETED_AT).is_some() {
+                tree.mov(child, TreeParentId::Node(log))?;
+            }
             continue;
         }
         let copy = tree.create(TreeParentId::Node(log))?;

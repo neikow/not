@@ -250,6 +250,7 @@ func builtInSymbol(_ id: String, _ model: AppModel) -> String {
     case model.todayID: "sun.max"
     case model.upcomingID: "calendar"
     case model.somedayID: "cloud"
+    case model.allTasksID: "checkmark.circle"
     default: "tray"
     }
 }
@@ -416,6 +417,13 @@ private struct TaskListView: View {
                         description: Text("Park ideas and maybes here with “someday”, out of the way until you want them.")
                     )
                     .frame(maxHeight: .infinity)
+                } else if model.selectedListID == model.allTasksID {
+                    ContentUnavailableView(
+                        "No tasks",
+                        systemImage: "checkmark.circle",
+                        description: Text("Every open task shows here, whatever its date or tag.")
+                    )
+                    .frame(maxHeight: .infinity)
                 } else {
                     ContentUnavailableView(
                         "Nothing here yet",
@@ -564,7 +572,7 @@ private struct TaskListView: View {
             if ids.count > 1 {
                 BatchMenu(model: model, tasks: model.tasks(ids))
             } else if let id = ids.first {
-                Button("Edit Title") { model.editingTaskID = id }
+                if model.tasks([id]).first?.link == nil { Button("Edit Title") { model.editTitle(id) } }
                 if !model.isDateView, model.outline.open.contains(where: { $0.task.id == id }) {
                     Button("Add Subtask") { model.beginSubtask(of: id) }
                     Button("Indent") {
@@ -593,7 +601,7 @@ private struct TaskListView: View {
                 Button("Delete", role: .destructive) { model.delete(id: id) }
             }
         } primaryAction: { ids in
-            if ids.count == 1 { model.editingTaskID = ids.first }
+            if ids.count == 1, let id = ids.first { model.editTitle(id) }
         }
         .onDeleteCommand { model.deleteSelected() }
         .onKeyPress(.space) {
@@ -603,7 +611,7 @@ private struct TaskListView: View {
         }
         .onKeyPress(.return) {
             guard model.editingTaskID == nil, let id = model.selectedTaskID else { return .ignored }
-            model.editingTaskID = id
+            model.editTitle(id)
             return .handled
         }
         // Tab nests the selected task under the one above; ⇧Tab moves it back out.
@@ -723,12 +731,7 @@ private struct TaskRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Toggle("", isOn: Binding(
-                get: { task.completedAt != nil },
-                set: { _ in withAnimation(.snappy) { model.toggle(task) } }
-            ))
-            .toggleStyle(.check)
-            .labelsHidden()
+            TaskCheck(model: model, task: task)
 
             if isEditing {
                 TextField("Title", text: $draft)
@@ -808,9 +811,13 @@ private struct BatchMenu: View {
 
     var body: some View {
         let ids = tasks.map(\.id)
-        Button(tasks.contains { $0.completedAt == nil } ? "Complete \(tasks.count) Tasks" : "Mark \(tasks.count) Tasks as Not Completed") {
-            withAnimation(.snappy) { model.toggle(tasks) }
+        // GitHub completes the linked ones.
+        let own = tasks.filter { $0.link == nil }
+        let count = own.count == 1 ? "1 Task" : "\(own.count) Tasks"
+        Button(own.contains { $0.completedAt == nil } || own.isEmpty ? "Complete \(count)" : "Mark \(count) as Not Completed") {
+            withAnimation(.snappy) { model.toggle(own) }
         }
+        .disabled(own.isEmpty)
         Divider()
         Button("Move to Today") { model.moveToToday(ids) }
         Menu("Snooze") {
@@ -857,9 +864,11 @@ private struct BatchInspector: View {
         Form {
             Section {
                 Text("\(tasks.count) tasks selected").font(.title3.weight(.semibold))
-                Button(tasks.contains { $0.completedAt == nil } ? "Complete" : "Mark as Not Completed") {
-                    withAnimation(.snappy) { model.toggle(tasks) }
+                let own = tasks.filter { $0.link == nil }
+                Button(own.contains { $0.completedAt == nil } || own.isEmpty ? "Complete" : "Mark as Not Completed") {
+                    withAnimation(.snappy) { model.toggle(own) }
                 }
+                .disabled(own.isEmpty)
             }
             Section("When") {
                 Button("Today") { model.moveToToday(ids) }
@@ -924,9 +933,16 @@ private struct TaskDetail: View {
     var body: some View {
         Form {
             Section {
-                TextField("Title", text: $title, axis: .vertical)
-                    .font(.title3.weight(.semibold))
-                    .onSubmit { model.rename(task.id, to: title) }
+                if task.link != nil {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        TaskCheck(model: model, task: task)
+                        Text(task.title).font(.title3.weight(.semibold)).textSelection(.enabled)
+                    }
+                } else {
+                    TextField("Title", text: $title, axis: .vertical)
+                        .font(.title3.weight(.semibold))
+                        .onSubmit { model.rename(task.id, to: title) }
+                }
                 TextField("Tags", text: $tags, prompt: Text("Tags: work, home…"))
                     .onSubmit { model.setTags(task.id, tags.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)) }
             }
@@ -959,7 +975,7 @@ private struct TaskDetail: View {
                     }
                 TaskInputField(
                     text: $schedule.text,
-                    placeholder: "Change: fri 9am, every last fri, someday…",
+                    placeholder: task.link == nil ? "Change: fri 9am, every last fri, someday…" : "Change: fri 9am, next month, someday…",
                     tokens: model.parse(schedule.text, dismissed: schedule.dismissed)?.tokens ?? [],
                     font: .preferredFont(forTextStyle: .body)
                 ) {
@@ -1034,7 +1050,7 @@ private struct TaskDetail: View {
         .onDisappear {
             // Switching tasks saves pending edits; a deleted task has nothing left to save.
             guard model.contains(task.id) else { return }
-            if title != task.title { model.rename(task.id, to: title) }
+            if title != task.title, task.link == nil { model.rename(task.id, to: title) }
             if notes != task.notes { model.setNotes(task.id, notes) }
         }
     }
@@ -1052,10 +1068,9 @@ private struct SubtaskRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Toggle("", isOn: Binding(get: { done }, set: { _ in model.toggle(subtask) }))
-                .toggleStyle(.check)
-                .labelsHidden()
+            TaskCheck(model: model, task: subtask)
             TextField("Subtask", text: $title)
+                .disabled(subtask.link != nil)
                 .labelsHidden()
                 .textFieldStyle(.plain)
                 .strikethrough(done)
@@ -1084,7 +1099,7 @@ private struct SubtaskRow: View {
 
     private func commit() {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { title = subtask.title } else if trimmed != subtask.title { model.rename(subtask.id, to: trimmed) }
+        if trimmed.isEmpty { title = subtask.title } else if trimmed != subtask.title, subtask.link == nil { model.rename(subtask.id, to: trimmed) }
     }
 }
 

@@ -33,6 +33,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod github;
 mod habit;
 mod note;
 mod smart;
@@ -56,6 +57,7 @@ pub fn routes() -> Router<AppState> {
         .route("/t/{task}/toggle", post(toggle_task))
         .merge(task::routes())
         .route("/search", get(search_page))
+        .merge(github::routes())
         .merge(habit::routes())
         .merge(workout::routes())
         .merge(note::routes())
@@ -250,6 +252,10 @@ async fn list_page(
             UPCOMING => ("Nothing planned", "Tasks with a date show up here."),
             not_core::INBOX => ("Inbox is empty", "New tasks without a date or tag land here."),
             not_core::SOMEDAY_VIEW => ("Nothing parked", "Tasks you put off without a date wait here."),
+            not_core::ALL_TASKS => (
+                "No tasks",
+                "Every open task shows here, whatever its date or tag.",
+            ),
             _ => ("Nothing here", "Add a task above."),
         };
         let kind = if list.starts_with('#') {
@@ -647,6 +653,7 @@ const GONE_CLOSE_CODE: u16 = 4404;
 
 async fn live_updates(mut socket: WebSocket, state: AppState, token: String, offset_min: i64) {
     let mut pokes = state.pokes.subscribe();
+    let mut stopping = state.stopping.subscribe();
     let mut last_sent = String::new();
     loop {
         // Looked up each time: revoking a link cuts off pages already open.
@@ -688,6 +695,10 @@ async fn live_updates(mut socket: WebSocket, state: AppState, token: String, off
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                     Some(Ok(_)) => {}
                 },
+                () = crate::told_to_stop(&mut stopping) => {
+                    let _ = socket.send(crate::going_away()).await;
+                    return;
+                }
             }
         }
     }
@@ -851,7 +862,9 @@ fn task_rows(
                 class => format!(r#"<span class="{class}">{}</span>"#, esc(text)),
             })
             .collect();
-        let check = if access != Access::Read {
+        let check = if let Some(link) = &t.link {
+            linked_check(t, link, back, access)
+        } else if access != Access::Read {
             format!(
                 r#"<form method="post" action="{}" data-quick><input type="hidden" name="back" value="{}"><button class="check{}" aria-label="{} {}"></button></form>"#,
                 action(t),
@@ -904,9 +917,57 @@ fn task_rows(
     out
 }
 
+/// In place of the check of a task that follows a GitHub issue: opens what it follows, and Unlink.
+fn linked_check(task: &Task, link: &not_core::TaskLink, back: &str, access: Access) -> String {
+    let done = task.completed_at.is_some();
+    let on = if done { " on" } else { " gh" };
+    let icon = if done { String::new() } else { icon("github") };
+    let says = if done {
+        "Closed on GitHub"
+    } else {
+        "Closes on GitHub"
+    };
+    // Guests see that they can't tick it, but not where it leads: the repository may be private.
+    if access != Access::Owner {
+        return format!(r#"<span class="check{on}" role="img" aria-label="{says}">{icon}</span>"#);
+    }
+    format!(
+        r#"<details class="linked"><summary class="check{on}" aria-label="{says}: {title}">{icon}</summary><div class="sheet">{}</div></details>"#,
+        link_panel(task, link, back, ""),
+        title = esc(&task.title),
+    )
+}
+
+/// "Closes on GitHub", the issue, and Unlink; `form` when it's inside another form.
+fn link_panel(task: &Task, link: &not_core::TaskLink, back: &str, form: &str) -> String {
+    let button = format!(r#"<button class="quiet"{form}>Unlink</button>"#);
+    let unlink = if form.is_empty() {
+        format!(
+            r#"<form method="post" action="/t/{}/unlink"><input type="hidden" name="back" value="{}">{button}</form>"#,
+            esc(&task.id),
+            esc(back)
+        )
+    } else {
+        button
+    };
+    format!(
+        r#"<span>{}</span> {} {unlink}"#,
+        if task.completed_at.is_some() {
+            "Closed on GitHub"
+        } else {
+            "Closes on GitHub"
+        },
+        note::anchor(&link.url, &esc(&format!("{}#{}", link.repo, link.number))),
+    )
+}
+
+/// The browser's device. An AI agent's token isn't a session: it only opens `/mcp`.
 fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<crate::DeviceId> {
     let token = cookie(headers, SESSION_COOKIE)?;
-    state.authenticate(&token).ok().flatten()
+    match state.authenticate(&token).ok().flatten()? {
+        crate::Caller::Device(device) => Some(device),
+        crate::Caller::Agent => None,
+    }
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {

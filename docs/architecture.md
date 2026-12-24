@@ -1,7 +1,7 @@
 # not — architecture
 
 Personal, self-hosted replacement for TickTick (tasks, habits) and Samsung Notes (markdown notes).
-Clients: native macOS app (+ Raycast), native Android app (+ widgets), light web companion.
+Clients: native macOS app (Raycast extension planned), native Android app (+ widgets), light web companion.
 Single user. Bundle/package prefix: `dev.lysen.not`
 (debug builds: `dev.lysen.not.dev`, a separate app with its own data).
 
@@ -16,8 +16,11 @@ and be reachable without opening the app (hotkey panel, Raycast, widgets, notifi
    and deterministic; there is no conflict UI and no server-side merge logic.
 3. **One core, native shells.** Domain logic, storage, sync, parsing and recurrence live in one Rust
    crate. UIs are fully native (SwiftUI, Jetpack Compose) and stay thin.
-4. **Dumb server.** The server relays and stores opaque CRDT update blobs. It never interprets data,
-   which keeps it tiny and leaves end-to-end encryption open.
+4. **Sync is a dumb relay.** The server stores and relays opaque CRDT update blobs, and devices never
+   depend on it understanding them. Beside the log it keeps a readable replica of the workspace
+   ([ADR 0009](adr/0009-server-replica-for-web-and-sharing.md)), only for the web pages, shared lists, AI
+   agents and log compaction. So the server can read your data: end-to-end encryption would mean
+   dropping or reworking those ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
 
 ## Components
 
@@ -25,30 +28,32 @@ and be reachable without opening the app (hotkey panel, Raycast, widgets, notifi
 crates/
   not-core       Rust: Loro docs, SQLite read model, commands, quick-add parser, rrule, sync client
   not-protocol   Rust: wire types shared by core and server
-  not-server     Rust (axum): sync relay, device auth, serves the web app
+  not-server     Rust (axum): sync relay, device auth, web pages, shared lists and MCP from its replica
   not-ffi        uniffi bindings → Swift / Kotlin (`NotStore`, `StoreObserver` callback)
   uniffi-bindgen bindings generator used by scripts/
-apple/           SwiftUI macOS app (xcodegen `project.yml`) + `NotCore` SwiftPM wrapper; later widgets
-android/         Compose app; later Glance widgets, QS tile, share target
+apple/           SwiftUI macOS app (xcodegen `project.yml`) + `NotCore` SwiftPM wrapper
+android/         Compose app, with Glance widgets, Quick Settings tile and share target
 scripts/         build-apple.sh (xcframework + Swift bindings), build-android.sh (cargo-ndk + Kotlin bindings)
-raycast/         (planned) Raycast extension (TypeScript)
 ```
 
 ```
            ┌────────────── Docker host ──────────────┐
-           │ not-server  ── SQLite (updates log)      │
-           │   ├ /v1/push, /v1/pull, /v1/ws           │
-           │   └ static web app                       │
-           │ ntfy (optional, UnifiedPush for Android) │
+           │ not-server ─┬ SQLite: updates log       │
+           │             └ replica (not-core)        │
+           │   ├ /v1: push, pull, ws (from the log)  │
+           │   └ web pages, /s, /mcp (from replica)  │
            └───────────────────▲─────────────────────┘
                                │ HTTPS + WebSocket pokes
         ┌──────────────────────┼──────────────────────┐
-   macOS app              Android app              web
-   not-core (Swift)       not-core (Kotlin)        not-core (wasm)
-   ├ menubar, hotkey panel ├ Glance widgets
-   ├ notifications         ├ QS tile, share target
-   └ unix socket ◄─ Raycast└ notification actions
+   macOS app              Android app            browser, AI agent
+   not-core (Swift)       not-core (Kotlin)      no core, no local data
+   ├ menu bar extra       ├ Glance widgets
+   ├ notifications        ├ QS tile, share target
+   └ Services, not://     └ notification actions
 ```
+
+Planned, not built: a global hotkey panel and a Raycast extension on the Mac, instant push on Android
+through ntfy (see the [roadmap](#roadmap)).
 
 ## Data model
 
@@ -58,7 +63,8 @@ All data lives in Loro documents. Two kinds of doc:
 
 | Container | Type | Contents |
 |---|---|---|
-| `tasks` | `LoroTree` | Nodes are tasks; subtasks are children. Since [ADR 0014](adr/0014-tags-and-smart-lists.md) there are no lists: tasks carry `#tags` (mergeable `tags` map) and the user's smart lists are saved filters in the root map `views`, with per-view manual order in `view_order`. Built-in views Inbox (untagged), Today, Upcoming, Someday. Meta: `kind`, `title`, `notes` (mergeable `LoroText`), `completed_at`, `deleted_at`, `due` (the start date), `due_time`, `deadline`, `someday`, `priority`, `repeat` (RRULE subset), `tags`, `occurrence_of` (on a repeating task's logged copy, [ADR 0020](adr/0020-repeating-tasks-with-subtasks.md)). Old list nodes are migrated on open. Deletes are soft (`deleted_at`) so undo restores the same nodes ([ADR 0007](adr/0007-soft-delete-and-undo.md)). |
+| `tasks` | `LoroTree` | Nodes are tasks; subtasks are children. Since [ADR 0014](adr/0014-tags-and-smart-lists.md) there are no lists: tasks carry `#tags` (mergeable `tags` map) and the user's smart lists are saved filters in the root map `views`, with per-view manual order in `view_order`. Built-in views Inbox (untagged), Today, Upcoming, Someday, All tasks. Meta: `kind`, `title`, `notes` (mergeable `LoroText`), `completed_at`, `deleted_at`, `due` (the start date), `due_time`, `deadline`, `someday`, `priority`, `repeat` (RRULE subset; `BYMONTHDAY` only for days a shorter month cuts, [ADR 0036](adr/0036-the-day-a-monthly-repeat-means.md)), `tags`, `occurrence_of` (on a repeating task's logged copy, [ADR 0020](adr/0020-repeating-tasks-with-subtasks.md)), `link`, `link_repo` and `link_url` (the GitHub issue it follows, [ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). Old list nodes are migrated on open. Deletes are soft (`deleted_at`) so undo restores the same nodes ([ADR 0007](adr/0007-soft-delete-and-undo.md)). |
+| `links` | `LoroMap` | What became of each GitHub issue that came in: `github:<repository id>/<number>` → `kept`, `away` (trashed as no longer wanted) or `released` (GitHub disconnected), and its task's id. Outlives the task, so an unlinked or deleted issue doesn't come in again. |
 | `notes` | `LoroTree` | Folders (nesting) and notes. Note meta: `body` (mergeable `LoroText`, markdown), `pinned`, `created_at`, `updated_at`, `deleted_at`; folder meta: `title`, `order` (`"manual"` keeps notes in dragged order, by fractional index; absent sorts by latest edit — the first drag switches a folder to manual, starting from the order shown). Title and preview are derived from the body ([ADR 0008](adr/0008-notes-in-the-workspace-doc.md)). |
 | `habits` | `LoroTree` | Flat; the tree only gives habits a mergeable order. Meta: `title`, `goal` (check-ins per period, or minutes per day for timed habits), `period`, `days` (weekday bit mask, bit 0 = Monday), `deleted_at`. Timed habits ([ADR 0015](adr/0015-timed-habits.md)) also have `aim` (`on` = at least, `off` = at most off), `usual`, `nudge` and a `switches` map (switch id → Unix millis, negative for off). Any habit can have `remind_at` (minutes after midnight) and `holds` (first day on hold → day taken up again, or empty; [ADR 0031](adr/0031-habits-on-hold-and-their-reminders.md)). |
 | `workouts` | `LoroTree` | Sessions are roots (meta: `date` `YYYY-MM-DD`, optional `title`, `created_at`, `deleted_at`); their children are exercises (meta: `name`, `sets`, `deleted_at`). `sets` is the shorthand as typed, one line per group (`24kg x 10 x 3`, `E 18kg x 10`, `24.8kg x (10 x 2 + 8)`), parsed by `workouts::parse_sets` for display and stats, so nothing typed is lost. Exercises match across sessions by name, ignoring case and spacing, for the "last time" hint, history and the "one more" suggestions once a session is done ([ADR 0021](adr/0021-finishing-a-workout.md)). |
@@ -78,14 +84,18 @@ never duplicate or orphan a node and never create cycles.
 Each client keeps one SQLite file containing:
 
 - **Doc storage** — Loro snapshot + appended update blobs per doc, compacted periodically.
-- **Read model** — plain tables (`list`, `task`, later `note_meta`, `habit`, FTS5 indexes) projected from
-  the docs. UI queries, widgets and Raycast read only these tables.
-- **Sync state** — pull cursor, per-doc version vector the server is known to have, and this device's
+- **Read model** — plain tables (`task`, `note`, `folder`, `habit`, `workout`, …) projected from the docs.
+  UI queries and widgets read only these tables.
+- **Sync state** — pull cursor, the last position seen in the server's log ([ADR 0035](adr/0035-noticing-a-restored-server.md)),
+  per-doc version vector the server is known to have, and this device's
   credentials (server URL, device id, token; see [ADR 0006](adr/0006-device-pairing.md)).
 
 The read model is a disposable cache: it can always be rebuilt from the docs. `Store::outline(list)` shapes
 it for display (open tasks with their subtrees, then completed ones, latest first) so both apps, the
 widget and the menu bar panel share one implementation.
+
+A backup file is the workspace's Loro snapshot plus the pictures its notes point at; restoring merges
+it in like a sync ([ADR 0037](adr/0037-pictures-in-backups.md)).
 
 Undo/redo is a per-session `UndoManager` in the core covering this device's own changes only.
 `Store::edits` counts those changes, so an "Undo" offered for one goes away once another is made
@@ -110,7 +120,8 @@ extensions) read the read model and send writes to the app over IPC.
 ## Sync protocol
 
 The server is an append-only log of opaque updates with a global sequence number. Every endpoint but
-`/pair` needs `Authorization: Bearer <device token>`, which also tells the server who is calling.
+`/pair` needs `Authorization: Bearer <device token>`, which also tells the server who is calling. An AI
+agent's token gets 403 on all of them: it only opens `/mcp` ([below](#ai-agents-mcp)).
 
 | Endpoint | Purpose |
 |---|---|
@@ -119,8 +130,8 @@ The server is an append-only log of opaque updates with a global sequence number
 | `GET /v1/ws` | Server sends `{"seq": n}` after every push so clients pull immediately. |
 | `POST /v1/pair` | No token. Trades a one-time pairing code and a device name for a device token. |
 | `POST /v1/pairings` | Mints a pairing code for another device. |
-| `POST /v1/agents` | Makes a device token for an AI agent, `{name}` ([ADR 0034](adr/0034-mcp-server.md)). |
-| `GET /v1/devices`, `DELETE /v1/devices/{id}` | List paired devices; revoke one. |
+| `POST /v1/agents` | Makes a token for an AI agent, `{name}` ([ADR 0034](adr/0034-mcp-server.md)). |
+| `GET /v1/devices`, `DELETE /v1/devices/{id}` | List paired devices and agents (`agent: true`); revoke one. |
 
 Client sync loop (`LiveSync` in `not-core`): push (export updates since the server-known version vector)
 → pull (import since cursor) → advance cursor. Triggered by local commits (150 ms debounce), WebSocket
@@ -128,6 +139,13 @@ pokes, app foreground (`sync_now`), and every 60 s as a safety net. Failures bac
 a 401 (device revoked) pauses sync until the user pairs again. The server sends its head on WebSocket
 connect, so a reconnect always catches up. Pairing (again) resets the cursor and server version vector,
 so a new or reset server receives the full history.
+
+Restored servers: each start of the server is a *run*, with a random id and the log's head at that moment.
+Push and pull answers carry the log's position (`log: {run, seq}`), and devices send the last one they saw
+(`log` in a push; `run` and `seen` in a pull's query). If that run isn't in the log, or ended before that seq,
+the files were put back from an older copy: the server answers `reset: true` and appends nothing, and the
+device starts over as after pairing. The fields are optional, so older apps and servers sync as before
+([ADR 0035](adr/0035-noticing-a-restored-server.md)).
 
 Client transport: `reqwest` + `tokio-tungstenite` over rustls with the ring provider and Mozilla's root
 store (`webpki-roots`). No platform verifier means no JNI setup on Android and no aws-lc cross-compile;
@@ -137,7 +155,9 @@ fine; a private CA is not, yet).
 Compaction: past 2000 workspace rows, a push sets off a background compaction on the server. The rows
 up to what its replica has merged become one Loro snapshot row that keeps the last row's seq; devices
 behind it import the snapshot (a merge, like any update) and devices past it never see it, so the
-protocol is unchanged. `not-server compact` runs it on demand ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
+protocol is unchanged. `not-server compact` runs it on demand, also beside a running server: it folds the
+log rows themselves, as commands never open the replica (the server has it in memory). No row is replaced
+by a snapshot that lacks one of its changes ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
 
 Encoding: JSON with base64 payloads for now (easy to debug, web-friendly); can move to a binary framing
 without changing the model.
@@ -146,8 +166,9 @@ without changing the model.
 
 - One container: `not-server` binary + SQLite volume. Litestream optional for continuous backup.
 - At rest, the log and the replica are encrypted with SQLCipher when `NOT_DB_KEY` is set; the apps'
-  databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)).
-- Single user, no secrets in the environment. Devices pair with one-time codes and get revocable
+  databases stay plain SQLite ([ADR 0016](adr/0016-encryption-at-rest-not-end-to-end.md)). Encrypting a
+  plain log is safe to interrupt: the encrypted copy (`not.encrypting`) replaces it in one rename.
+- Single user. The only secrets in the environment are `NOT_DB_KEY` and the owner's GitHub App. Devices pair with one-time codes and get revocable
   per-device tokens (stored hashed). The first code comes from the CLI on the host
   (`not-server pair`); paired devices mint more. See [ADR 0006](adr/0006-device-pairing.md).
 - CLI: `not-server [serve]`, `pair [public URL]` (prints a QR code when the URL is known),
@@ -205,8 +226,22 @@ everything works without it.
 
 `POST /mcp` gives an agent tools to read and change tasks, notes and workouts, through the replica like the
 web pages ([ADR 0034](adr/0034-mcp-server.md)). `crates/not-server/src/mcp.rs` is the protocol (stateless, no
-SDK) and `mcp/tools.rs` the tools. An agent signs in with a device token, made in
-the apps (Settings → Sync → Add an AI agent) or by `not-server mcp`.
+SDK) and `mcp/tools.rs` the tools. An agent signs in with a token made in
+the apps (Settings → Sync → Add an AI agent) or by `not-server mcp`. It's a row of the `device` table marked
+`agent`, and is let in at `/mcp` only: not to the sync API, nor as a browser's session. Devices' tokens work at
+`/mcp` too, as agents added with 0.6.1 are stored as devices; those keep full access until revoked and added again.
+
+## GitHub
+
+The server can act as a GitHub App its owner registers by hand ([ADR 0038](adr/0038-github-app.md), set up as in
+[github-app.md](github-app.md)). `crates/not-server/src/github.rs` signs in as the owner (OAuth with PKCE), keeps the
+access token renewed, and reads the repositories the app is installed on; `web/github.rs` is its page. `POST
+/github/webhook` checks GitHub's signature and only sets off a check, which also runs at start and every 15 minutes.
+A check reads the open issues assigned to the owner and those of the chosen repositories, and hands them to
+`Store::follow_github` (`crates/not-core/src/links.rs`), which adds, renames, completes, reopens and trashes their tasks
+([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). It also runs, without asking GitHub, when a device syncs.
+The account, tokens and repositories are in the server's log database (`github_account`, `github_repo`), never
+in the synced doc.
 
 ## Roadmap
 

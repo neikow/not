@@ -15,6 +15,22 @@ pub const API_PREFIX: &str = "/v1";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushRequest {
     pub updates: Vec<DocUpdate>,
+    /// The last place in the log the device saw. If the log isn't the one it saw, the server
+    /// appends nothing and answers with `reset`. Apps from before ADR 0035 don't send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogPosition>,
+}
+
+/// A place in the update log that can still be recognised after the server's files were put back
+/// from an older copy (ADR 0035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogPosition {
+    /// Random id of the server run (one per start) that gave out `seq`. `None` from a device that
+    /// only knows a cursor, from a server too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// The log's head at that moment.
+    pub seq: Seq,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +45,13 @@ pub struct DocUpdate {
 pub struct PushResponse {
     /// Seq of the last appended update (or the current head if nothing was appended).
     pub seq: Seq,
+    /// Where the log is now. Absent from servers from before ADR 0035.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogPosition>,
+    /// The log lost what the device saw: nothing was appended. Forget the cursor and what the
+    /// server had, then push everything and pull from the start.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reset: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,15 +59,41 @@ pub struct PullQuery {
     pub since: Seq,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// [`LogPosition::run`] and [`LogPosition::seq`] of the last place the device saw, flat
+    /// because this travels as a query string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<Seq>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl PullQuery {
+    /// The last place in the log the device says it saw.
+    pub fn position(&self) -> Option<LogPosition> {
+        self.seen.map(|seq| LogPosition {
+            run: self.run.clone(),
+            seq,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullResponse {
     /// Updates pushed by the calling device are omitted.
     pub updates: Vec<LoggedUpdate>,
     /// Cursor to resume from. Can be ahead of the last returned update when updates were skipped.
     pub seq: Seq,
     pub more: bool,
+    /// As in [`PushResponse`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogPosition>,
+    /// As in [`PushResponse`]: `updates` is empty then.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reset: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,8 +134,8 @@ pub struct PairingCode {
     pub expires_at: i64,
 }
 
-/// `POST /agents`: lets an AI agent in (ADR 0034). It becomes a device, and the answer is a
-/// [`PairResponse`], as if it had paired.
+/// `POST /agents`: lets an AI agent in (ADR 0034). It's listed among the devices, and the answer is
+/// a [`PairResponse`], as if it had paired, but its token only opens `/mcp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddAgent {
     /// Shown in the device list, e.g. "Claude Code".
@@ -115,6 +164,9 @@ pub struct DeviceInfo {
     pub created_at: i64,
     /// Unix millis; updated at most once a minute.
     pub last_seen_at: Option<i64>,
+    /// An AI agent, whose token only opens `/mcp`. Left out for the others, and by older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
 }
 
 /// A link that shows one task list in a browser, to anyone who has it: `<server>/s/<token>`.
@@ -207,6 +259,26 @@ mod tests {
         let json = serde_json::to_string(&u).unwrap();
         assert_eq!(json, r#"{"doc":"workspace","data":"AAH+/w=="}"#);
         assert_eq!(serde_json::from_str::<DocUpdate>(&json).unwrap(), u);
+    }
+
+    /// Apps update by themselves and servers by hand, so either side may be from before ADR 0035.
+    #[test]
+    fn log_positions_are_optional_on_the_wire() {
+        let push: PushRequest = serde_json::from_str(r#"{"updates":[]}"#).unwrap();
+        assert_eq!(push.log, None);
+        assert_eq!(serde_json::to_string(&push).unwrap(), r#"{"updates":[]}"#);
+        let pushed: PushResponse = serde_json::from_str(r#"{"seq":3}"#).unwrap();
+        assert_eq!((pushed.log.as_ref(), pushed.reset), (None, false));
+        assert_eq!(serde_json::to_string(&pushed).unwrap(), r#"{"seq":3}"#);
+        let query: PullQuery = serde_json::from_str(r#"{"since":3}"#).unwrap();
+        assert_eq!(query.position(), None);
+        assert_eq!(serde_json::to_string(&query).unwrap(), r#"{"since":3}"#);
+        let pulled: PullResponse = serde_json::from_str(r#"{"updates":[],"seq":3,"more":false}"#).unwrap();
+        assert_eq!((pulled.log.as_ref(), pulled.reset), (None, false));
+        assert_eq!(
+            serde_json::to_string(&pulled).unwrap(),
+            r#"{"updates":[],"seq":3,"more":false}"#
+        );
     }
 
     #[test]
