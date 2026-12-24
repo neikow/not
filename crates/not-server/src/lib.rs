@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -22,7 +22,7 @@ use not_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 mod mcp;
 mod web;
@@ -111,6 +111,8 @@ pub struct AppState {
     /// `None` if it couldn't be opened (syncing still works without it) and in commands.
     replica: Option<Arc<not_core::Store>>,
     throttle: Arc<Mutex<PairThrottle>>,
+    /// Turns true when the server is stopping. Every open WebSocket holds a receiver.
+    stopping: watch::Sender<bool>,
 }
 
 impl AppState {
@@ -219,7 +221,16 @@ impl AppState {
             pokes: broadcast::channel(64).0,
             replica: replica.map(Arc::new),
             throttle: Arc::default(),
+            stopping: watch::channel(false).0,
         })
+    }
+
+    /// Closes the open WebSockets, and any opened from now on, and waits until they are closed.
+    /// The HTTP server's graceful shutdown doesn't cover them: once upgraded, a connection is no
+    /// longer its own. A client that doesn't read can hold this up, so bound the wait.
+    pub async fn close_sockets(&self) {
+        self.stopping.send_replace(true);
+        self.stopping.closed().await;
     }
 
     // ---- replica ----
@@ -982,6 +993,7 @@ async fn ws(
 
 async fn pokes(mut socket: WebSocket, state: AppState, device: DeviceId) {
     let mut rx = state.pokes.subscribe();
+    let mut stopping = state.stopping.subscribe();
     let Ok(head) = state.head() else { return };
     if send_poke(&mut socket, head).await.is_err() {
         return;
@@ -1007,12 +1019,29 @@ async fn pokes(mut socket: WebSocket, state: AppState, device: DeviceId) {
                     return;
                 }
             }
+            () = told_to_stop(&mut stopping) => {
+                let _ = socket.send(going_away()).await;
+                return;
+            }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 Some(Ok(_)) => {}
             },
         }
     }
+}
+
+/// Waits for [`AppState::close_sockets`].
+async fn told_to_stop(stopping: &mut watch::Receiver<bool>) {
+    let _ = stopping.wait_for(|stopping| *stopping).await;
+}
+
+/// The close message for a server that is stopping; clients reconnect once it's back.
+fn going_away() -> Message {
+    Message::Close(Some(CloseFrame {
+        code: close_code::AWAY,
+        reason: "server stopping".into(),
+    }))
 }
 
 async fn send_poke(socket: &mut WebSocket, seq: Seq) -> Result<(), axum::Error> {

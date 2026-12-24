@@ -647,6 +647,7 @@ const GONE_CLOSE_CODE: u16 = 4404;
 
 async fn live_updates(mut socket: WebSocket, state: AppState, token: String, offset_min: i64) {
     let mut pokes = state.pokes.subscribe();
+    let mut stopping = state.stopping.subscribe();
     let mut last_sent = String::new();
     loop {
         // Looked up each time: revoking a link cuts off pages already open.
@@ -688,6 +689,10 @@ async fn live_updates(mut socket: WebSocket, state: AppState, token: String, off
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                     Some(Ok(_)) => {}
                 },
+                () = crate::told_to_stop(&mut stopping) => {
+                    let _ = socket.send(crate::going_away()).await;
+                    return;
+                }
             }
         }
     }
