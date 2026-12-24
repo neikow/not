@@ -35,6 +35,11 @@ use crate::{AppState, DeviceId, now_millis, random_token};
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 /// One action on GitHub often sends several events.
 const SETTLE: Duration = Duration::from_secs(2);
+/// After a webhook's check, once more: the search that finds reviews may not know of a new one at once.
+const CHECK_AGAIN: Duration = Duration::from_secs(60);
+/// Reviews asked of the owner by name, not through a team, as `%40me` is whoever the token is for.
+const REVIEWS: &str =
+    "/search/issues?q=is%3Apull-request+is%3Aopen+draft%3Afalse+user-review-requested%3A%40me";
 /// How long signing in to GitHub may take.
 const SIGN_IN_TTL_MS: i64 = 10 * 60_000;
 /// An access token this close to its end is renewed first.
@@ -245,6 +250,36 @@ struct Issue {
     repository: Option<Repository>,
 }
 
+/// A pull request the search found.
+#[derive(Deserialize)]
+struct Hit {
+    number: u64,
+    /// `…/repos/owner/name`: a search doesn't say more about the repository.
+    repository_url: String,
+}
+
+#[derive(Deserialize)]
+struct Hits {
+    items: Vec<Hit>,
+}
+
+#[derive(Deserialize)]
+struct Pull {
+    #[serde(flatten)]
+    issue: Issue,
+    #[serde(default)]
+    draft: bool,
+    /// Those asked by name who haven't reviewed since.
+    #[serde(default)]
+    requested_reviewers: Vec<User>,
+}
+
+impl Pull {
+    fn waits_for(&self, me: i64) -> bool {
+        self.issue.state == "open" && !self.draft && self.requested_reviewers.iter().any(|r| r.id == me)
+    }
+}
+
 impl Issue {
     fn into_core(self, repo: &Repository, state: IssueState) -> GithubIssue {
         GithubIssue {
@@ -409,8 +444,15 @@ impl Github {
         Ok(repos)
     }
 
+    /// `None` when it's gone.
+    async fn pull(&self, token: &str, repo: &Repository, number: u64) -> Result<Option<Pull>> {
+        let path = format!("/repos/{}/pulls/{number}", repo.full_name);
+        gone_is_none(self.get(token, &path).await)
+    }
+
     /// The repositories, and the issues that are or were tasks: open ones assigned to `me`, all open
-    /// ones where `picked`, and whatever became of `linked` ones that are neither.
+    /// ones where `picked`, pull requests waiting for a review by `me`, and whatever became of `linked`
+    /// ones that are none of these.
     async fn read(
         &self,
         token: &str,
@@ -438,6 +480,18 @@ impl Github {
             open.extend(found.into_iter().map(|issue| (repo, issue)));
         }
         open.retain(|(_, issue)| issue.pull_request.is_none());
+        for hit in self.list(token, REVIEWS, |h: Hits| h.items).await? {
+            let name = hit.repository_url.split_once("/repos/").map(|(_, name)| name);
+            let Some(repo) = repos.iter().find(|r| Some(r.full_name.as_str()) == name) else {
+                continue;
+            };
+            // The search may be behind; the pull request itself isn't.
+            if let Some(pull) = self.pull(token, repo, hit.number).await?
+                && pull.waits_for(me)
+            {
+                open.push((repo, pull.issue));
+            }
+        }
         open.sort_by(|(_, a), (_, b)| b.created_at.cmp(&a.created_at));
         let mut seen = HashSet::new();
         open.retain(|(repo, issue)| seen.insert((repo.id, issue.number)));
@@ -455,6 +509,19 @@ impl Github {
             let Some(issue) = gone_is_none(self.get::<Issue>(token, &path).await)? else {
                 continue;
             };
+            if issue.pull_request.is_some() {
+                let Some(pull) = self.pull(token, repo, *number).await? else {
+                    continue;
+                };
+                // Reviewed, withdrawn, merged, closed or a draft again: nothing is left to do.
+                let state = if pull.waits_for(me) {
+                    IssueState::Wanted
+                } else {
+                    IssueState::Closed
+                };
+                issues.push(pull.issue.into_core(repo, state));
+                continue;
+            }
             let mine = picked.contains(repo_id) || issue.assignees.iter().any(|a| a.id == me);
             let state = match (issue.state.as_str(), mine) {
                 ("closed", _) => IssueState::Closed,
@@ -495,9 +562,11 @@ impl AppState {
             return;
         };
         let mut pokes = self.pokes.subscribe();
+        let mut again = false;
         loop {
             self.check_github().await;
-            let next = Instant::now() + CHECK_EVERY;
+            let next = Instant::now() + if again { CHECK_AGAIN } else { CHECK_EVERY };
+            again = false;
             loop {
                 tokio::select! {
                     () = tokio::time::sleep_until(next) => break,
@@ -505,6 +574,7 @@ impl AppState {
                         tokio::time::sleep(SETTLE).await;
                         // The check about to run covers what came in meanwhile.
                         let _ = github.wake.notified().now_or_never();
+                        again = true;
                         break;
                     }
                     // Missed ones don't matter: it looks at all of them.

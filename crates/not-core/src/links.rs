@@ -1,4 +1,5 @@
-//! Tasks linked to a GitHub issue (ADR 0039). GitHub owns the issue: a linked task's title and whether
+//! Tasks linked to a GitHub issue (ADR 0039) or a review asked of the user (ADR 0042), which here is an
+//! issue too: GitHub numbers both together. GitHub owns the issue: a linked task's title and whether
 //! it's done come from there, written by the server ([`Store::follow_github`]); the rest of the task is the
 //! user's. The commands of [`crate::store`] refuse to complete, reopen, rename or repeat one.
 //!
@@ -34,6 +35,23 @@ pub struct TaskLink {
     pub url: String,
 }
 
+impl TaskLink {
+    /// Whether it follows a pull request to review, not an issue.
+    pub fn is_review(&self) -> bool {
+        self.url.ends_with(&format!("/pull/{}", self.number))
+    }
+
+    /// Who completes the task, or did; in place of its check.
+    pub fn says(&self, done: bool) -> &'static str {
+        match (self.is_review(), done) {
+            (false, false) => "Closes on GitHub",
+            (false, true) => "Closed on GitHub",
+            (true, false) => "Done when you review on GitHub",
+            (true, true) => "Done on GitHub",
+        }
+    }
+}
+
 /// An issue as GitHub has it now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubIssue {
@@ -52,6 +70,7 @@ pub enum IssueState {
     Wanted,
     /// Open, but not (or no longer) theirs to do.
     Unwanted,
+    /// Also a review that is no longer waited for.
     Closed,
 }
 

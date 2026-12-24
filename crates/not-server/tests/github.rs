@@ -29,6 +29,8 @@ struct Hub {
     /// By installation.
     repos: Vec<Vec<(i64, String, bool)>>,
     issues: Vec<Issue>,
+    /// What a search finds, by repository name and number; by default what's true.
+    search: Option<Vec<(&'static str, u64)>>,
     /// The tokens it accepts now; each renewal replaces both.
     access: String,
     refresh: String,
@@ -54,6 +56,9 @@ struct Issue {
     /// Assigned to user 7.
     mine: bool,
     pull_request: bool,
+    draft: bool,
+    /// Asked to review it.
+    reviewers: Vec<i64>,
     /// Deleted at GitHub.
     gone: bool,
 }
@@ -66,6 +71,8 @@ fn issue(repo: i64, number: u64, title: &str, mine: bool) -> Issue {
         open: true,
         mine,
         pull_request: false,
+        draft: false,
+        reviewers: Vec::new(),
         gone: false,
     }
 }
@@ -88,7 +95,7 @@ impl Hub {
         let mut out = json!({
             "id": i.repo * 1000 + i.number as i64, "number": i.number, "title": i.title,
             "state": if i.open { "open" } else { "closed" },
-            "html_url": format!("https://github.com/{name}/issues/{}", i.number),
+            "html_url": format!("https://github.com/{name}/{}/{}", if i.pull_request { "pull" } else { "issues" }, i.number),
             "created_at": format!("2026-01-{:02}T00:00:00Z", i.number),
             "assignees": if i.mine { json!([{ "id": 7, "login": "octocat" }]) } else { json!([]) },
             "repository": { "id": id, "full_name": name, "private": private },
@@ -227,6 +234,59 @@ async fn one_issue(
     }
 }
 
+async fn search(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Answer {
+    let hub = hub.lock().unwrap();
+    hub.accepts(&headers)?;
+    assert_eq!(
+        q["q"],
+        "is:pull-request is:open draft:false user-review-requested:@me"
+    );
+    let true_now = || {
+        let waiting = |i: &&Issue| i.open && !i.gone && !i.draft && i.reviewers.contains(&7);
+        let name = |id| &hub.repos.iter().flatten().find(|r| r.0 == id).unwrap().1;
+        let found = hub.issues.iter().filter(waiting);
+        found.map(|i| (name(i.repo).clone(), i.number)).collect()
+    };
+    let found: Vec<(String, u64)> = match &hub.search {
+        Some(found) => found.iter().map(|(name, n)| ((*name).to_owned(), *n)).collect(),
+        None => true_now(),
+    };
+    let items: Vec<Value> = found
+        .iter()
+        .map(|(name, n)| json!({ "number": n, "repository_url": format!("https://api.github.com/repos/{name}") }))
+        .collect();
+    Ok(Json(
+        json!({ "total_count": items.len(), "items": page_of(&items, &q) }),
+    ))
+}
+
+async fn one_pull(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Path((owner, name, number)): Path<(String, String, u64)>,
+) -> Answer {
+    let hub = hub.lock().unwrap();
+    hub.accepts(&headers)?;
+    let name = format!("{owner}/{name}");
+    let repo = hub.repos.iter().flatten().find(|r| r.1 == name);
+    let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
+    let found = hub.issues.iter().find(|i| (i.repo, i.number) == (id, number));
+    let pull = found.filter(|i| i.pull_request && !i.gone);
+    let pull = pull.ok_or(StatusCode::NOT_FOUND)?;
+    let mut out = hub.issue_json(pull);
+    let fields = out.as_object_mut().unwrap();
+    fields.remove("pull_request");
+    fields.remove("repository");
+    fields.insert("draft".into(), pull.draft.into());
+    let reviewers = pull.reviewers.iter().map(|id| json!({ "id": id, "login": "x" }));
+    fields.insert("requested_reviewers".into(), reviewers.collect());
+    Ok(Json(out))
+}
+
 async fn revoke(State(hub): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> StatusCode {
     let mut hub = hub.lock().unwrap();
     if hub.down {
@@ -259,6 +319,7 @@ async fn start() -> (AppState, Shared) {
         user: (7, "octocat"),
         repos: vec![vec![repo(1, "octocat/one"), repo(2, "octocat/two")]],
         issues: Vec::new(),
+        search: None,
         access: String::new(),
         refresh: String::new(),
         minted: 0,
@@ -278,6 +339,8 @@ async fn start() -> (AppState, Shared) {
         .route("/issues", on_get(assigned))
         .route("/repos/{owner}/{name}/issues", on_get(of_repo))
         .route("/repos/{owner}/{name}/issues/{number}", on_get(one_issue))
+        .route("/repos/{owner}/{name}/pulls/{number}", on_get(one_pull))
+        .route("/search/issues", on_get(search))
         .route("/applications/Iv1.test/grant", delete(revoke))
         .with_state(hub.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -721,6 +784,88 @@ async fn issues_become_tasks_on_every_device() {
     assert_eq!(phone.titles().await.len(), 2);
 }
 
+fn review(repo: i64, number: u64, title: &str) -> Issue {
+    Issue {
+        pull_request: true,
+        reviewers: vec![7],
+        ..issue(repo, number, title, false)
+    }
+}
+
+#[tokio::test]
+async fn reviews_asked_of_the_owner_become_tasks() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![
+        issue(1, 1, "an issue", true),
+        review(1, 2, "to review"),
+        Issue {
+            draft: true,
+            ..review(1, 3, "a draft")
+        },
+        Issue {
+            reviewers: vec![8],
+            ..review(2, 4, "someone else's")
+        },
+        review(2, 5, "also to review"),
+    ];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    assert_eq!(
+        phone.titles().await,
+        ["also to review", "to review", "an issue"],
+        "newest first"
+    );
+    let task = phone.task("to review").await;
+    assert_eq!(task.tags, ["github", "one"]);
+    let link = task.link.unwrap();
+    assert_eq!(link.url, "https://github.com/octocat/one/pull/2");
+    assert!(link.is_review());
+    let (_, _, html) = get(&state, "/l/%23github", &cookie).await;
+    assert!(html.contains("Done when you review on GitHub: to review"));
+    assert!(html.contains("Closes on GitHub: an issue"));
+
+    // Whatever ends the wait completes it, and being asked again reopens the same task.
+    let ends: [fn(&mut Issue); 4] = [
+        |i| i.reviewers.clear(),
+        |i| i.reviewers = vec![8],
+        |i| i.open = false,
+        |i| i.draft = true,
+    ];
+    for end in ends {
+        change(&hub, 2, end);
+        state.check_github().await;
+        assert!(phone.task("to review").await.completed_at.is_some());
+        change(&hub, 2, |i| *i = review(1, 2, "to review"));
+        state.check_github().await;
+        let again = phone.task("to review").await;
+        assert_eq!((again.id, again.completed_at), (task.id.clone(), None));
+    }
+    assert_eq!(phone.titles().await.len(), 3);
+
+    // Every open issue of a repository doesn't mean every pull request, nor ends a review.
+    post(&state, "/github/repos/1", "all=true", &cookie).await;
+    state.check_github().await;
+    assert_eq!(phone.titles().await.len(), 3);
+    assert_eq!(phone.task("to review").await.completed_at, None);
+}
+
+#[tokio::test]
+async fn a_search_that_is_behind_changes_no_task() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![review(1, 1, "waiting"), review(1, 2, "reviewed")];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    change(&hub, 2, |i| i.reviewers.clear());
+    // Misses the first, still has the second, and finds one where the app isn't installed.
+    hub.lock().unwrap().search = Some(vec![("octocat/one", 2), ("elsewhere/three", 1)]);
+    state.check_github().await;
+    assert_eq!(phone.task("waiting").await.completed_at, None);
+    assert!(phone.task("reviewed").await.completed_at.is_some());
+    assert_eq!(phone.titles().await.len(), 2);
+}
+
 #[tokio::test]
 async fn no_longer_picking_a_repository_takes_its_issues_away() {
     let (state, hub) = start().await;
@@ -814,7 +959,7 @@ async fn the_web_pages_show_and_unlink_a_linked_task() {
     let form = "title=other&priority=0&notes=new";
     let (status, _, html) = post(&state, &format!("/t/{id}"), form, &cookie).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(html.contains("follows a GitHub issue"));
+    assert!(html.contains("follows GitHub"));
     assert_eq!(phone.task("<i>mine").await.notes, "", "nothing was saved");
 
     // A guest sees neither the address nor a way to tick it.
@@ -873,7 +1018,7 @@ async fn agents_are_told_that_github_decides() {
         ),
     ] {
         let (failed, text) = call(tool, arguments).await;
-        assert!(failed && text.contains("follows a GitHub issue"), "{text}");
+        assert!(failed && text.contains("follows GitHub"), "{text}");
     }
     assert_eq!(phone.task("other").await.completed_at, None);
     assert_eq!(phone.task("mine").await.notes, "");

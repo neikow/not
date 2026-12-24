@@ -548,7 +548,7 @@ final class AppModel {
         }
     }
 
-    /// Makes a task that follows a GitHub issue a normal one.
+    /// Makes a task that follows GitHub a normal one.
     func unlink(_ task: TaskItem) {
         run { try store.unlink(id: task.id) }
     }

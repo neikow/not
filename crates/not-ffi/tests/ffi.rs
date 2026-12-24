@@ -589,6 +589,7 @@ fn a_task_that_follows_an_issue_crosses_with_its_link() {
     let link = store.task_by_id(id.clone()).unwrap().link.unwrap();
     assert_eq!(link.name, "octocat/hello#12");
     assert_eq!(link.url, "https://github.com/octocat/hello/issues/12");
+    assert_eq!(link.says, "Closes on GitHub");
     let error = store.set_completed(id.clone(), true, TODAY.into()).unwrap_err();
     assert!(matches!(error, NotError::Invalid { .. }), "{error}");
 

@@ -183,7 +183,7 @@ fn task_html(
         .collect();
     let done = task.completed_at.is_some();
     let on = if done { " on" } else { "" };
-    // GitHub decides a linked task's title and when it's done, and issues don't repeat.
+    // GitHub decides a linked task's title and when it's done, and those don't repeat.
     let (check, follows, repeat) = match &task.link {
         Some(link) => (
             if done {

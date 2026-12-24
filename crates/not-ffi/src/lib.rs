@@ -554,17 +554,19 @@ pub struct TaskItem {
     pub repeat: Option<String>,
     /// Its own tags (subtasks also show in their parent's tag views).
     pub tags: Vec<String>,
-    /// The GitHub issue it follows: only GitHub completes, reopens and renames it.
+    /// The GitHub issue or review it follows: only GitHub completes, reopens and renames it.
     #[uniffi(default = None)]
     pub link: Option<IssueLink>,
 }
 
-/// The GitHub issue a task follows (ADR 0039).
+/// The GitHub issue or review a task follows (ADRs 0039 and 0042).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueLink {
     /// `owner/name#12`.
     pub name: String,
     pub url: String,
+    /// Who completes the task, or did: "Closes on GitHub".
+    pub says: String,
 }
 
 /// A task in display order with its nesting depth.
@@ -1169,7 +1171,7 @@ impl NotStore {
         Ok(self.store.rename(&id, &title)?)
     }
 
-    /// Makes a task that follows a GitHub issue a normal one. One undo step.
+    /// Makes a task that follows GitHub a normal one. One undo step.
     pub fn unlink(&self, id: String) -> Result<(), NotError> {
         Ok(self.store.unlink(&id)?)
     }
@@ -2389,6 +2391,7 @@ impl From<not_core::Task> for TaskItem {
             repeat: t.repeat,
             tags: t.tags,
             link: t.link.map(|l| IssueLink {
+                says: l.says(t.completed_at.is_some()).to_owned(),
                 name: format!("{}#{}", l.repo, l.number),
                 url: l.url,
             }),

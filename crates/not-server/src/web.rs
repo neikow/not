@@ -917,16 +917,12 @@ fn task_rows(
     out
 }
 
-/// In place of the check of a task that follows a GitHub issue: opens what it follows, and Unlink.
+/// In place of the check of a task that follows GitHub: opens what it follows, and Unlink.
 fn linked_check(task: &Task, link: &not_core::TaskLink, back: &str, access: Access) -> String {
     let done = task.completed_at.is_some();
     let on = if done { " on" } else { " gh" };
     let icon = if done { String::new() } else { icon("github") };
-    let says = if done {
-        "Closed on GitHub"
-    } else {
-        "Closes on GitHub"
-    };
+    let says = link.says(done);
     // Guests see that they can't tick it, but not where it leads: the repository may be private.
     if access != Access::Owner {
         return format!(r#"<span class="check{on}" role="img" aria-label="{says}">{icon}</span>"#);
@@ -938,7 +934,7 @@ fn linked_check(task: &Task, link: &not_core::TaskLink, back: &str, access: Acce
     )
 }
 
-/// "Closes on GitHub", the issue, and Unlink; `form` when it's inside another form.
+/// "Closes on GitHub", the way there, and Unlink; `form` when it's inside another form.
 fn link_panel(task: &Task, link: &not_core::TaskLink, back: &str, form: &str) -> String {
     let button = format!(r#"<button class="quiet"{form}>Unlink</button>"#);
     let unlink = if form.is_empty() {
@@ -952,11 +948,7 @@ fn link_panel(task: &Task, link: &not_core::TaskLink, back: &str, form: &str) ->
     };
     format!(
         r#"<span>{}</span> {} {unlink}"#,
-        if task.completed_at.is_some() {
-            "Closed on GitHub"
-        } else {
-            "Closes on GitHub"
-        },
+        link.says(task.completed_at.is_some()),
         note::anchor(&link.url, &esc(&format!("{}#{}", link.repo, link.number))),
     )
 }
