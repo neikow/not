@@ -171,7 +171,12 @@ private fun TaskHit(task: TaskItem, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (done) R.drawable.ic_check else R.drawable.ic_task_alt, null, tint = if (done) colors.inkFaint else colors.inkMuted, size = 20.dp)
+        val icon = when {
+            done -> R.drawable.ic_check
+            task.link != null -> R.drawable.ic_github
+            else -> R.drawable.ic_task_alt
+        }
+        Icon(icon, null, tint = if (done) colors.inkFaint else colors.inkMuted, size = 20.dp)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(
                 task.title,

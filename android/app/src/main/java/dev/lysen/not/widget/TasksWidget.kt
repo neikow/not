@@ -87,7 +87,7 @@ class CompleteTask : ActionCallback {
         try {
             (context.applicationContext as NotApp).store.setCompleted(id, !reopen, dev.lysen.not.today())
         } catch (_: NotException) {
-            return // deleted on another device in the meantime
+            return // deleted, or linked to an issue, in the meantime
         }
         SyncWorker.pushSoon(context)
         WidgetKind.updateAll(context)
@@ -153,10 +153,11 @@ private fun TaskRow(row: OutlineRow, open: Action, meta: String? = null) {
         GlanceModifier.fillMaxWidth().padding(start = (row.depth.toInt() * 22).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WidgetCheck(
+        val size = if (sub) 18.dp else 22.dp
+        if (row.task.link != null) WidgetLinkedCheck(row.task, size) else WidgetCheck(
             checked = done,
             onClick = actionRunCallback<CompleteTask>(actionParametersOf(TASK_ID to row.task.id, TASK_DONE to done)),
-            size = if (sub) 18.dp else 22.dp,
+            size = size,
             label = if (done) "Reopen ${row.task.title}" else "Complete ${row.task.title}",
         )
         Spacer(GlanceModifier.width(6.dp))

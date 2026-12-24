@@ -9,8 +9,10 @@ import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
@@ -32,7 +34,10 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import dev.lysen.not.MainActivity
 import dev.lysen.not.R
+import dev.lysen.not.core.TaskItem
+import dev.lysen.not.linkSays
 import dev.lysen.not.ui.DarkColors
 import dev.lysen.not.ui.LightColors
 import dev.lysen.not.ui.NotColors
@@ -191,6 +196,22 @@ fun WidgetCheck(checked: Boolean, onClick: Action, size: Dp = 22.dp, box: Boolea
                 modifier = GlanceModifier.size(size * 0.7f),
             )
         }
+    }
+}
+
+/** GitHub's mark in place of the check, on a task that follows an issue: tapping opens the task in the app. */
+@Composable
+fun WidgetLinkedCheck(task: TaskItem, size: Dp = 22.dp) {
+    val open = actionStartActivity(MainActivity.openTask(LocalContext.current, task.id))
+    val done = task.completedAt != null
+    if (done) return WidgetCheck(true, open, size, label = "${linkSays(true)}: ${task.title}")
+    Box(GlanceModifier.size(36.dp).clickable(open), contentAlignment = Alignment.Center) {
+        Image(
+            ImageProvider(R.drawable.ic_github),
+            contentDescription = "${linkSays(false)}: ${task.title}",
+            colorFilter = ColorFilter.tint(WidgetColors.inkMuted),
+            modifier = GlanceModifier.size(size),
+        )
     }
 }
 

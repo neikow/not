@@ -36,7 +36,6 @@ import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.EmptyState
 import dev.lysen.not.ui.Not
-import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.Sheet
 import dev.lysen.not.ui.Text
 import java.time.Instant
@@ -57,6 +56,7 @@ private data class Choice(val skipped: Boolean, val changed: Boolean)
  */
 @Composable
 fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
+    val app = LocalContext.current.applicationContext as NotApp
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Taken once, so tasks sorted away don't shift what's next.
     val queue = remember { viewModel.viewTasks(INBOX_ID) }
@@ -100,9 +100,11 @@ fun InboxFlow(viewModel: TasksViewModel, onDismiss: () -> Unit) {
                 val shown = at.coerceAtMost(queue.lastIndex)
                 InboxProgress(shown, queue.size)
                 AnimatedContent(shown, label = "inbox task") { index ->
-                    val task = queue[index]
+                    val version by app.changes.collectAsStateWithLifecycle()
+                    // Unlinking it here changes its check.
+                    val task = remember(version, index) { viewModel.taskById(queue[index].id) ?: queue[index] }
                     // A task on its way out is no longer the one to act on.
-                    InboxTask(task, onDone = { if (index == at) choose { viewModel.toggle(task) } })
+                    InboxTask(task, viewModel, onDone = { if (index == at) choose { viewModel.toggle(task) } })
                 }
                 val task = queue[shown]
                 ButtonPair(
@@ -146,7 +148,7 @@ private fun InboxProgress(at: Int, count: Int) {
 
 /** The task to sort, with its check as in the lists. */
 @Composable
-private fun InboxTask(task: TaskItem, onDone: () -> Unit) {
+private fun InboxTask(task: TaskItem, viewModel: TasksViewModel, onDone: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -155,7 +157,7 @@ private fun InboxTask(task: TaskItem, onDone: () -> Unit) {
             .padding(start = 6.dp, end = 18.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoundCheck(false, onDone, ring = Not.colors.priority(task.priority), contentDescription = checkLabel(task))
+        TaskCheck(task, viewModel, ring = Not.colors.priority(task.priority), onToggle = onDone)
         Column(Modifier.weight(1f).padding(start = 6.dp)) {
             Text(task.title, style = Not.type.title)
             TaskMeta(task, done = false)
@@ -228,7 +230,7 @@ fun LogbookSheet(viewModel: TasksViewModel, onDismiss: () -> Unit) {
                 }
                 tasks.forEach { task ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RoundCheck(true, { viewModel.restore(task) }, size = 20.dp, contentDescription = task.title)
+                        TaskCheck(task, viewModel, size = 20.dp, label = task.title, onToggle = { viewModel.restore(task) })
                         Column(Modifier.weight(1f).padding(start = 4.dp)) {
                             Text(task.title, style = Not.type.body, color = Not.colors.inkMuted, textDecoration = TextDecoration.LineThrough, maxLines = 1)
                             if (task.tags.isNotEmpty()) Text(task.tags.joinToString(" ") { "#$it" }, style = Not.type.caption, color = Not.colors.inkFaint)

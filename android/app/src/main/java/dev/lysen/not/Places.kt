@@ -138,17 +138,20 @@ class Places(private val app: NotApp) {
                 .setContentIntent(
                     app.reminders.openTask(taskId),
                 )
-                .addAction(
-                    0, "Done",
-                    PendingIntent.getBroadcast(
-                        app, 0,
-                        Intent(app, ReminderReceiver::class.java)
-                            .setAction(Reminders.ACTION_DONE)
-                            .setData(android.net.Uri.parse("not://place-done/$taskId"))
-                            .putExtra(Reminders.EXTRA_ID, taskId),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ),
-                )
+                .apply {
+                    // GitHub completes a linked one.
+                    if (task.link == null) addAction(
+                        0, "Done",
+                        PendingIntent.getBroadcast(
+                            app, 0,
+                            Intent(app, ReminderReceiver::class.java)
+                                .setAction(Reminders.ACTION_DONE)
+                                .setData(android.net.Uri.parse("not://place-done/$taskId"))
+                                .putExtra(Reminders.EXTRA_ID, taskId),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        ),
+                    )
+                }
                 .build(),
         )
     }
