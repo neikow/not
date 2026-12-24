@@ -133,7 +133,7 @@ pub struct Task {
     pub repeat: Option<String>,
     /// Its own tags, sorted (subtasks also count their ancestors' in views).
     pub tags: Vec<String>,
-    /// The GitHub issue it follows, which decides its title and whether it's done.
+    /// The GitHub issue or review it follows, which decides its title and whether it's done.
     pub link: Option<TaskLink>,
 }
 
@@ -842,8 +842,13 @@ impl Store {
     }
 
     /// Imports Loro bytes from outside sync (a backup), persisting and projecting them, and keeps
-    /// the `images` (id and bytes, checked) that came along. If Loro refuses, neither stays.
-    pub(crate) fn import_local(&self, bytes: &[u8], images: &[(&str, &[u8])]) -> Result<()> {
+    /// the `images` (id and bytes, checked) that came along. If Loro refuses, or an image can't be
+    /// read, neither stays.
+    pub(crate) fn import_local(
+        &self,
+        bytes: &[u8],
+        images: impl Iterator<Item = Result<(String, Vec<u8>)>>,
+    ) -> Result<()> {
         let (result, changed) = {
             let mut inner = self.lock();
             let tx = inner.db.transaction()?;
@@ -903,10 +908,19 @@ impl Store {
     /// Open tasks with a start date and a time, soonest first, for reminders. Those under a
     /// completed task, at any depth, are left out.
     pub fn timed_tasks(&self) -> Result<Vec<Task>> {
+        self.open_tasks("t.start IS NOT NULL AND t.time IS NOT NULL")
+    }
+
+    /// Open tasks with a start date or a deadline, as [`Store::timed_tasks`].
+    pub(crate) fn dated_tasks(&self) -> Result<Vec<Task>> {
+        self.open_tasks("(t.start IS NOT NULL OR t.deadline IS NOT NULL)")
+    }
+
+    fn open_tasks(&self, which: &str) -> Result<Vec<Task>> {
         let inner = self.lock();
         let mut stmt = inner.db.prepare_cached(&format!(
             "SELECT {TASK_COLUMNS} FROM task t
-             WHERE t.completed_at IS NULL AND t.start IS NOT NULL AND t.time IS NOT NULL
+             WHERE t.completed_at IS NULL AND {which}
                AND NOT EXISTS (
                    WITH RECURSIVE above (parent_id, completed_at) AS (
                        SELECT p.parent_id, p.completed_at FROM task p WHERE p.id = t.parent_id

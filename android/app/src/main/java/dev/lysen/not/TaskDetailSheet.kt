@@ -53,7 +53,7 @@ import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 /** What a dialog over the sheet is changing. */
-private enum class Editing { When, Deadline, Tags, Parent, Place }
+private enum class Editing { When, Deadline, Tags, Parent, Place, Issue }
 
 /**
  * Everything about one task: its two dates up front, what else is set as chips, the rest behind
@@ -250,6 +250,11 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                         onNote = if (notes.isEmpty()) ::writeNote else null,
                         onPlace = if (place == null) ({ editing = Editing.Place }) else null,
                         onParent = if (parent == null) ({ editing = Editing.Parent }) else null,
+                        onIssue = if (state.syncInfo != null && canBecomeIssue(task)) ({
+                            // What was just typed is part of it.
+                            saveAll()
+                            editing = Editing.Issue
+                        }) else null,
                     )
                 }
             }
@@ -268,6 +273,7 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
             done()
             viewModel.nest(task, it.id, null, say = true)
         }, onDismiss = done)
+        Editing.Issue -> IssueDialog(task.id, viewModel, onDismiss = done)
         null -> {}
     }
 }
@@ -387,10 +393,11 @@ private fun MoreButton(
     onNote: (() -> Unit)?,
     onPlace: (() -> Unit)?,
     onParent: (() -> Unit)?,
+    onIssue: (() -> Unit)?,
 ) {
     var open by remember { mutableStateOf(false) }
     var priorities by remember { mutableStateOf(false) }
-    if (onNote == null && onPlace == null && onParent == null && task.priority > 0u) return
+    if (onNote == null && onPlace == null && onParent == null && onIssue == null && task.priority > 0u) return
     fun then(action: () -> Unit) = {
         open = false
         action()
@@ -408,6 +415,7 @@ private fun MoreButton(
                 if (task.priority == 0u.toUByte()) MenuItem("Priority", { priorities = true }, icon = R.drawable.ic_flag)
                 if (onPlace != null) MenuItem("Place", then(onPlace), icon = R.drawable.ic_place)
                 if (onParent != null) MenuItem("Make subtask", then(onParent), icon = R.drawable.ic_indent)
+                if (onIssue != null) MenuItem("Create GitHub issue", then(onIssue), icon = R.drawable.ic_github)
             }
         }
     }
@@ -447,7 +455,7 @@ internal fun ScheduleDialog(task: TaskItem, viewModel: TasksViewModel, save: (()
         timed = true,
         says = { day, time, typed ->
             when {
-                task.link != null && typed?.repeat != null -> "Follows a GitHub issue: it can't repeat"
+                task.link != null && typed?.repeat != null -> "Follows GitHub: it can't repeat"
                 typed?.someday == true || (typed == null && day == null && task.someday) -> "Someday"
                 day == null -> typed?.deadline?.let { "Due " + (scheduleLabel(it, null, null) ?: it) } ?: "No date"
                 else -> scheduleLabel(day.toString(), time, if (typed != null) typed.repeat else task.repeat).orEmpty()

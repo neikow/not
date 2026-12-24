@@ -168,6 +168,20 @@ pub fn images(text: &str) -> Vec<ImageRef> {
     out
 }
 
+/// The lines of a text but its images.
+pub(crate) fn without_images(text: &str) -> Vec<&str> {
+    let mut in_fence = false;
+    let mut kept = Vec::new();
+    for line in text.split('\n') {
+        let trimmed = line.trim();
+        in_fence ^= trimmed.starts_with("```");
+        if in_fence || image_line(trimmed).is_none() {
+            kept.push(line);
+        }
+    }
+    kept
+}
+
 /// What a task block line (`![](not-tasks:…)`) shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskSource {

@@ -1,4 +1,5 @@
-//! Tasks linked to a GitHub issue (ADR 0039). GitHub owns the issue: a linked task's title and whether
+//! Tasks linked to a GitHub issue (ADR 0039) or a review asked of the user (ADR 0042), which here is an
+//! issue too: GitHub numbers both together. GitHub owns the issue: a linked task's title and whether
 //! it's done come from there, written by the server ([`Store::follow_github`]); the rest of the task is the
 //! user's. The commands of [`crate::store`] refuse to complete, reopen, rename or repeat one.
 //!
@@ -34,6 +35,23 @@ pub struct TaskLink {
     pub url: String,
 }
 
+impl TaskLink {
+    /// Whether it follows a pull request to review, not an issue.
+    pub fn is_review(&self) -> bool {
+        self.url.ends_with(&format!("/pull/{}", self.number))
+    }
+
+    /// Who completes the task, or did; in place of its check.
+    pub fn says(&self, done: bool) -> &'static str {
+        match (self.is_review(), done) {
+            (false, false) => "Closes on GitHub",
+            (false, true) => "Closed on GitHub",
+            (true, false) => "Done when you review on GitHub",
+            (true, true) => "Done on GitHub",
+        }
+    }
+}
+
 /// An issue as GitHub has it now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubIssue {
@@ -52,6 +70,7 @@ pub enum IssueState {
     Wanted,
     /// Open, but not (or no longer) theirs to do.
     Unwanted,
+    /// Also a review that is no longer waited for.
     Closed,
 }
 
@@ -59,6 +78,8 @@ pub enum IssueState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubLink {
     pub repo_id: i64,
+    /// `owner/name`, as last seen.
+    pub repo: String,
     pub number: u64,
     /// Whether the task is done, so its issue was closed when last seen.
     pub done: bool,
@@ -66,13 +87,17 @@ pub struct GithubLink {
 
 impl GithubIssue {
     fn key(&self) -> String {
-        format!("github:{}/{}", self.repo_id, self.number)
+        key_of(self.repo_id, self.number)
     }
 
     fn one_line_title(&self) -> String {
         clean_title(&self.title.split_whitespace().collect::<Vec<_>>().join(" "))
             .unwrap_or_else(|_| format!("{}#{}", self.repo, self.number))
     }
+}
+
+fn key_of(repo_id: i64, number: u64) -> String {
+    format!("github:{repo_id}/{number}")
 }
 
 fn parse_key(key: &str) -> Option<(i64, u64)> {
@@ -182,6 +207,44 @@ impl Store {
         })
     }
 
+    /// Whether an issue can be opened from a task: one that is open, doesn't repeat and follows none.
+    pub fn can_link(&self, id: &str) -> Result<()> {
+        let task = self.task_by_id(id)?;
+        if task.link.is_some() {
+            return Err(Error::Linked);
+        }
+        let why = if task.completed_at.is_some() {
+            "a task that is done can't become an issue"
+        } else if task.repeat.is_some() {
+            "a task that repeats can't become an issue, as issues don't"
+        } else {
+            return Ok(());
+        };
+        Err(Error::Invalid(why.into()))
+    }
+
+    /// Whether this issue has, or had, a task.
+    pub fn knows_issue(&self, repo_id: i64, number: u64) -> bool {
+        self.links.get(&key_of(repo_id, number)).is_some()
+    }
+
+    /// Makes a task follow the issue opened from it. Not `mine` when GitHub didn't assign it to the
+    /// owner: then it stays although it isn't theirs, as one taken out of the trash does. For the server.
+    pub fn link_issue(&self, id: &str, issue: &GithubIssue, mine: bool) -> Result<()> {
+        let node = self.node(id, &[projection::KIND_TASK])?;
+        let meta = self.tasks.get_meta(node)?;
+        refuse_linked(&meta)?;
+        self.transact_with_origin(ORIGIN, || {
+            meta.insert(LINK, issue.key())?;
+            self.links.insert(&issue.key(), Seen::Kept(node).write())?;
+            self.follow(issue)?;
+            if !mine {
+                self.links.insert(&issue.key(), Seen::Away(node).write())?;
+            }
+            Ok(())
+        })
+    }
+
     /// Live linked tasks.
     pub fn github_links(&self) -> Vec<GithubLink> {
         self.seen()
@@ -191,6 +254,7 @@ impl Store {
                 let (repo_id, number) = parse_key(&key)?;
                 Some(GithubLink {
                     repo_id,
+                    repo: meta_str(&meta, LINK_REPO).unwrap_or_default(),
                     number,
                     done: meta.get(COMPLETED_AT).is_some(),
                 })

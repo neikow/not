@@ -242,6 +242,7 @@ private struct Sidebar: View {
         .sheet(isPresented: $model.arrangingLists) { ArrangeListsSheet(model: model) }
         .sheet(isPresented: $model.showsLogbook) { LogbookSheet(model: model) }
         .sheet(isPresented: $model.processingInbox) { ProcessInboxSheet(model: model) }
+        .sheet(item: $model.issueFrom) { task in IssueSheet(model: model, task: task) }
     }
 }
 
@@ -633,6 +634,9 @@ private struct TaskListView: View {
                 Button("Move to Today") { model.moveToToday([id]) }
                 if let task = (model.outline.open + model.outline.completed).first(where: { $0.task.id == id })?.task, !task.someday {
                     Button("Move to Someday") { model.setSomeday(task) }
+                }
+                if let task = model.tasks([id]).first, model.canBecomeIssue(task) {
+                    Button("Create GitHub Issue…") { model.issueFrom = task }
                 }
                 Divider()
                 Button("Delete", role: .destructive) { model.delete(id: id) }
@@ -1088,6 +1092,14 @@ private struct TaskDetail: View {
             }
 
             Section {
+                if model.canBecomeIssue(task) {
+                    Button("Create GitHub Issue…") {
+                        // What was just typed is part of it.
+                        if title != task.title { model.rename(task.id, to: title) }
+                        if notes != task.notes { model.setNotes(task.id, notes) }
+                        model.issueFrom = task
+                    }
+                }
                 Button("Delete Task", role: .destructive) { model.delete(id: task.id) }
             }
         }
@@ -1259,6 +1271,7 @@ extension TaskSort {
 }
 
 extension TaskView: @retroactive Identifiable {}
+extension TaskItem: @retroactive Identifiable {}
 
 /// The tag a view is about when it names just one (`#work`, or a smart list `#work !1`).
 func soleTag(_ viewID: String) -> String? {

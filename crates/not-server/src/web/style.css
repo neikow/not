@@ -251,6 +251,11 @@ main.narrow{max-width:440px;padding-top:min(16vh,140px)}
 .stack input[name=code]{font-size:1.25rem;letter-spacing:.08em;text-transform:uppercase}
 .stack input[name=code]::placeholder{opacity:.55}
 .stack button{min-height:50px;margin-top:6px}
+.stack textarea{font:inherit;font-size:1rem;color:var(--ink);width:100%;min-height:120px;padding:14px 16px;border:0;border-radius:14px;resize:vertical;field-sizing:content;background:var(--well);box-shadow:inset 1.5px 1.5px 2.5px var(--well-light),inset -1.5px -1.5px 2.5px var(--well-dark)}
+.stack fieldset{display:flex;flex-wrap:wrap;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.stack legend{padding:0 0 6px;color:var(--muted);font-weight:500;font-size:.9375rem}
+.stack .chip{display:inline-flex;color:var(--ink)}.stack .chip:has(:checked){color:var(--on-accent)}
+.stack .chip input{width:1px;height:1px;padding:0}
 
 /* One line a task where there's room: what it says about itself goes to the right. */
 @media (min-width:861px){

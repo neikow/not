@@ -172,7 +172,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "complete_tasks",
         title: "Complete tasks",
-        description: "Ticks tasks off, or reopens them. A repeating task moves on to its next date instead of staying done. One with a github link can't be: it follows its issue.",
+        description: "Ticks tasks off, or reopens them. A repeating task moves on to its next date instead of staying done. One with a github link can't be: it follows its issue or review there.",
         effect: Effect::Change(false),
         input: || {
             (

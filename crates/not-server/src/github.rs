@@ -18,7 +18,7 @@ use axum::routing::post;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use futures_util::FutureExt;
-use not_core::{GithubIssue, IssueState};
+use not_core::{GithubIssue, GithubLink, IssueState};
 use reqwest::Method;
 use ring::hmac;
 use rusqlite::{OptionalExtension, params};
@@ -30,11 +30,18 @@ use tokio::time::Instant;
 
 use crate::{AppState, DeviceId, now_millis, random_token};
 
+pub(crate) mod create;
+
 /// Webhooks bring changes within seconds; this catches those that never arrived, as GitHub doesn't
 /// send a failed delivery again.
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 /// One action on GitHub often sends several events.
 const SETTLE: Duration = Duration::from_secs(2);
+/// After a webhook's check, once more: the search that finds reviews may not know of a new one at once.
+const CHECK_AGAIN: Duration = Duration::from_secs(60);
+/// Reviews asked of the owner by name, not through a team, as `%40me` is whoever the token is for.
+const REVIEWS: &str =
+    "/search/issues?q=is%3Apull-request+is%3Aopen+draft%3Afalse+user-review-requested%3A%40me";
 /// How long signing in to GitHub may take.
 const SIGN_IN_TTL_MS: i64 = 10 * 60_000;
 /// An access token this close to its end is renewed first.
@@ -112,6 +119,8 @@ pub(crate) struct Github {
     last_check: Mutex<Option<LastCheck>>,
     /// As of the last check, to put right what an app that doesn't know about links changes.
     issues: Mutex<Vec<GithubIssue>>,
+    /// Only used by who holds the turn.
+    public: tokio::sync::Mutex<Public>,
 }
 
 /// A browser sent to GitHub to sign in, by the `state` it has to come back with.
@@ -222,7 +231,7 @@ struct Repositories {
     repositories: Vec<Repository>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Repository {
     id: i64,
     full_name: String,
@@ -233,6 +242,7 @@ struct Repository {
 struct Issue {
     number: u64,
     title: String,
+    body: Option<String>,
     state: String,
     html_url: String,
     #[serde(default)]
@@ -243,6 +253,47 @@ struct Issue {
     pull_request: Option<serde::de::IgnoredAny>,
     /// Only when listed across repositories.
     repository: Option<Repository>,
+}
+
+/// An issue or pull request a search found.
+#[derive(Deserialize)]
+struct Hit {
+    number: u64,
+    /// `…/repos/owner/name`: a search doesn't say more about the repository.
+    repository_url: String,
+    #[serde(default)]
+    updated_at: String,
+}
+
+impl Hit {
+    /// Its repository, as `owner/name`.
+    fn repo(&self) -> &str {
+        self.repository_url
+            .split_once("/repos/")
+            .map_or("", |(_, name)| name)
+    }
+}
+
+#[derive(Deserialize)]
+struct Hits {
+    items: Vec<Hit>,
+}
+
+#[derive(Deserialize)]
+struct Pull {
+    #[serde(flatten)]
+    issue: Issue,
+    #[serde(default)]
+    draft: bool,
+    /// Those asked by name who haven't reviewed since.
+    #[serde(default)]
+    requested_reviewers: Vec<User>,
+}
+
+impl Pull {
+    fn waits_for(&self, me: i64) -> bool {
+        self.issue.state == "open" && !self.draft && self.requested_reviewers.iter().any(|r| r.id == me)
+    }
 }
 
 impl Issue {
@@ -256,6 +307,18 @@ impl Issue {
             state,
         }
     }
+}
+
+/// What was read in public repositories without the app. That is done without signing in, as the app's
+/// token isn't for them, and GitHub then answers 60 times an hour: nothing is read twice unless it changed.
+#[derive(Default)]
+struct Public {
+    /// By the name asked for; `None`: private or gone.
+    repos: HashMap<String, Option<Repository>>,
+    /// By repository and number, with the `updated_at` the search had for it.
+    read: HashMap<(String, u64), (String, Option<GithubIssue>)>,
+    /// As of the last look.
+    issues: Vec<GithubIssue>,
 }
 
 /// What a check reads.
@@ -281,6 +344,7 @@ impl Github {
             sign_ins: Mutex::default(),
             last_check: Mutex::default(),
             issues: Mutex::default(),
+            public: tokio::sync::Mutex::default(),
         }
     }
 
@@ -357,8 +421,12 @@ impl Github {
         }
     }
 
-    async fn get<T: DeserializeOwned>(&self, token: &str, path: &str) -> Result<T> {
-        let answer = self.request(Method::GET, path).bearer_auth(token).send().await?;
+    async fn get<T: DeserializeOwned>(&self, token: impl Into<Option<&str>>, path: &str) -> Result<T> {
+        let mut request = self.request(Method::GET, path);
+        if let Some(token) = token.into() {
+            request = request.bearer_auth(token);
+        }
+        let answer = request.send().await?;
         match answer.status() {
             StatusCode::UNAUTHORIZED => Err(GithubError::SignedOut),
             s if s.is_success() => Ok(answer.json().await?),
@@ -376,10 +444,11 @@ impl Github {
     /// Every page of a list.
     async fn list<T: DeserializeOwned, R>(
         &self,
-        token: &str,
+        token: impl Into<Option<&str>>,
         path: &str,
         rows: impl Fn(T) -> Vec<R>,
     ) -> Result<Vec<R>> {
+        let token = token.into();
         let join = if path.contains('?') { '&' } else { '?' };
         let mut all = Vec::new();
         for page in 1..=MAX_PAGES {
@@ -409,14 +478,61 @@ impl Github {
         Ok(repos)
     }
 
+    /// An issue or pull request as it is now; `None` when it's gone. It's wanted when it's for `me`, an
+    /// issue also when `picked`.
+    async fn look(
+        &self,
+        token: Option<&str>,
+        repo: &Repository,
+        number: u64,
+        me: i64,
+        picked: bool,
+    ) -> Result<Option<GithubIssue>> {
+        let path = format!("/repos/{}/issues/{number}", repo.full_name);
+        let issue: Option<Issue> = gone_is_none(self.get(token, &path).await)?;
+        let Some(issue) = issue else {
+            return Ok(None);
+        };
+        if issue.pull_request.is_some() {
+            // Reviewed, withdrawn, merged, closed or a draft again: nothing is left to do.
+            let state = |pull: &Pull| match pull.waits_for(me) {
+                true => IssueState::Wanted,
+                false => IssueState::Closed,
+            };
+            let pull = self.pull(token, repo, number).await?;
+            return Ok(pull.map(|p| {
+                let state = state(&p);
+                p.issue.into_core(repo, state)
+            }));
+        }
+        let mine = picked || issue.assignees.iter().any(|a| a.id == me);
+        let state = match (issue.state.as_str(), mine) {
+            ("closed", _) => IssueState::Closed,
+            (_, true) => IssueState::Wanted,
+            (_, false) => IssueState::Unwanted,
+        };
+        // A transferred issue answers with its new number: it's still the one the task follows.
+        Ok(Some(GithubIssue {
+            number,
+            ..issue.into_core(repo, state)
+        }))
+    }
+
+    /// `None` when it's gone.
+    async fn pull(&self, token: Option<&str>, repo: &Repository, number: u64) -> Result<Option<Pull>> {
+        let path = format!("/repos/{}/pulls/{number}", repo.full_name);
+        gone_is_none(self.get(token, &path).await)
+    }
+
     /// The repositories, and the issues that are or were tasks: open ones assigned to `me`, all open
-    /// ones where `picked`, and whatever became of `linked` ones that are neither.
+    /// ones where `picked`, pull requests waiting for a review by `me`, and whatever became of `linked`
+    /// ones that are none of these.
     async fn read(
         &self,
         token: &str,
         me: i64,
         picked: &HashSet<i64>,
-        linked: &[(i64, u64)],
+        linked: &[GithubLink],
     ) -> Result<Found> {
         let repos = self.repos(token).await?;
         let by_id: HashMap<i64, &Repository> = repos.iter().map(|r| (r.id, r)).collect();
@@ -438,6 +554,17 @@ impl Github {
             open.extend(found.into_iter().map(|issue| (repo, issue)));
         }
         open.retain(|(_, issue)| issue.pull_request.is_none());
+        for hit in self.list(token, REVIEWS, |h: Hits| h.items).await? {
+            let Some(repo) = repos.iter().find(|r| r.full_name == hit.repo()) else {
+                continue;
+            };
+            // The search may be behind; the pull request itself isn't.
+            if let Some(pull) = self.pull(Some(token), repo, hit.number).await?
+                && pull.waits_for(me)
+            {
+                open.push((repo, pull.issue));
+            }
+        }
         open.sort_by(|(_, a), (_, b)| b.created_at.cmp(&a.created_at));
         let mut seen = HashSet::new();
         open.retain(|(repo, issue)| seen.insert((repo.id, issue.number)));
@@ -446,28 +573,83 @@ impl Github {
             .map(|(repo, issue)| issue.into_core(repo, IssueState::Wanted))
             .collect();
 
-        for (repo_id, number) in linked.iter().filter(|key| !seen.contains(key)) {
-            // Nothing is known about an issue where the app no longer is: its task stays as it was.
+        for GithubLink { repo_id, number, .. } in linked {
+            if seen.contains(&(*repo_id, *number)) {
+                continue;
+            }
+            // Where the app isn't, `read_public` looks.
             let Some(repo) = by_id.get(repo_id) else {
                 continue;
             };
-            let path = format!("/repos/{}/issues/{number}", repo.full_name);
-            let Some(issue) = gone_is_none(self.get::<Issue>(token, &path).await)? else {
-                continue;
-            };
-            let mine = picked.contains(repo_id) || issue.assignees.iter().any(|a| a.id == me);
-            let state = match (issue.state.as_str(), mine) {
-                ("closed", _) => IssueState::Closed,
-                (_, true) => IssueState::Wanted,
-                (_, false) => IssueState::Unwanted,
-            };
-            // A transferred issue answers with its new number: it's still the one the task follows.
-            issues.push(GithubIssue {
-                number: *number,
-                ..issue.into_core(repo, state)
-            });
+            issues.extend(
+                self.look(Some(token), repo, *number, me, picked.contains(repo_id))
+                    .await?,
+            );
         }
         Ok(Found { repos, issues })
+    }
+
+    async fn public_repo(&self, public: &mut Public, name: &str) -> Result<Option<Repository>> {
+        if let Some(known) = public.repos.get(name) {
+            return Ok(known.clone());
+        }
+        let repo: Option<Repository> = gone_is_none(self.get(None, &format!("/repos/{name}")).await)?;
+        public.repos.insert(name.to_owned(), repo.clone());
+        Ok(repo)
+    }
+
+    /// The issues assigned to the owner and reviews asked of them in public repositories without the
+    /// app, and whatever became of `linked` ones there. When GitHub stops answering, what was read
+    /// is kept for the next time.
+    async fn read_public(
+        &self,
+        public: &mut Public,
+        (me, login): (i64, &str),
+        installed: &[Repository],
+        linked: &[GithubLink],
+    ) -> Result<()> {
+        let has_app = |id: i64| installed.iter().any(|r| r.id == id);
+        let mut hits = Vec::new();
+        for query in [
+            format!("is%3Aissue+is%3Aopen+assignee%3A{login}"),
+            format!("is%3Apull-request+is%3Aopen+draft%3Afalse+user-review-requested%3A{login}"),
+        ] {
+            let path = format!("/search/issues?q={query}&sort=created&order=desc");
+            hits.extend(self.list(None, &path, |h: Hits| h.items).await?);
+        }
+        hits.retain(|hit| !installed.iter().any(|r| r.full_name == hit.repo()));
+
+        let mut issues = Vec::new();
+        for hit in hits {
+            let key = (hit.repo().to_owned(), hit.number);
+            let known = public.read.get(&key).filter(|(at, _)| *at == hit.updated_at);
+            let issue = match known {
+                Some((_, issue)) => issue.clone(),
+                None => {
+                    let Some(repo) = self.public_repo(public, hit.repo()).await? else {
+                        continue;
+                    };
+                    // The search may be behind; the issue itself isn't.
+                    let issue = self.look(None, &repo, hit.number, me, false).await?;
+                    public.read.insert(key, (hit.updated_at, issue.clone()));
+                    issue
+                }
+            };
+            issues.extend(issue.filter(|i| !has_app(i.repo_id)));
+        }
+        for link in linked {
+            let found = |i: &GithubIssue| (i.repo_id, i.number) == (link.repo_id, link.number);
+            if has_app(link.repo_id) || link.repo.is_empty() || issues.iter().any(found) {
+                continue;
+            }
+            // Nothing is known about an issue that can't be read: its task stays as it was.
+            let repo = self.public_repo(public, &link.repo).await?;
+            if let Some(repo) = repo.filter(|r| r.id == link.repo_id) {
+                issues.extend(self.look(None, &repo, link.number, me, false).await?);
+            }
+        }
+        public.issues = issues;
+        Ok(())
     }
 }
 
@@ -495,9 +677,17 @@ impl AppState {
             return;
         };
         let mut pokes = self.pokes.subscribe();
+        let mut again = false;
+        let mut public_at = Instant::now();
         loop {
-            self.check_github().await;
-            let next = Instant::now() + CHECK_EVERY;
+            // Webhooks don't tell of public repositories without the app, and those allow few requests.
+            let public = Instant::now() >= public_at;
+            if public {
+                public_at = Instant::now() + CHECK_EVERY;
+            }
+            self.check(public).await;
+            let next = Instant::now() + if again { CHECK_AGAIN } else { CHECK_EVERY };
+            again = false;
             loop {
                 tokio::select! {
                     () = tokio::time::sleep_until(next) => break,
@@ -505,6 +695,7 @@ impl AppState {
                         tokio::time::sleep(SETTLE).await;
                         // The check about to run covers what came in meanwhile.
                         let _ = github.wake.notified().now_or_never();
+                        again = true;
                         break;
                     }
                     // Missed ones don't matter: it looks at all of them.
@@ -553,9 +744,14 @@ impl AppState {
 
     /// Reads from GitHub what may have changed. Does nothing while nobody is signed in to it.
     pub async fn check_github(&self) {
+        self.check(true).await;
+    }
+
+    /// Also in public repositories without the app when `public`.
+    async fn check(&self, public: bool) {
         let Some(github) = &self.github else { return };
         let _turn = github.turn.lock().await;
-        let error = match self.read_github(github).await {
+        let error = match self.read_github(github, public).await {
             Ok(()) => None,
             Err(GithubError::SignedOut) => return,
             Err(e) => {
@@ -569,22 +765,23 @@ impl AppState {
         });
     }
 
-    async fn read_github(&self, github: &Github) -> Result<()> {
+    async fn read_github(&self, github: &Github, public: bool) -> Result<()> {
         let token = self.github_token(github, false).await?;
-        let me: i64 = {
+        let (me, login): (i64, String) = {
             let db = self.db.lock().unwrap();
-            db.query_row("SELECT user_id FROM github_account", [], |r| r.get(0))?
+            db.query_row("SELECT user_id, login FROM github_account", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
         };
         let picked = self.github_repos()?.into_iter().filter(|r| r.all_issues);
         let picked: HashSet<i64> = picked.map(|r| r.id).collect();
         // Done ones aren't asked about: reopened, they are among the open ones again.
-        let linked: Vec<(i64, u64)> = self
+        let linked: Vec<GithubLink> = self
             .replica(true)
             .map(|store| store.github_links())
             .unwrap_or_default()
             .into_iter()
             .filter(|link| !link.done)
-            .map(|link| (link.repo_id, link.number))
             .collect();
         let found = match github.read(&token, me, &picked, &linked).await {
             // Refused before its time: GitHub may have ended it. The refresh token tells.
@@ -601,7 +798,26 @@ impl AppState {
             found => found?,
         };
         self.save_github_repos(&found.repos)?;
-        *github.issues.lock().unwrap() = found.issues;
+        if !self.sent_issues()?.is_empty() {
+            // Renewed meanwhile, maybe.
+            let token = self.github_token(github, false).await?;
+            self.settle_sent(github, &token, (me, &login), &found.repos)
+                .await?;
+        }
+        let mut outside = github.public.lock().await;
+        if public
+            && let Err(e) = github
+                .read_public(&mut outside, (me, &login), &found.repos, &linked)
+                .await
+        {
+            // The rest is right without it.
+            tracing::warn!(error = %e, "couldn't check public repositories without the GitHub app");
+        }
+        let with_app = |id| found.repos.iter().any(|r| r.id == id);
+        let mut issues = found.issues;
+        issues.extend(outside.issues.iter().filter(|i| !with_app(i.repo_id)).cloned());
+        drop(outside);
+        *github.issues.lock().unwrap() = issues;
         self.follow_issues(github);
         Ok(())
     }
@@ -660,13 +876,14 @@ impl AppState {
                 ("code_verifier", verifier),
             ])
             .await?;
-        let user: User = github.get(&tokens.access_token, "/user").await?;
+        let user: User = github.get(tokens.access_token.as_str(), "/user").await?;
         let before: Option<i64> = {
             let db = self.db.lock().unwrap();
             db.query_row("SELECT user_id FROM github_account", [], |r| r.get(0))
                 .optional()?
         };
         if before.is_some_and(|id| id != user.id) {
+            *github.public.lock().await = Public::default();
             self.release_issues(github);
         }
         let mut db = self.db.lock().unwrap();
@@ -703,11 +920,14 @@ impl AppState {
             let token = tx
                 .query_row("SELECT access_token FROM github_account", [], |r| r.get(0))
                 .optional()?;
-            tx.execute_batch("DELETE FROM github_account; DELETE FROM github_repo;")?;
+            tx.execute_batch(
+                "DELETE FROM github_account; DELETE FROM github_repo; DELETE FROM github_sent;",
+            )?;
             tx.commit()?;
             token
         };
         *github.last_check.lock().unwrap() = None;
+        *github.public.lock().await = Public::default();
         self.release_issues(github);
         let Some(token) = token.filter(|t| !t.is_empty()) else {
             return Ok(false);

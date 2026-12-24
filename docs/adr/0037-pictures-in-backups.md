@@ -28,8 +28,9 @@ fresh, unpaired device showed notes with holes where the pictures were, and noth
 ## Consequences
 - Apps up to 0.6.1 refuse a new backup with "not a backup file from this app" and change nothing. The
   wording misleads, but can't be changed in versions already out: update the app, then restore.
-- A backup grows by the size of its pictures (a few hundred KB each) and is in memory whole, more than
-  once as it crosses to the apps. Saving 500 pictures (200 MB) peaks at about 400 MB in the core and its
-  bindings, plus a 200 MB array in the app. Past a few hundred pictures a phone may run out; writing
-  straight to a file would fix that, with the same format.
+- A backup grows by the size of its pictures (a few hundred KB each). It is written straight to a file and
+  read back from one, a picture at a time, so many pictures don't fill a phone's memory (issue #106). A
+  restore reads the file twice: once to check it whole, once to bring it in.
+- On Android the file passes through the app's cache, since what the system picker gives may have no path:
+  saving and restoring need that much free space for a moment.
 - A picture missing when the backup was saved is still missing after a restore, until sync brings it.

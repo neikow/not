@@ -6,13 +6,15 @@ pub enum Error {
     Crdt(#[from] loro::LoroError),
     #[error("crdt encode: {0}")]
     CrdtEncode(#[from] loro::LoroEncodeError),
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("invalid: {0}")]
     Invalid(String),
-    /// Refused on a task linked to a GitHub issue (ADR 0039).
+    /// Refused on a task linked to GitHub (ADR 0039).
     #[error(
-        "this task follows a GitHub issue: it's completed, reopened and renamed there, and can't repeat. Unlink it to change that here"
+        "this task follows GitHub: it's completed, reopened and renamed there, and can't repeat. Unlink it to change that here"
     )]
     Linked,
     #[cfg(feature = "net")]

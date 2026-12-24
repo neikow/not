@@ -273,3 +273,42 @@ fn changes_without_the_history_they_build_on_are_not_a_backup() {
     let bytes = [b"not-backup-1\n".as_slice(), &update.data].concat();
     assert!(refused(&bytes).contains("damaged"));
 }
+
+#[test]
+fn a_file_on_disk_holds_and_restores_the_same() {
+    let dir = common::TempDir::new("backup-file");
+    let path = dir.0.join("all.notbackup");
+    // What was there is replaced, not written over.
+    std::fs::write(&path, vec![7; 100_000]).unwrap();
+    let s = store();
+    s.restore_backup(WITH_IMAGES).unwrap();
+    note_with(
+        &s,
+        "Elsewhere",
+        &not_protocol::image_id(b"GIF89a not here").unwrap(),
+    );
+    assert_eq!(s.save_backup(&path).unwrap(), 1);
+    assert!(std::fs::read(&path).unwrap() == s.backup().unwrap());
+
+    let fresh = store();
+    fresh.restore_backup_file(&path).unwrap();
+    assert_eq!(fresh.notes(None).unwrap().len(), 2);
+    for data in [PNG, JPEG] {
+        let id = not_protocol::image_id(data).unwrap();
+        assert_eq!(fresh.image(&id).unwrap().as_deref(), Some(data));
+    }
+
+    // The last image is damaged: the ones before it don't stay either.
+    let mut bytes = WITH_IMAGES.to_vec();
+    let last = bytes.len() - 13;
+    bytes[last] ^= 0x01;
+    std::fs::write(&path, bytes).unwrap();
+    let mine = store_with_a_note();
+    let error = mine.restore_backup_file(&path).unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)), "{error}");
+    assert_eq!(mine.notes(None).unwrap().len(), 1);
+    for data in [PNG, JPEG] {
+        let id = not_protocol::image_id(data).unwrap();
+        assert_eq!(mine.image(&id).unwrap(), None);
+    }
+}

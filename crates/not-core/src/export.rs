@@ -1,6 +1,10 @@
 //! Getting everything out: a readable JSON export (for keeping or moving elsewhere) and a backup
 //! file (a Loro snapshot and the notes' images) that can be merged back into any replica.
 
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
 use loro::{ExportMode, LoroDoc};
 use not_protocol::image_id;
 use serde_json::{Value, json};
@@ -23,7 +27,7 @@ const DOC: &[u8; 4] = b"loro";
 /// An image: its id, a newline, its bytes.
 const IMAGE: &[u8; 4] = b"imag";
 const END: &[u8; 4] = b"end.";
-const SECTION_HEADER: usize = 4 + 8;
+const SECTION_HEADER: u64 = 4 + 8;
 
 impl Store {
     /// Everything as indented JSON: tasks (completed and archived ones too) and saved views,
@@ -167,113 +171,202 @@ impl Store {
     }
 
     /// The whole workspace, history included, and the images of its notes (those in the trash
-    /// too), as one file. [`Store::restore_backup`] merges it into any replica, e.g. a fresh device
-    /// after the server was lost. See [`Store::backup_images_missing`] for what it can't hold.
-    pub fn backup(&self) -> Result<Vec<u8>> {
-        let inner = self.lock();
-        let doc = self.doc.export(ExportMode::Snapshot)?;
-        let images = self.backup_images(&inner.db)?.here;
-        // Images add up: size the file once rather than let it double as it grows.
-        let size = images
-            .iter()
-            .map(|(id, len)| SECTION_HEADER + id.len() + 1 + *len as usize)
-            .sum::<usize>();
-        let mut out = Vec::with_capacity(BACKUP_V2.len() + 2 * SECTION_HEADER + doc.len() + size);
-        out.extend(BACKUP_V2);
-        section(&mut out, DOC, &[&doc]);
-        let mut stmt = inner.db.prepare_cached("SELECT data FROM blob WHERE id = ?1")?;
-        for (id, _) in &images {
-            stmt.query_row([id], |r| {
-                section(&mut out, IMAGE, &[id.as_bytes(), b"\n", r.get_ref(0)?.as_blob()?]);
-                Ok(())
-            })?;
+    /// too), written to `out` one image at a time: together they may not fit in a phone's memory.
+    /// [`Store::restore_backup`] merges it into any replica, e.g. a fresh device after the server was
+    /// lost. Returns how many images it leaves out, like [`Store::backup_images_missing`].
+    pub fn write_backup(&self, out: &mut impl Write) -> Result<u32> {
+        let (doc, images) = {
+            let inner = self.lock();
+            (
+                self.doc.export(ExportMode::Snapshot)?,
+                self.backup_images(&inner.db)?,
+            )
+        };
+        out.write_all(BACKUP_V2)?;
+        section(out, DOC, &[&doc])?;
+        drop(doc);
+        // The store stays usable meanwhile: it's locked for one image at a time, and never drops any.
+        for id in &images.here {
+            let data = self.image(id)?.ok_or_else(|| Error::NotFound(id.clone()))?;
+            section(out, IMAGE, &[id.as_bytes(), b"\n", &data])?;
         }
-        section(&mut out, END, &[]);
+        section(out, END, &[])?;
+        Ok(images.missing)
+    }
+
+    /// [`Store::write_backup`] to a file at `path`, replacing what's there. After an error, what the
+    /// file holds is no backup.
+    pub fn save_backup(&self, path: &Path) -> Result<u32> {
+        let mut out = BufWriter::new(File::create(path)?);
+        let missing = self.write_backup(&mut out)?;
+        out.into_inner()
+            .map_err(io::IntoInnerError::into_error)?
+            .sync_all()?;
+        Ok(missing)
+    }
+
+    /// [`Store::write_backup`] in memory, for small workspaces.
+    pub fn backup(&self) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.write_backup(&mut out)?;
         Ok(out)
     }
 
-    /// How many images notes point at that a [`Store::backup`] made now leaves out, because this
-    /// device doesn't have them (not downloaded yet, or lost).
+    /// How many images notes point at that a backup made now leaves out, because this device
+    /// doesn't have them (not downloaded yet, or lost).
     pub fn backup_images_missing(&self) -> Result<u32> {
         Ok(self.backup_images(&self.lock().db)?.missing)
     }
 
-    /// Merges a [`Store::backup`] file in, of this version or an earlier one. Nothing is lost on
-    /// either side: it's the same merge as a sync, so items deleted since the backup stay deleted.
-    /// The merged history syncs on as usual, and so do images this device didn't have. A damaged
-    /// file is refused whole.
+    /// Merges a backup file in, of this version or an earlier one. Nothing is lost on either side:
+    /// it's the same merge as a sync, so items deleted since the backup stay deleted. The merged
+    /// history syncs on as usual, and so do images this device didn't have. A damaged file is
+    /// refused whole.
     pub fn restore_backup(&self, bytes: &[u8]) -> Result<()> {
-        let file = BackupFile::read(bytes)?;
-        self.import_local(file.doc, &file.images)
+        self.read_backup(Cursor::new(bytes))
+    }
+
+    /// [`Store::restore_backup`] from the file at `path`, one image in memory at a time.
+    pub fn restore_backup_file(&self, path: &Path) -> Result<()> {
+        self.read_backup(BufReader::new(File::open(path)?))
+    }
+
+    fn read_backup(&self, file: impl Read + Seek) -> Result<()> {
+        let mut backup = BackupFile::check(file)?;
+        let doc = std::mem::take(&mut backup.doc);
+        self.import_local(&doc, backup.images()?)
     }
 }
 
-/// Appends a section whose contents are `parts`, one after the other.
-fn section(out: &mut Vec<u8>, kind: &[u8; 4], parts: &[&[u8]]) {
+/// Writes a section whose contents are `parts`, one after the other.
+fn section(out: &mut impl Write, kind: &[u8; 4], parts: &[&[u8]]) -> io::Result<()> {
     let len: usize = parts.iter().map(|p| p.len()).sum();
-    out.extend(kind);
-    out.extend((len as u64).to_le_bytes());
-    for part in parts {
-        out.extend(*part);
-    }
+    out.write_all(kind)?;
+    out.write_all(&(len as u64).to_le_bytes())?;
+    parts.iter().try_for_each(|part| out.write_all(part))
 }
 
-/// A backup file's checked contents, borrowed from its bytes.
-struct BackupFile<'a> {
-    doc: &'a [u8],
-    /// Id and bytes, which match.
-    images: Vec<(&'a str, &'a [u8])>,
+/// A backup file whose contents were checked.
+struct BackupFile<R> {
+    sections: Sections<R>,
+    doc: Vec<u8>,
+    /// Where the sections after the doc start; `None` for a format without images.
+    images_at: Option<u64>,
 }
 
-impl<'a> BackupFile<'a> {
-    /// Checks all of the file before anything in the store changes. It may come from anywhere: no
-    /// length in it is trusted, and nothing is allocated by one.
-    fn read(bytes: &'a [u8]) -> Result<Self> {
-        let file = if let Some(doc) = bytes.strip_prefix(BACKUP_V1) {
-            Self {
-                doc,
-                images: Vec::new(),
+impl<R: Read + Seek> BackupFile<R> {
+    /// Checks all of the file before anything in the store changes, keeping only the doc in memory.
+    /// It may come from anywhere: no length in it is trusted, and nothing is allocated past its size.
+    fn check(mut file: R) -> Result<Self> {
+        let size = file.seek(SeekFrom::End(0))?;
+        file.rewind()?;
+        let mut start = Vec::new();
+        file.by_ref().take(32).read_to_end(&mut start)?;
+        let after_magic = BACKUP_V2.len() as u64;
+        let mut sections = Sections { file, at: 0, size };
+        let (doc, images_at) = if start.starts_with(BACKUP_V1) {
+            sections.go_to(after_magic)?;
+            (sections.content(size - after_magic)?, None)
+        } else if start.starts_with(BACKUP_V2) {
+            sections.go_to(after_magic)?;
+            let (kind, len) = sections.header()?;
+            if &kind != DOC {
+                return Err(if matches!(&kind, IMAGE | END) {
+                    damaged()
+                } else {
+                    newer()
+                });
             }
-        } else if let Some(sections) = bytes.strip_prefix(BACKUP_V2) {
-            Self::read_sections(sections)?
-        } else if is_later_format(bytes) {
+            let doc = sections.content(len)?;
+            let images_at = sections.at;
+            while sections.next_image()?.is_some() {}
+            (doc, Some(images_at))
+        } else if is_later_format(&start) {
             return Err(newer());
         } else {
             return Err(Error::Invalid("not a backup file from this app".into()));
         };
         // Updates that aren't a snapshot could build on history that isn't here, which Loro would
         // set aside without an error.
-        match LoroDoc::decode_import_blob_meta(file.doc, true) {
-            Ok(meta) if meta.mode.is_snapshot() => Ok(file),
+        match LoroDoc::decode_import_blob_meta(&doc, true) {
+            Ok(meta) if meta.mode.is_snapshot() => Ok(Self {
+                sections,
+                doc,
+                images_at,
+            }),
             _ => Err(damaged()),
         }
     }
 
-    fn read_sections(mut rest: &'a [u8]) -> Result<Self> {
-        let mut doc = None;
-        let mut images = Vec::new();
-        loop {
-            let (kind, after) = rest.split_first_chunk::<4>().ok_or_else(damaged)?;
-            let (len, after) = after.split_first_chunk::<8>().ok_or_else(damaged)?;
-            let len = usize::try_from(u64::from_le_bytes(*len)).map_err(|_| damaged())?;
-            let (content, after) = after.split_at_checked(len).ok_or_else(damaged)?;
-            rest = after;
-            match (kind, doc) {
-                (DOC, None) => doc = Some(content),
-                (IMAGE, Some(_)) => images.push(read_image(content).ok_or_else(damaged)?),
-                (END, Some(doc)) if content.is_empty() && rest.is_empty() => return Ok(Self { doc, images }),
-                (DOC | IMAGE | END, _) => return Err(damaged()),
-                _ => return Err(newer()),
-            }
+    /// Reads the images again, one by one: id and bytes. Each is checked again too, as the file may
+    /// have changed since.
+    fn images(mut self) -> Result<impl Iterator<Item = Result<(String, Vec<u8>)>>> {
+        if let Some(at) = self.images_at {
+            self.sections.go_to(at)?;
+        }
+        Ok(std::iter::from_fn(move || {
+            self.images_at?;
+            self.sections.next_image().transpose()
+        }))
+    }
+}
+
+/// Reads a file's sections in order.
+struct Sections<R> {
+    file: R,
+    at: u64,
+    size: u64,
+}
+
+impl<R: Read + Seek> Sections<R> {
+    fn go_to(&mut self, at: u64) -> Result<()> {
+        self.at = self.file.seek(SeekFrom::Start(at))?;
+        Ok(())
+    }
+
+    /// The next section's kind and length, which the rest of the file has room for.
+    fn header(&mut self) -> Result<([u8; 4], u64)> {
+        let header = self.content(SECTION_HEADER)?;
+        let (kind, len) = header.split_first_chunk::<4>().ok_or_else(damaged)?;
+        let len = u64::from_le_bytes(len.try_into().map_err(|_| damaged())?);
+        if len > self.size - self.at {
+            return Err(damaged());
+        }
+        Ok((*kind, len))
+    }
+
+    fn content(&mut self, len: u64) -> Result<Vec<u8>> {
+        if len > self.size - self.at {
+            return Err(damaged());
+        }
+        let mut content = vec![0; usize::try_from(len).map_err(|_| damaged())?];
+        self.file.read_exact(&mut content).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => damaged(),
+            _ => e.into(),
+        })?;
+        self.at += len;
+        Ok(content)
+    }
+
+    /// The next image's id and bytes, which match, or `None` at the file's proper end.
+    fn next_image(&mut self) -> Result<Option<(String, Vec<u8>)>> {
+        let (kind, len) = self.header()?;
+        match &kind {
+            IMAGE => read_image(self.content(len)?).map(Some).ok_or_else(damaged),
+            END if len == 0 && self.at == self.size => Ok(None),
+            DOC | END => Err(damaged()),
+            _ => Err(newer()),
         }
     }
 }
 
 /// An image section's id and bytes, if the bytes are what the id says.
-fn read_image(content: &[u8]) -> Option<(&str, &[u8])> {
-    let (id, rest) = content.split_at_checked(content.iter().position(|&b| b == b'\n')?)?;
-    let (id, data) = (std::str::from_utf8(id).ok()?, &rest[1..]);
-    (image_id(data)? == id).then_some((id, data))
+fn read_image(mut content: Vec<u8>) -> Option<(String, Vec<u8>)> {
+    let end = content.iter().position(|&b| b == b'\n')?;
+    let data = content.split_off(end + 1);
+    content.truncate(end);
+    let id = String::from_utf8(content).ok()?;
+    (image_id(&data)? == id).then_some((id, data))
 }
 
 /// `not-backup-<number>` and a newline, with a number this version doesn't know.

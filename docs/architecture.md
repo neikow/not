@@ -63,8 +63,8 @@ All data lives in Loro documents. Two kinds of doc:
 
 | Container | Type | Contents |
 |---|---|---|
-| `tasks` | `LoroTree` | Nodes are tasks; subtasks are children. Since [ADR 0014](adr/0014-tags-and-smart-lists.md) there are no lists: tasks carry `#tags` (mergeable `tags` map) and the user's smart lists are saved filters in the root map `views`, with per-view manual order in `view_order`. The order of the lists themselves is in `view_places`, and hidden ones in `views_hidden` ([ADR 0041](adr/0041-order-and-hide-lists.md)). Built-in views Inbox (untagged), Today, Upcoming, Someday, All tasks. Meta: `kind`, `title`, `notes` (mergeable `LoroText`), `completed_at`, `deleted_at`, `due` (the start date), `due_time`, `deadline`, `someday`, `priority`, `repeat` (RRULE subset; `BYMONTHDAY` only for days a shorter month cuts, [ADR 0036](adr/0036-the-day-a-monthly-repeat-means.md)), `tags`, `occurrence_of` (on a repeating task's logged copy, [ADR 0020](adr/0020-repeating-tasks-with-subtasks.md)), `link`, `link_repo` and `link_url` (the GitHub issue it follows, [ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). Old list nodes are migrated on open. Deletes are soft (`deleted_at`) so undo restores the same nodes ([ADR 0007](adr/0007-soft-delete-and-undo.md)). |
-| `links` | `LoroMap` | What became of each GitHub issue that came in: `github:<repository id>/<number>` → `kept`, `away` (trashed as no longer wanted) or `released` (GitHub disconnected), and its task's id. Outlives the task, so an unlinked or deleted issue doesn't come in again. |
+| `tasks` | `LoroTree` | Nodes are tasks; subtasks are children. Since [ADR 0014](adr/0014-tags-and-smart-lists.md) there are no lists: tasks carry `#tags` (mergeable `tags` map) and the user's smart lists are saved filters in the root map `views`, with per-view manual order in `view_order`. The order of the lists themselves is in `view_places`, and hidden ones in `views_hidden` ([ADR 0041](adr/0041-order-and-hide-lists.md)). Built-in views Inbox (untagged), Today, Upcoming, Someday, All tasks. Meta: `kind`, `title`, `notes` (mergeable `LoroText`), `completed_at`, `deleted_at`, `due` (the start date), `due_time`, `deadline`, `someday`, `priority`, `repeat` (RRULE subset; `BYMONTHDAY` only for days a shorter month cuts, [ADR 0036](adr/0036-the-day-a-monthly-repeat-means.md)), `tags`, `occurrence_of` (on a repeating task's logged copy, [ADR 0020](adr/0020-repeating-tasks-with-subtasks.md)), `link`, `link_repo` and `link_url` (the GitHub issue or review it follows, [ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). Old list nodes are migrated on open. Deletes are soft (`deleted_at`) so undo restores the same nodes ([ADR 0007](adr/0007-soft-delete-and-undo.md)). |
+| `links` | `LoroMap` | What became of each GitHub issue and review that came in: `github:<repository id>/<number>` → `kept`, `away` (trashed as no longer wanted) or `released` (GitHub disconnected), and its task's id. Outlives the task, so an unlinked or deleted issue doesn't come in again. |
 | `notes` | `LoroTree` | Folders (nesting) and notes. Note meta: `body` (mergeable `LoroText`, markdown), `pinned`, `created_at`, `updated_at`, `deleted_at`; folder meta: `title`, `order` (`"manual"` keeps notes in dragged order, by fractional index; absent sorts by latest edit — the first drag switches a folder to manual, starting from the order shown). Title and preview are derived from the body ([ADR 0008](adr/0008-notes-in-the-workspace-doc.md)). |
 | `habits` | `LoroTree` | Flat; the tree only gives habits a mergeable order. Meta: `title`, `goal` (check-ins per period, or minutes per day for timed habits), `period`, `days` (weekday bit mask, bit 0 = Monday), `deleted_at`. Timed habits ([ADR 0015](adr/0015-timed-habits.md)) also have `aim` (`on` = at least, `off` = at most off), `usual`, `nudge` and a `switches` map (switch id → Unix millis, negative for off). Any habit can have `remind_at` (minutes after midnight) and `holds` (first day on hold → day taken up again, or empty; [ADR 0031](adr/0031-habits-on-hold-and-their-reminders.md)). |
 | `workouts` | `LoroTree` | Sessions are roots (meta: `date` `YYYY-MM-DD`, optional `title`, `created_at`, `deleted_at`); their children are exercises (meta: `name`, `sets`, `deleted_at`). `sets` is the shorthand as typed, one line per group (`24kg x 10 x 3`, `E 18kg x 10`, `24.8kg x (10 x 2 + 8)`), parsed by `workouts::parse_sets` for display and stats, so nothing typed is lost. Exercises match across sessions by name, ignoring case and spacing, for the "last time" hint, history and the "one more" suggestions once a session is done ([ADR 0021](adr/0021-finishing-a-workout.md)). |
@@ -222,6 +222,12 @@ ticked and edited as text (`web/workout.rs`); the rest timer, muscle statistics 
 only in the apps. Guests of a shared list never reach these pages. `web/ui.rs` holds the frame, icons and assets; a small script makes ticks and adds quick, and
 everything works without it.
 
+## Calendar feed
+
+`GET /calendar/<token>.ics` lists the open tasks with a date as iCalendar events, for calendar apps to subscribe to
+([ADR 0043](adr/0043-calendar-feed.md)). The link is made on the web page `/calendar` (`web/calendar.rs`) and kept in
+the server's log database. `Store::calendar` (`crates/not-core/src/calendar.rs`) writes the events.
+
 ## AI agents (MCP)
 
 `POST /mcp` gives an agent tools to read and change tasks, notes and workouts, through the replica like the
@@ -237,11 +243,14 @@ The server can act as a GitHub App its owner registers by hand ([ADR 0038](adr/0
 [github-app.md](github-app.md)). `crates/not-server/src/github.rs` signs in as the owner (OAuth with PKCE), keeps the
 access token renewed, and reads the repositories the app is installed on; `web/github.rs` is its page. `POST
 /github/webhook` checks GitHub's signature and only sets off a check, which also runs at start and every 15 minutes.
-A check reads the open issues assigned to the owner and those of the chosen repositories, and hands them to
+A check reads the open issues assigned to the owner, those of the chosen repositories and the reviews asked of the
+owner ([ADR 0042](adr/0042-reviews-as-tasks.md)), also in public repositories without the app
+([ADR 0044](adr/0044-public-repositories-without-the-app.md)), and hands them to
 `Store::follow_github` (`crates/not-core/src/links.rs`), which adds, renames, completes, reopens and trashes their tasks
 ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). It also runs, without asking GitHub, when a device syncs.
 The account, tokens and repositories are in the server's log database (`github_account`, `github_repo`), never
-in the synced doc.
+in the synced doc. An issue is opened from a task by `POST /v1/github/issues` (`github/create.rs`,
+[ADR 0045](adr/0045-issues-from-tasks.md)); what was sent waits in `github_sent` until GitHub's answer is known.
 
 ## Roadmap
 

@@ -213,9 +213,15 @@ impl AppState {
                 can_edit   INTEGER NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            -- The link calendar apps read the tasks from (ADR 0043): one row at most. In the clear, as shares.
+            CREATE TABLE IF NOT EXISTS calendar_feed (
+                only  INTEGER PRIMARY KEY CHECK (only = 1),
+                token TEXT NOT NULL
+            );
             ",
         )?;
         db.execute_batch(github::SCHEMA)?;
+        db.execute_batch(github::create::SCHEMA)?;
         mark_agents(&db)?;
         // Before anything can be appended: what this run adds must never pass for an earlier run's.
         db.execute(
@@ -525,6 +531,31 @@ impl AppState {
         .flatten()
     }
 
+    // ---- calendar ----
+
+    /// The token of the calendar's link; `None` while there is none.
+    fn calendar_token(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT token FROM calendar_feed", [], |r| r.get(0))
+            .optional()
+    }
+
+    /// Makes the calendar's link; one from before stops working.
+    fn new_calendar_link(&self) -> rusqlite::Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO calendar_feed (only, token) VALUES (1, ?1)",
+            [random_token()],
+        )?;
+        Ok(())
+    }
+
+    fn end_calendar_link(&self) -> rusqlite::Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM calendar_feed", [])?;
+        Ok(())
+    }
+
     /// A single-use code a new device trades for a token via `POST /pair`.
     pub fn create_pairing_code(&self) -> rusqlite::Result<PairingCode> {
         let code = random_code();
@@ -670,6 +701,7 @@ pub fn router(state: AppState) -> Router {
         .route("/devices/{id}", delete(revoke_device))
         .route("/shares", get(list_shares).post(new_share))
         .route("/shares/{id}", delete(delete_share))
+        .merge(github::create::api())
         .route("/blobs/{id}", get(get_blob).put(put_blob))
         .layer(middleware::from_fn_with_state(state.clone(), require_device));
     let api = Router::new()

@@ -15,7 +15,7 @@ Look here before naming or drawing something, and add what's new.
 | All tasks | Check in a circle, as for a task | `checkmark.circle` | `ic_task_alt` | `all` |
 | Show or hide subtasks | Chevron, turning | `chevron.right` | `ic_expand_more` | – |
 | Edit lists | Pencil | `pencil` | `ic_edit` | `edit` |
-| GitHub issue | GitHub's mark, in place of the check | `github` (Assets) | `ic_github` | `github` |
+| GitHub issue or review | GitHub's mark, in place of the check | `github` (Assets) | `ic_github` | `github` |
 
 - **Settings on Android opens from a profile figure**, not a gear, at the top right of each tab, with a red dot
   when sync is signed out. There is no account behind it; it's how the owner likes it.
@@ -34,7 +34,8 @@ Look here before naming or drawing something, and add what's new.
 | Edit lists | Putting lists in order and hiding them | Manage, Organize |
 | Hidden | A list left out where lists are browsed | Archived, Disabled |
 | Trash | Where deleted things wait 30 days | Bin, Deleted |
-| Unlink | Making a task that follows a GitHub issue a normal one | Disconnect (that's the whole of GitHub), Detach |
+| Create GitHub issue | Publishing a task as an issue, which it then follows | Export, Convert, Send |
+| Unlink | Making a task that follows GitHub a normal one | Disconnect (that's the whole of GitHub), Detach |
 
 The Mac writes buttons and menus in title case ("Same Again"), as Mac apps do; the others in sentence
 case.

@@ -18,19 +18,24 @@ use crate::{Error, Result};
 
 /// The images that belong in a backup.
 pub(crate) struct BackupImages {
-    /// Those on this device: id and size.
-    pub here: Vec<(String, u32)>,
+    /// Ids of those on this device.
+    pub here: Vec<String>,
     /// How many aren't.
     pub missing: u32,
 }
 
-/// Keeps images from a backup, already checked against their ids. New ones count as not uploaded,
-/// so sync sends them to the server; ones already here stay as they are. Returns whether any was new.
-pub(crate) fn keep_restored(db: &Connection, images: &[(&str, &[u8])]) -> Result<bool> {
+/// Keeps images (id and bytes) from a backup, already checked against their ids. New ones count as
+/// not uploaded, so sync sends them to the server; ones already here stay as they are. Returns
+/// whether any was new.
+pub(crate) fn keep_restored(
+    db: &Connection,
+    images: impl Iterator<Item = Result<(String, Vec<u8>)>>,
+) -> Result<bool> {
     let mut insert =
         db.prepare_cached("INSERT OR IGNORE INTO blob (id, data, uploaded) VALUES (?1, ?2, 0)")?;
     let mut added = 0;
-    for (id, data) in images {
+    for image in images {
+        let (id, data) = image?;
         added += insert.execute(params![id, data])?;
     }
     Ok(added > 0)
@@ -127,15 +132,16 @@ impl Store {
 
     /// The images notes point at. Those no note points at any more stay out: nothing could show them.
     pub(crate) fn backup_images(&self, db: &Connection) -> Result<BackupImages> {
-        let mut size = db.prepare_cached("SELECT length(data) FROM blob WHERE id = ?1")?;
+        let mut have = db.prepare_cached("SELECT 1 FROM blob WHERE id = ?1")?;
         let mut images = BackupImages {
             here: Vec::new(),
             missing: 0,
         };
         for id in self.wanted_images() {
-            match size.query_row([&id], |r| r.get(0)).optional()? {
-                Some(len) => images.here.push((id, len)),
-                None => images.missing += 1,
+            if have.exists([&id])? {
+                images.here.push(id);
+            } else {
+                images.missing += 1;
             }
         }
         Ok(images)

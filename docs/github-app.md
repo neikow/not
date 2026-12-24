@@ -1,10 +1,7 @@
 # Connecting GitHub
 
-> **In progress.** Issues come in as tasks. Review requests don't yet
-> ([#113](https://github.com/neikow/not/issues/113)).
-
 The server acts as a GitHub App that you register yourself, so no keys are shared between servers. It
-will bring in issues and review requests as tasks ([#110](https://github.com/neikow/not/issues/110)).
+brings in issues and review requests as tasks.
 
 You need a server that GitHub can reach over HTTPS. Below, `https://not.example.com` stands for its
 address (`NOT_PUBLIC_URL`).
@@ -72,8 +69,21 @@ Open issues assigned to you come in as tasks tagged `#github`, and so does every
 chose. They are completed by closing the issue on GitHub; tap GitHub's mark on a task to go there, or to unlink
 it and make it a normal task ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)).
 
+Pull requests waiting for your review come in too, from every repository the app is installed on: those that ask you
+by name, not a team you're in, and not drafts. They are completed when you review, or when nobody waits for it
+anymore ([ADR 0042](adr/0042-reviews-as-tasks.md)).
+
+Issues assigned to you and reviews asked of you in public repositories without the app come in too. GitHub doesn't tell
+the server about changes there, so they take up to 15 minutes
+([ADR 0044](adr/0044-public-repositories-without-the-app.md)).
+
+You can also make an issue from a task: **Create GitHub issue** under More on Android, in a task's info or menu on the
+Mac, or on its web page. It shows what will be published, and whether the repository is public, before anything is
+sent. The issue is opened under your name and assigned to you, and the task follows it
+([ADR 0045](adr/0045-issues-from-tasks.md)).
+
 **Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
-installed until you uninstall it at GitHub. Tasks from issues stay, as normal ones.
+installed until you uninstall it at GitHub. Tasks from GitHub stay, as normal ones.
 
 ## More
 

@@ -556,17 +556,45 @@ pub struct TaskItem {
     pub repeat: Option<String>,
     /// Its own tags (subtasks also show in their parent's tag views).
     pub tags: Vec<String>,
-    /// The GitHub issue it follows: only GitHub completes, reopens and renames it.
+    /// The GitHub issue or review it follows: only GitHub completes, reopens and renames it.
     #[uniffi(default = None)]
     pub link: Option<IssueLink>,
 }
 
-/// The GitHub issue a task follows (ADR 0039).
+/// The GitHub issue or review a task follows (ADRs 0039 and 0042).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueLink {
     /// `owner/name#12`.
     pub name: String,
     pub url: String,
+    /// Who completes the task, or did: "Closes on GitHub".
+    pub says: String,
+}
+
+/// The owner's GitHub, as the server has it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct GithubStatus {
+    /// Who is signed in; none when GitHub isn't connected, or has to be again.
+    pub account: Option<String>,
+    pub repos: Vec<GithubRepo>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct GithubRepo {
+    pub id: i64,
+    /// `owner/name`.
+    pub name: String,
+    pub private: bool,
+}
+
+/// What a task becomes as a GitHub issue (ADR 0045).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueDraft {
+    pub title: String,
+    /// Markdown.
+    pub body: String,
+    /// Pictures in the notes, which are left out.
+    pub pictures: u32,
 }
 
 /// A task in display order with its nesting depth.
@@ -1171,7 +1199,7 @@ impl NotStore {
         Ok(self.store.rename(&id, &title)?)
     }
 
-    /// Makes a task that follows a GitHub issue a normal one. One undo step.
+    /// Makes a task that follows GitHub a normal one. One undo step.
     pub fn unlink(&self, id: String) -> Result<(), NotError> {
         Ok(self.store.unlink(&id)?)
     }
@@ -2156,20 +2184,17 @@ impl NotStore {
         Ok(self.store.export_json(date(&today)?)?)
     }
 
-    /// The whole workspace with its history and the notes' images, as one file for
-    /// `restore_backup`. It can be large (all images, in memory): call it off the main thread.
-    pub fn backup(&self) -> Result<Vec<u8>, NotError> {
-        Ok(self.store.backup()?)
+    /// Writes the whole workspace with its history and the notes' images to a file at `path`, for
+    /// `restore_backup`. Returns how many images it leaves out, as they aren't on this device. After
+    /// an error, the file is incomplete: throw it away. Call it off the main thread.
+    pub fn save_backup(&self, path: String) -> Result<u32, NotError> {
+        Ok(self.store.save_backup(path.as_ref())?)
     }
 
-    /// How many of the notes' images a `backup` made now leaves out, as they aren't on this device.
-    pub fn backup_images_missing(&self) -> Result<u32, NotError> {
-        Ok(self.store.backup_images_missing()?)
-    }
-
-    /// Merges a backup file in, like a sync: nothing on this device is lost or undone.
-    pub fn restore_backup(&self, bytes: Vec<u8>) -> Result<(), NotError> {
-        Ok(self.store.restore_backup(&bytes)?)
+    /// Merges the backup file at `path` in, like a sync: nothing on this device is lost or undone.
+    /// Call it off the main thread.
+    pub fn restore_backup(&self, path: String) -> Result<(), NotError> {
+        Ok(self.store.restore_backup_file(path.as_ref())?)
     }
 
     /// Imports a Todoist project CSV or a TickTick backup CSV (one undo step). `file_name` names
@@ -2344,6 +2369,56 @@ impl NotStore {
         Ok(share(&credentials.server_url, created))
     }
 
+    /// Who is signed in to GitHub on the server, and where issues can be opened.
+    pub async fn github(&self) -> Result<GithubStatus, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let status = self.on_runtime(async move { client.github().await }).await?;
+        Ok(GithubStatus {
+            account: status.account,
+            repos: status
+                .repos
+                .into_iter()
+                .map(|r| GithubRepo {
+                    id: r.id,
+                    name: r.name,
+                    private: r.private,
+                })
+                .collect(),
+        })
+    }
+
+    /// What `issue_from_task` would publish, to show first.
+    pub fn issue_draft(&self, task_id: String) -> Result<IssueDraft, NotError> {
+        let draft = self.store.issue_draft(&task_id)?;
+        Ok(IssueDraft {
+            title: draft.title,
+            body: draft.body,
+            pictures: draft.pictures,
+        })
+    }
+
+    /// Opens an issue as `draft` says in a repository of `github`, and links the task to it. Returns its
+    /// name (`owner/name#12`). Needs the server; trying again never opens a second one.
+    pub async fn issue_from_task(
+        &self,
+        task_id: String,
+        repo_id: i64,
+        draft: IssueDraft,
+    ) -> Result<String, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let store = self.store.clone();
+        let issue = not_core::CreateIssue {
+            task_id,
+            repo_id,
+            title: draft.title,
+            body: draft.body,
+        };
+        let created = self
+            .on_runtime(async move { client.create_issue(&store, &issue).await })
+            .await?;
+        Ok(created.name)
+    }
+
     /// The link stops working at once.
     pub async fn revoke_share(&self, id: i64) -> Result<(), NotError> {
         let credentials = self.paired()?;
@@ -2400,6 +2475,7 @@ impl From<not_core::Task> for TaskItem {
             repeat: t.repeat,
             tags: t.tags,
             link: t.link.map(|l| IssueLink {
+                says: l.says(t.completed_at.is_some()).to_owned(),
                 name: format!("{}#{}", l.repo, l.number),
                 url: l.url,
             }),

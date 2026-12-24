@@ -83,6 +83,8 @@ final class AppModel {
     /// The Inbox, one task at a time (see `ProcessInboxSheet`).
     var processingInbox = false
     var showsLogbook = false
+    /// The task a GitHub issue is about to be opened from.
+    var issueFrom: TaskItem?
     /// Bumped to move keyboard focus to the add-task field (⌘N).
     private(set) var addFieldFocusRequests = 0
 
@@ -556,9 +558,31 @@ final class AppModel {
         }
     }
 
-    /// Makes a task that follows a GitHub issue a normal one.
+    /// Makes a task that follows GitHub a normal one.
     func unlink(_ task: TaskItem) {
         run { try store.unlink(id: task.id) }
+    }
+
+    /// Whether an issue can be opened from it: one that is open, doesn't repeat and follows none.
+    func canBecomeIssue(_ task: TaskItem) -> Bool {
+        syncInfo != nil && task.link == nil && task.repeat == nil && task.completedAt == nil
+    }
+
+    func issueDraft(_ id: String) -> IssueDraft? { run { try store.issueDraft(taskId: id) } }
+
+    /// The owner's GitHub as the server has it, or why it can't be asked.
+    func github() async -> (status: GithubStatus?, problem: String?) {
+        let store = store
+        do { return (try await store.github(), nil) } catch { return (nil, Self.describe(error)) }
+    }
+
+    /// Opens an issue; returns why it didn't work, if so.
+    func openIssue(_ taskID: String, in repo: GithubRepo, _ draft: IssueDraft) async -> String? {
+        let store = store
+        do {
+            _ = try await store.issueFromTask(taskId: taskID, repoId: repo.id, draft: draft)
+            return nil
+        } catch { return Self.describe(error) }
     }
 
     func toggle(_ task: TaskItem) {
@@ -945,12 +969,7 @@ final class AppModel {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "not-backup-\(today).notbackup"
         guard panel.runModal() == .OK, let url = panel.url,
-              let bytes = run({ try store.backup() }),
-              let missing = run({ try store.backupImagesMissing() }) else { return nil }
-        do { try bytes.write(to: url) } catch {
-            errorMessage = error.localizedDescription
-            return nil
-        }
+              let missing = run({ try writeBackup(to: url) }) else { return nil }
         switch missing {
         case 0: return "Backup saved"
         case 1: return "Backup saved, without a picture that isn't on this Mac"
@@ -958,17 +977,23 @@ final class AppModel {
         }
     }
 
+    /// Writes the backup beside its place first, so a failure halfway leaves an older one there alone.
+    private func writeBackup(to url: URL) throws -> UInt32 {
+        let files = FileManager.default
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? files.removeItem(at: folder) }
+        let written = folder.appendingPathComponent(url.lastPathComponent)
+        let missing = try store.saveBackup(path: written.path)
+        _ = try files.replaceItemAt(url, withItemAt: written)
+        return missing
+    }
+
     /// Merges a backup file in, like a sync.
     func restoreBackup() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let bytes = try Data(contentsOf: url)
-            run { try store.restoreBackup(bytes: bytes) }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        run { try store.restoreBackup(path: url.path) }
     }
 
     /// Imports a Todoist project CSV or a TickTick backup the user picks. Returns what came in

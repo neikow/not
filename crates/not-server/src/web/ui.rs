@@ -155,8 +155,8 @@ fn list_link(place: &Place, id: &str, kind: &str, title: &str, count: u32) -> St
     )
 }
 
-/// The way to GitHub's page, and to unpairing the browser. In the sidebar, and at the end of the task lists on a phone.
-pub const SIGN_OUT: &str = r#"<form method="post" action="/logout" class="signout"><p><a class="muted" href="/github">GitHub</a></p><button class="quiet">Sign out</button></form>"#;
+/// The way to the calendar's and GitHub's pages, and to unpairing the browser. In the sidebar, and at the end of the task lists on a phone.
+pub const SIGN_OUT: &str = r#"<form method="post" action="/logout" class="signout"><p><a class="muted" href="/calendar">Calendar</a> · <a class="muted" href="/github">GitHub</a></p><button class="quiet">Sign out</button></form>"#;
 
 fn document(title: &str, class: &str, side: &str, body: &str) -> Html<String> {
     let version = &*VERSION;

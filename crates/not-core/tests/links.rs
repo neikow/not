@@ -52,6 +52,87 @@ fn change_with_an_old_app(s: &Store, id: &str) {
 }
 
 #[test]
+fn a_link_says_who_completes_its_task() {
+    let s = store();
+    let review = GithubIssue {
+        url: "https://github.com/octocat/hello.world/pull/2".into(),
+        ..wanted(2, "Review")
+    };
+    s.follow_github(&[wanted(1, "Issue"), review]).unwrap();
+    let link = |title| find(&s, title).link.unwrap();
+    assert!(!link("Issue").is_review() && link("Review").is_review());
+    assert_eq!(link("Issue").says(false), "Closes on GitHub");
+    assert_eq!(link("Issue").says(true), "Closed on GitHub");
+    assert_eq!(link("Review").says(false), "Done when you review on GitHub");
+    assert_eq!(link("Review").says(true), "Done on GitHub");
+}
+
+#[test]
+fn a_task_can_follow_an_issue_opened_from_it() {
+    let s = store();
+    let (mine, other) = (
+        s.add_task("inbox", "Mine", today()).unwrap(),
+        s.add_task("inbox", "Other", today()).unwrap(),
+    );
+    s.link_issue(&mine, &wanted(1, "Mine"), true).unwrap();
+    s.link_issue(&other, &wanted(2, "Other"), false).unwrap();
+    assert!(s.knows_issue(42, 1) && !s.knows_issue(42, 3));
+    assert!(matches!(
+        s.link_issue(&mine, &wanted(3, "Mine"), true),
+        Err(Error::Linked)
+    ));
+    // It isn't brought in again. Unassigned, only the one that was theirs goes.
+    s.follow_github(&[wanted(1, "Mine")]).unwrap();
+    assert_eq!(titles(&s).len(), 2);
+    let unwanted = |n, title| issue(n, title, IssueState::Unwanted);
+    s.follow_github(&[unwanted(1, "Mine"), unwanted(2, "Other")])
+        .unwrap();
+    assert_eq!(titles(&s), ["Other"]);
+    s.follow_github(&[issue(2, "Other", IssueState::Closed)]).unwrap();
+    assert!(find(&s, "Other").completed_at.is_some());
+}
+
+#[test]
+fn only_open_tasks_that_dont_repeat_can_become_issues() {
+    let s = store();
+    let id = s.add_task("inbox", "x", today()).unwrap();
+    s.can_link(&id).unwrap();
+    let weekly = Schedule {
+        start: Some(today()),
+        repeat: Some(Repeat::parse_rrule("FREQ=WEEKLY").unwrap()),
+        ..Default::default()
+    };
+    s.set_schedule(&id, &weekly).unwrap();
+    assert!(s.can_link(&id).is_err());
+    s.set_schedule(&id, &Schedule::default()).unwrap();
+    s.set_completed(&id, true, today()).unwrap();
+    assert!(s.can_link(&id).is_err());
+}
+
+#[test]
+fn a_draft_has_the_notes_and_a_checklist_without_pictures() {
+    let s = store();
+    let id = s.add_task("inbox", "Crash", today()).unwrap();
+    assert_eq!(s.issue_draft(&id).unwrap().body, "");
+    let picture = not_core::markdown::image_markup(&s.add_image(b"\x89PNG\r\n\x1a\nx").unwrap());
+    s.set_notes(
+        &id,
+        &format!("It crashes.\n{picture}\nOften.\n```\n{picture}\n```"),
+    )
+    .unwrap();
+    let first = s.add_task(&id, "Find it", today()).unwrap();
+    s.add_task(&first, "Bisect", today()).unwrap();
+    let done = s.add_task(&id, "Reproduce", today()).unwrap();
+    s.set_completed(&done, true, today()).unwrap();
+    let draft = s.issue_draft(&id).unwrap();
+    assert_eq!((draft.title.as_str(), draft.pictures), ("Crash", 1));
+    assert_eq!(
+        draft.body,
+        format!("It crashes.\nOften.\n```\n{picture}\n```\n\n- [ ] Find it\n  - [ ] Bisect\n- [x] Reproduce")
+    );
+}
+
+#[test]
 fn issues_come_in_once_and_follow_github() {
     let s = store();
     let list = [wanted(2, "Newer"), wanted(1, "Older\n one")];

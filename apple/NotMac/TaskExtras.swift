@@ -363,6 +363,99 @@ struct ProcessInboxSheet: View {
     }
 }
 
+/// Opens a GitHub issue from a task: where, and what will be published (ADR 0045).
+struct IssueSheet: View {
+    let model: AppModel
+    let task: TaskItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: IssueDraft?
+    @State private var github: GithubStatus?
+    @State private var repoID: Int64?
+    @State private var problem: String?
+    @State private var sending = false
+
+    private var repo: GithubRepo? { github?.repos.first { $0.id == repoID } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Create GitHub Issue").font(.headline)
+            if let github {
+                if github.account == nil {
+                    Text("GitHub isn't connected. Connect it on your server's web page, under GitHub.").foregroundStyle(.secondary)
+                } else if github.repos.isEmpty {
+                    Text("The app isn't installed on any repository yet. Install it on GitHub first.").foregroundStyle(.secondary)
+                } else {
+                    preview(github.repos)
+                }
+            } else if problem == nil {
+                ProgressView().controlSize(.small)
+            }
+            if let problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create Issue") { create() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(repo == nil || draft == nil || sending)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .task {
+            draft = model.issueDraft(task.id)
+            (github, problem) = await model.github()
+        }
+    }
+
+    @ViewBuilder private func preview(_ repos: [GithubRepo]) -> some View {
+        Picker("Repository", selection: $repoID) {
+            Text("Choose…").tag(Int64?.none)
+            ForEach(repos, id: \.id) { repo in
+                Text("\(repo.name) · \(repo.private ? "Private" : "Public")").tag(Int64?.some(repo.id))
+            }
+        }
+        .disabled(sending)
+        if let draft {
+            GroupBox {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(draft.title).fontWeight(.semibold)
+                        if !draft.body.isEmpty { Text(draft.body).foregroundStyle(.secondary) }
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                }
+                .frame(height: 180)
+            }
+            if draft.pictures > 0 {
+                Text(draft.pictures == 1 ? "The picture in the note is left out." : "The pictures in the note are left out.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        Text(audience).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var audience: String {
+        switch repo?.private {
+        case nil: "Published under your name and assigned to you."
+        case true?: "Those with access to the repository can read this."
+        case false?: "The repository is public: everyone can read this."
+        }
+    }
+
+    private func create() {
+        guard let repo, let draft else { return }
+        sending = true
+        problem = nil
+        Task {
+            problem = await model.openIssue(task.id, in: repo, draft)
+            sending = false
+            if problem == nil { dismiss() }
+        }
+    }
+}
+
 /// Everything completed, by day, latest first.
 struct LogbookSheet: View {
     let model: AppModel
@@ -419,8 +512,8 @@ struct LogbookSheet: View {
     }
 }
 
-/// A task's check. One that follows a GitHub issue can't be ticked here (ADR 0039): it shows GitHub's
-/// mark until the issue closes, and clicking it says so, with the way there and the way out.
+/// A task's check. One that follows a GitHub issue or review can't be ticked here (ADR 0039): it shows
+/// GitHub's mark until that's done there, and clicking it says so, with the way there and the way out.
 struct TaskCheck: View {
     let model: AppModel
     let task: TaskItem
@@ -437,11 +530,11 @@ struct TaskCheck: View {
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help(linkSays(done: done))
-            .accessibilityLabel("\(linkSays(done: done)): \(task.title)")
+            .help(link.says)
+            .accessibilityLabel("\(link.says): \(task.title)")
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(linkSays(done: done)).foregroundStyle(.secondary)
+                    Text(link.says).foregroundStyle(.secondary)
                     if let url = URL(string: link.url) {
                         Link(destination: url) { Label(link.name, systemImage: "arrow.up.forward.square") }
                     }
@@ -475,9 +568,6 @@ struct GitHubMark: View {
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
     }
 }
-
-/// Who completes a linked task, or did.
-func linkSays(done: Bool) -> String { done ? "Closed on GitHub" : "Closes on GitHub" }
 
 /// A task's check: round, as on Android and the web (docs/words-and-icons.md). Boxes in a note's text stay square.
 struct CheckStyle: ToggleStyle {

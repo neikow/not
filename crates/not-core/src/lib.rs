@@ -1,5 +1,6 @@
 //! Shared core of `not`: Loro documents, SQLite persistence and read model, commands, sync.
 
+mod calendar;
 mod catalog;
 pub mod changelog;
 mod checklist;
@@ -10,6 +11,7 @@ mod filter;
 mod habits;
 mod images;
 mod import;
+mod issue_draft;
 mod links;
 pub mod markdown;
 mod notes;
@@ -34,9 +36,11 @@ pub use error::{Error, Result};
 pub use filter::Defaults as ViewDefaults;
 pub use habits::{EVERY_DAY, Habit, HabitDay, HabitSummary, Period};
 pub use import::{ImportReport, ImportSource};
+pub use issue_draft::IssueDraft;
 pub use links::{GithubIssue, GithubLink, IssueState, TaskLink};
 pub use not_protocol::{
-    IMAGE_SCHEME, PairingLink, ShareInfo, claude_code_command, image_mime, is_image_id, mcp_url, share_url,
+    CreateIssue, CreatedIssue, GithubRepoInfo, GithubStatus, IMAGE_SCHEME, PairingLink, ShareInfo,
+    claude_code_command, image_mime, is_image_id, mcp_url, share_url,
 };
 pub use notes::{Folder, NoteSort, NoteSummary, merge_bodies};
 pub use parse::{ParsedTask, Token, TokenKind, normalize_tag, parse_task, parse_task_at};
