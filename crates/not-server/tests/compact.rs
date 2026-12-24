@@ -7,12 +7,21 @@ use axum::body::Body;
 use axum::http::{Request, header};
 use http_body_util::BodyExt;
 use not_core::{INBOX, Store, SyncClient};
-use not_server::AppState;
+use not_server::{AppState, PairOutcome};
 use rusqlite::{Connection, params};
 use tower::ServiceExt;
 
 fn day() -> not_core::date::Date {
     not_core::date::Date::parse("2026-11-16").unwrap()
+}
+
+/// Pairs a device with a code, and returns its token.
+fn pair(state: &AppState, name: &str) -> String {
+    let code = state.create_pairing_code().unwrap().code;
+    match state.pair_throttled(&code, name, 0).unwrap() {
+        PairOutcome::Paired(paired) => paired.token,
+        _ => panic!("{name} didn't pair"),
+    }
 }
 
 /// A server on disk, listening, with its files removed when dropped.
@@ -34,7 +43,7 @@ impl Server {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let router = not_server::router(state.clone());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let browser = state.add_device("Browser").unwrap().token;
+        let browser = pair(&state, "Browser");
         Self {
             dir,
             state,
@@ -53,7 +62,7 @@ impl Server {
     }
 
     fn client(&self, name: &str) -> SyncClient {
-        SyncClient::new(&self.base, &self.state.add_device(name).unwrap().token)
+        SyncClient::new(&self.base, &pair(&self.state, name))
     }
 
     /// The Inbox on the web, which catches the replica up.
@@ -159,7 +168,7 @@ async fn commands_leave_the_replica_alone() {
     let before = files();
     let command = server.command();
     command.create_pairing_code().unwrap();
-    let agent = command.add_device("Agent").unwrap();
+    let agent = command.add_agent("Agent").unwrap();
     assert_eq!(command.devices().unwrap().len(), 3);
     assert!(command.revoke(agent.device.id).unwrap());
     command.compact().unwrap().unwrap();

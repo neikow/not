@@ -3,7 +3,7 @@
 use std::fmt;
 
 use loro::{ExportMode, LoroDoc, VersionVector};
-use not_protocol::{DocUpdate, LoggedUpdate, PullResponse, PushRequest, Seq};
+use not_protocol::{DocUpdate, LogPosition, LoggedUpdate, PullQuery, PullResponse, PushRequest, Seq};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,8 @@ use crate::store::{ChangeOrigin, Inner, SERVER_VV_KEY, WORKSPACE, new_doc};
 use crate::{Error, Result, Store, storage};
 
 const PULL_SEQ_KEY: &str = "pull_seq";
+/// The last [`LogPosition`] a server answered with, as JSON.
+const LOG_SEEN_KEY: &str = "log_seen";
 const CREDENTIALS_KEY: &str = "sync_credentials";
 
 /// What a paired device needs to reach its server. Stored in the local database next to the replica
@@ -35,10 +37,24 @@ impl fmt::Debug for Credentials {
     }
 }
 
+/// Which of the times the store started over with its server a request belongs to. Two sync rounds
+/// can run at once (Android's worker and [`LiveSync`]), so an answer may arrive after the other
+/// round made the store forget what the server has: it must not bring any of that back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncRound(u64);
+
+/// What to ask the server for next. Pass `round` back to [`Store::apply_pull_in`].
+#[derive(Debug)]
+pub struct NextPull {
+    pub query: PullQuery,
+    pub round: SyncRound,
+}
+
 /// Updates ready to push. Pass back to [`Store::ack_push`] once the server accepted them.
 #[derive(Debug)]
 pub struct Outgoing {
     pub request: PushRequest,
+    pub round: SyncRound,
     version: VersionVector,
 }
 
@@ -59,12 +75,26 @@ impl Store {
         let inner = &mut *guard;
         let tx = inner.db.transaction()?;
         storage::kv_set(&tx, CREDENTIALS_KEY, &json)?;
-        storage::kv_delete(&tx, SERVER_VV_KEY)?;
-        storage::kv_delete(&tx, PULL_SEQ_KEY)?;
+        forget_server_state(&tx)?;
         tx.commit()?;
-        inner.server_vv = VersionVector::default();
-        inner.pull_seq = 0;
+        inner.start_over();
         Ok(())
+    }
+
+    /// Starts over with a server that lost part of its log (ADR 0035): forgets the cursor and what
+    /// the server had, images included, so the next sync pushes all history and pulls from the
+    /// start. Does nothing, and returns false, if that happened since `round`.
+    pub fn forget_server(&self, round: SyncRound) -> Result<bool> {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        if inner.sync_round != round {
+            return Ok(false);
+        }
+        let tx = inner.db.transaction()?;
+        forget_server_state(&tx)?;
+        tx.commit()?;
+        inner.start_over();
+        Ok(true)
     }
 
     pub fn clear_credentials(&self) -> Result<()> {
@@ -85,15 +115,42 @@ impl Store {
                     doc: WORKSPACE.into(),
                     data,
                 }],
+                log: last_seen(&inner)?,
             },
+            round: inner.sync_round,
             version,
         }))
     }
 
-    pub fn ack_push(&self, pushed: Outgoing) -> Result<()> {
+    /// The server has `pushed`; `log` is where it said its log is.
+    pub fn ack_push(&self, pushed: Outgoing, log: Option<&LogPosition>) -> Result<()> {
         let mut inner = self.lock();
+        if !still_holds(&inner, pushed.round, log)? {
+            return Ok(()); // Pushed again next time, which is harmless.
+        }
         inner.server_vv.merge(&pushed.version);
-        storage::kv_set(&inner.db, SERVER_VV_KEY, &inner.server_vv.encode())
+        storage::kv_set(&inner.db, SERVER_VV_KEY, &inner.server_vv.encode())?;
+        remember_position(&inner, log)
+    }
+
+    /// The next pull: everything after the cursor.
+    pub fn next_pull(&self) -> Result<NextPull> {
+        let inner = self.lock();
+        let (run, seen) = last_seen(&inner)?.map_or((None, None), |p| (p.run, Some(p.seq)));
+        Ok(NextPull {
+            query: PullQuery {
+                since: inner.pull_seq,
+                limit: None,
+                run,
+                seen,
+            },
+            round: inner.sync_round,
+        })
+    }
+
+    #[cfg_attr(not(feature = "net"), allow(dead_code))]
+    pub(crate) fn sync_round(&self) -> SyncRound {
+        self.lock().sync_round
     }
 
     /// How far into the server's log this store has pulled.
@@ -101,13 +158,25 @@ impl Store {
         Ok(self.lock().pull_seq)
     }
 
-    /// Imports pulled updates, refreshes the read model and advances the cursor.
+    /// [`Store::apply_pull_in`] for a caller nothing can have overtaken.
     pub fn apply_pull(&self, response: &PullResponse) -> Result<()> {
+        let round = self.lock().sync_round;
+        self.apply_pull_in(round, response)
+    }
+
+    /// Imports pulled updates, refreshes the read model and advances the cursor. An answer that was
+    /// overtaken (see [`SyncRound`]) is still imported, but says nothing about what the server has.
+    pub fn apply_pull_in(&self, round: SyncRound, response: &PullResponse) -> Result<()> {
         let mut inner = self.lock();
+        let holds = still_holds(&inner, round, response.log.as_ref())?;
+        let known = inner.server_vv.clone();
         let result = self.import_pulled(&mut inner, response);
+        if !holds {
+            inner.server_vv = known;
+        }
         // Flush even after a failed import so whatever did apply is persisted and visible.
         let changed = self.flush(&mut inner)?;
-        if result.is_ok() {
+        if result.is_ok() && holds {
             storage::kv_set(&inner.db, SERVER_VV_KEY, &inner.server_vv.encode())?;
             // A concurrent sync round (e.g. a background worker) may already have moved it further.
             if response.seq > inner.pull_seq {
@@ -117,6 +186,7 @@ impl Store {
                 }
                 inner.pull_seq = response.seq;
             }
+            remember_position(&inner, response.log.as_ref())?;
         }
         drop(inner);
         if changed {
@@ -128,17 +198,14 @@ impl Store {
     }
 
     fn import_pulled(&self, inner: &mut Inner, response: &PullResponse) -> Result<()> {
+        let mut waiting = Vec::new();
         for update in &response.updates {
             if update.doc != WORKSPACE {
                 continue; // per-note docs are not implemented yet
             }
             let status = self.doc.import(&update.data)?;
-            if status.pending.is_some() {
-                // Never advance the cursor past ops Loro couldn't apply: they would be lost.
-                return Err(Error::Invalid(format!(
-                    "update {} depends on history this device doesn't have",
-                    update.seq
-                )));
+            if let Some(pending) = status.pending {
+                waiting.push((update.seq, pending));
             }
             // Ops that came from the server are by definition on the server: don't push them back.
             for (peer, &(start, end)) in status.success.iter() {
@@ -146,6 +213,20 @@ impl Store {
                 if known >= start && end > known {
                     inner.server_vv.insert(*peer, end);
                 }
+            }
+        }
+        // A log put back from an older copy can have an update before the history it builds on,
+        // which a device pushed again later (ADR 0035): by now Loro may have applied it.
+        let have = self.doc.oplog_vv();
+        for (seq, pending) in waiting {
+            if pending
+                .iter()
+                .any(|(peer, &(_, end))| have.get(peer).copied().unwrap_or(0) < end)
+            {
+                // Never advance the cursor past ops Loro couldn't apply: they would be lost.
+                return Err(Error::Invalid(format!(
+                    "update {seq} depends on history this device doesn't have"
+                )));
             }
         }
         Ok(())
@@ -200,6 +281,66 @@ pub(crate) fn stored_cursor(db: &Connection) -> Result<Seq> {
         .unwrap_or(0))
 }
 
+impl Inner {
+    /// The in-memory half of [`forget_server_state`], once that is committed.
+    fn start_over(&mut self) {
+        self.server_vv = VersionVector::default();
+        self.pull_seq = 0;
+        self.sync_round.0 += 1;
+    }
+}
+
+/// Drops everything the database says about the server's side. In a transaction, followed by
+/// [`Inner::start_over`].
+fn forget_server_state(db: &rusqlite::Connection) -> Result<()> {
+    storage::kv_delete(db, SERVER_VV_KEY)?;
+    storage::kv_delete(db, PULL_SEQ_KEY)?;
+    storage::kv_delete(db, LOG_SEEN_KEY)?;
+    db.execute("UPDATE blob SET uploaded = 0", [])?;
+    Ok(())
+}
+
+fn stored_position(inner: &Inner) -> Result<Option<LogPosition>> {
+    // Unreadable is like never having had one.
+    Ok(storage::kv_get(&inner.db, LOG_SEEN_KEY)?.and_then(|json| serde_json::from_slice(&json).ok()))
+}
+
+/// The last place in the server's log this device knows of, `None` before its first sync.
+fn last_seen(inner: &Inner) -> Result<Option<LogPosition>> {
+    let cursor = inner.pull_seq;
+    Ok(match stored_position(inner)? {
+        // The cursor is only ahead if a server that doesn't tell its position ran for a while.
+        Some(p) => Some(LogPosition {
+            seq: p.seq.max(cursor),
+            ..p
+        }),
+        None if cursor > 0 => Some(LogPosition {
+            run: None,
+            seq: cursor,
+        }),
+        None => None,
+    })
+}
+
+/// Whether an answer still tells what the server has: not if the store started over since it was
+/// asked for, nor if a later answer came in first.
+fn still_holds(inner: &Inner, round: SyncRound, log: Option<&LogPosition>) -> Result<bool> {
+    let overtaken = match (log, stored_position(inner)?) {
+        (Some(log), Some(stored)) => log.seq < stored.seq,
+        _ => false,
+    };
+    Ok(inner.sync_round == round && !overtaken)
+}
+
+fn remember_position(inner: &Inner, log: Option<&LogPosition>) -> Result<()> {
+    let Some(log) = log else { return Ok(()) };
+    if stored_position(inner)?.as_ref() == Some(log) {
+        return Ok(());
+    }
+    let json = serde_json::to_vec(log).map_err(|e| Error::Invalid(e.to_string()))?;
+    storage::kv_set(&inner.db, LOG_SEEN_KEY, &json)
+}
+
 /// True if `a` contains every op in `b`.
 fn covers(a: &VersionVector, b: &VersionVector) -> bool {
     b.iter()
@@ -218,7 +359,7 @@ mod client {
 
     use futures_util::StreamExt;
     use not_protocol::{
-        API_PREFIX, DeviceInfo, PairRequest, PairResponse, PairingCode, PullQuery, PullResponse, PushResponse,
+        API_PREFIX, DeviceInfo, PairRequest, PairResponse, PairingCode, PullResponse, PushResponse,
     };
     use reqwest::StatusCode;
     use tokio::sync::Notify;
@@ -417,39 +558,16 @@ mod client {
             Ok(())
         }
 
-        /// One round: push local changes, then pull until caught up.
+        /// One round: push local changes, then pull until caught up. If the server lost part of its
+        /// log (ADR 0035), starts over with it first.
         pub async fn sync(&self, store: &Store) -> Result<SyncReport> {
             let mut report = SyncReport::default();
-            if let Some(outgoing) = store.outgoing()? {
-                let response = self
-                    .http
-                    .post(format!("{}/push", self.base))
-                    .bearer_auth(&self.token)
-                    .json(&outgoing.request)
-                    .send()
-                    .await?;
-                let _: PushResponse = checked(response)?.json().await?;
-                store.ack_push(outgoing)?;
-                report.pushed = true;
-            }
-            loop {
-                let query = PullQuery {
-                    since: store.pull_cursor()?,
-                    limit: None,
-                };
-                let response = self
-                    .http
-                    .get(format!("{}/pull", self.base))
-                    .bearer_auth(&self.token)
-                    .query(&query)
-                    .send()
-                    .await?;
-                let pulled: PullResponse = checked(response)?.json().await?;
-                report.pulled += pulled.updates.len();
-                store.apply_pull(&pulled)?;
-                if !pulled.more {
-                    break;
-                }
+            // A store that just started over has nothing the server could find missing, so twice
+            // is enough; the cap keeps a misbehaving server from getting all history in a loop.
+            if !self.sync_docs(store, &mut report).await? && !self.sync_docs(store, &mut report).await? {
+                return Err(Error::Invalid(
+                    "the server keeps asking this device to start over".into(),
+                ));
             }
             // After the text: a note shows up straight away, its images as they arrive.
             match self.sync_images(store, &mut report).await {
@@ -460,8 +578,50 @@ mod client {
             Ok(report)
         }
 
+        /// The text part of a round. False if the server's log isn't the one this device knew: the
+        /// store has forgotten it, and the round has to run again.
+        async fn sync_docs(&self, store: &Store, report: &mut SyncReport) -> Result<bool> {
+            if let Some(outgoing) = store.outgoing()? {
+                let response = self
+                    .http
+                    .post(format!("{}/push", self.base))
+                    .bearer_auth(&self.token)
+                    .json(&outgoing.request)
+                    .send()
+                    .await?;
+                let pushed: PushResponse = checked(response)?.json().await?;
+                if pushed.reset {
+                    store.forget_server(outgoing.round)?;
+                    return Ok(false);
+                }
+                store.ack_push(outgoing, pushed.log.as_ref())?;
+                report.pushed = true;
+            }
+            loop {
+                let next = store.next_pull()?;
+                let response = self
+                    .http
+                    .get(format!("{}/pull", self.base))
+                    .bearer_auth(&self.token)
+                    .query(&next.query)
+                    .send()
+                    .await?;
+                let pulled: PullResponse = checked(response)?.json().await?;
+                if pulled.reset {
+                    store.forget_server(next.round)?;
+                    return Ok(false);
+                }
+                report.pulled += pulled.updates.len();
+                store.apply_pull_in(next.round, &pulled)?;
+                if !pulled.more {
+                    return Ok(true);
+                }
+            }
+        }
+
         /// Uploads images added here, then downloads the ones notes point at that aren't here.
         async fn sync_images(&self, store: &Store, report: &mut SyncReport) -> Result<()> {
+            let round = store.sync_round();
             for id in store.images_to_upload()? {
                 let Some(bytes) = store.image(&id)? else { continue };
                 let response = self
@@ -473,7 +633,7 @@ mod client {
                     .send()
                     .await?;
                 checked(response)?;
-                store.image_uploaded(&id)?;
+                store.image_uploaded(round, &id)?;
                 report.images_up += 1;
             }
             for id in store.missing_images()? {
@@ -488,7 +648,7 @@ mod client {
                     continue;
                 }
                 let bytes = checked(response)?.bytes().await?;
-                store.image_downloaded(&id, &bytes)?;
+                store.image_downloaded(round, &id, &bytes)?;
                 report.images_down += 1;
             }
             Ok(())

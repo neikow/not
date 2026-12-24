@@ -32,8 +32,10 @@ before sending. Nothing is sent otherwise, and there is no crash-reporting servi
 not has no AI of its own and sends nothing to one by itself. You can let an AI agent, such as Claude
 Code, use your sync server: you make it a token in Settings → Sync or on the server.
 
-- The tools an agent gets read and change your tasks, notes and workouts. Its token gives the same access
-  as a paired device, to everything on the server, habits included, so only add agents you trust.
+- An agent can read and change all your tasks, notes and workouts, so only add agents you trust. It
+  can't read your habits, see your devices, add new ones or share your lists.
+- An agent added with version 0.6.1 has the same access as a paired device, to everything on the server,
+  habits included, until you remove it and add it again.
 - What it reads goes to whoever runs the agent and its AI model, under their privacy policy, not this
   one. The developer of not receives none of it.
 - To stop its access, remove it from the devices in Settings → Sync. That doesn't delete what it has

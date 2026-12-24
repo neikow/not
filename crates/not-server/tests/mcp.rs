@@ -7,6 +7,7 @@ use http_body_util::BodyExt;
 use not_core::{Store, SyncClient};
 use not_server::AppState;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 const TODAY: &str = "2026-11-08";
@@ -33,7 +34,7 @@ impl Setup {
         let code = state.create_pairing_code().unwrap().code;
         let client = SyncClient::from_credentials(&SyncClient::pair(&base, &code, "Phone").await.unwrap());
         Self {
-            token: state.add_device("Agent").unwrap().token,
+            token: client.add_agent("Agent").await.unwrap().token,
             state,
             phone: Store::open_in_memory().unwrap(),
             client,
@@ -164,6 +165,144 @@ async fn only_agents_with_a_live_token_get_in() {
         s.send(&[("authorization", &bearer)], ping).await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+/// A fresh directory with the server database path in it, removed when dropped.
+struct Dir(std::path::PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("not-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn db(&self) -> std::path::PathBuf {
+        self.0.join("not.db")
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What `token` gets at the sync API and at `/mcp`.
+async fn access(state: &AppState, token: &str) -> (StatusCode, StatusCode) {
+    let bearer = format!("Bearer {token}");
+    let api = Request::get("/v1/devices").header("authorization", &bearer);
+    let mcp = Request::post("/mcp").header("authorization", &bearer);
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }).to_string();
+    let send = async |request: Request<Body>| {
+        let response = not_server::router(state.clone()).oneshot(request).await;
+        response.unwrap().status()
+    };
+    (
+        send(api.body(Body::empty()).unwrap()).await,
+        send(mcp.body(Body::from(ping)).unwrap()).await,
+    )
+}
+
+/// Agents added with 0.6.1 are among them, stored as any device: they keep what they had.
+#[tokio::test]
+async fn devices_from_before_agents_were_told_apart_keep_their_access() {
+    // Plain, encrypted, and encrypted by the same start that brings the table up to date.
+    for (name, made_with, opened_with) in [
+        ("plain", None, None),
+        ("key", Some("k3y"), Some("k3y")),
+        ("new-key", None, Some("k3y")),
+    ] {
+        let dir = Dir::new(name);
+        let db = rusqlite::Connection::open(dir.db()).unwrap();
+        if let Some(key) = made_with {
+            db.pragma_update(None, "key", key).unwrap();
+        }
+        // The table as 0.6.1 made it.
+        db.execute_batch(
+            "CREATE TABLE device (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                name         TEXT NOT NULL,
+                token_hash   BLOB NOT NULL UNIQUE,
+                created_at   INTEGER NOT NULL,
+                last_seen_at INTEGER
+            );",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO device (name, token_hash, created_at) VALUES ('Phone', ?1, 1)",
+            [Sha256::digest(b"phone-token").to_vec()],
+        )
+        .unwrap();
+        drop(db);
+
+        let state = AppState::open_with_key(dir.db(), opened_with).unwrap();
+        let both = (StatusCode::OK, StatusCode::OK);
+        assert_eq!(access(&state, "phone-token").await, both, "{name}");
+        let request = Request::post("/v1/agents")
+            .header("authorization", "Bearer phone-token")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"name":"Agent"}"#))
+            .unwrap();
+        let response = not_server::router(state.clone()).oneshot(request).await.unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let agent: Value = serde_json::from_slice(&body).unwrap();
+        let agent = agent["token"].as_str().unwrap();
+        let mcp_only = (StatusCode::FORBIDDEN, StatusCode::OK);
+        assert_eq!(access(&state, agent).await, mcp_only, "{name}");
+        drop(state);
+
+        let again = AppState::open_with_key(dir.db(), opened_with).unwrap();
+        assert_eq!(access(&again, "phone-token").await, both, "{name}, reopened");
+        assert_eq!(access(&again, agent).await, mcp_only, "{name}, reopened");
+    }
+}
+
+#[tokio::test]
+async fn the_command_line_adds_lists_and_revokes_agents() {
+    let dir = Dir::new("cli");
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_not-server"))
+            .args(args)
+            .env("NOT_DB", dir.db())
+            .env_remove("NOT_DB_KEY")
+            .env_remove("NOT_DB_KEY_FILE")
+            .env_remove("NOT_PUBLIC_URL")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let said = run(&["mcp", "https://not.example", "Claude Code"]);
+    let token = said.split("Bearer ").nth(1).unwrap().split('"').next().unwrap();
+    let state = AppState::open(dir.db()).unwrap();
+    assert_eq!(
+        access(&state, token).await,
+        (StatusCode::FORBIDDEN, StatusCode::OK)
+    );
+    let code = state.create_pairing_code().unwrap().code;
+    state.pair_throttled(&code, "Phone", 0).unwrap();
+
+    let listed = run(&["devices"]);
+    let kind = |name: &str| {
+        let line = listed.lines().find(|l| l.contains(name)).unwrap();
+        line.split(name)
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+    };
+    assert_eq!(
+        (kind("Claude Code"), kind("Phone")),
+        ("agent", "device"),
+        "{listed}"
+    );
+
+    let id = state.devices().unwrap()[0].id.to_string();
+    run(&["revoke", &id]);
+    let gone = (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED);
+    assert_eq!(access(&state, token).await, gone);
 }
 
 #[tokio::test]

@@ -17,8 +17,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use not_protocol::{
-    API_PREFIX, AddAgent, CreateShare, DeviceInfo, LoggedUpdate, PairRequest, PairResponse, PairingCode,
-    Poke, PullQuery, PullResponse, PushRequest, PushResponse, Seq, ShareInfo,
+    API_PREFIX, AddAgent, CreateShare, DeviceInfo, LogPosition, LoggedUpdate, PairRequest, PairResponse,
+    PairingCode, Poke, PullQuery, PullResponse, PushRequest, PushResponse, Seq, ShareInfo,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -74,6 +74,14 @@ pub enum PairOutcome {
 /// The paired device a request is authenticated as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DeviceId(i64);
+
+/// Whose token a request carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Device(DeviceId),
+    /// An AI agent: `/mcp` and nothing else (ADR 0034).
+    Agent,
+}
 
 /// What a compaction did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,12 +172,20 @@ impl AppState {
                 data       BLOB NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            -- One row per start of the server, so devices can tell when these files were put back
+            -- from an older copy (ADR 0035). A run's updates end where the next run starts.
+            CREATE TABLE IF NOT EXISTS log_run (
+                n     INTEGER PRIMARY KEY AUTOINCREMENT,
+                id    TEXT NOT NULL UNIQUE,
+                start INTEGER NOT NULL  -- the log's head at that moment
+            );
             CREATE TABLE IF NOT EXISTS device (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
                 name         TEXT NOT NULL,
                 token_hash   BLOB NOT NULL UNIQUE,
                 created_at   INTEGER NOT NULL,
-                last_seen_at INTEGER
+                last_seen_at INTEGER,
+                agent        INTEGER NOT NULL DEFAULT 0  -- 1: an AI agent, let in at /mcp only
             );
             CREATE TABLE IF NOT EXISTS pairing_code (
                 code_hash  BLOB PRIMARY KEY,
@@ -192,6 +208,12 @@ impl AppState {
             );
             ",
         )?;
+        mark_agents(&db)?;
+        // Before anything can be appended: what this run adds must never pass for an earlier run's.
+        db.execute(
+            "INSERT INTO log_run (id, start) SELECT ?1, coalesce(max(seq), 0) FROM update_log",
+            [&random_token()[..32]],
+        )?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
             pokes: broadcast::channel(64).0,
@@ -213,9 +235,20 @@ impl AppState {
 
     fn catch_up(&self, store: &not_core::Store) -> Result<(), Box<dyn std::error::Error>> {
         loop {
-            let since = store.pull_cursor()?;
-            let (updates, seq, more) = {
+            let next = store.next_pull()?;
+            let since = next.query.since;
+            let (updates, seq, more, log) = {
                 let db = self.db.lock().unwrap();
+                if lost(&db, next.query.position().as_ref())? {
+                    drop(db);
+                    // Only the log was put back. What the replica has goes in it again, so web
+                    // edits it lost aren't lost.
+                    if store.forget_server(next.round)? {
+                        tracing::warn!("the log is older than the web replica: adding what it lost");
+                        self.publish_replica();
+                    }
+                    continue;
+                }
                 let mut stmt = db.prepare_cached(
                     "SELECT seq, doc, data FROM update_log WHERE seq > ?1 ORDER BY seq LIMIT ?2",
                 )?;
@@ -231,12 +264,20 @@ impl AppState {
                 let more = rows.len() > MAX_PULL_LIMIT as usize;
                 let rows: Vec<_> = rows.into_iter().take(MAX_PULL_LIMIT as usize).collect();
                 let seq = rows.last().map_or(since, |u| u.seq);
-                (rows, seq, more)
+                (rows, seq, more, log_position(&db)?)
             };
-            if updates.is_empty() {
+            // With nothing new, still note this run once, so a later loss shows.
+            if updates.is_empty() && log.run == next.query.run {
                 return Ok(());
             }
-            store.apply_pull(&PullResponse { updates, seq, more })?;
+            let response = PullResponse {
+                updates,
+                seq,
+                more,
+                log: Some(log),
+                reset: false,
+            };
+            store.apply_pull_in(next.round, &response)?;
             if !more {
                 return Ok(());
             }
@@ -371,9 +412,9 @@ impl AppState {
             Ok(None) => return,
             Err(e) => return tracing::error!(error = %e, "web replica: nothing to push"),
         };
-        let seq = {
+        let log = {
             let mut db = self.db.lock().unwrap();
-            let result = (|| -> rusqlite::Result<Seq> {
+            let result = (|| -> rusqlite::Result<LogPosition> {
                 let tx = db.transaction()?;
                 let now = now_millis();
                 for update in &outgoing.request.updates {
@@ -382,19 +423,19 @@ impl AppState {
                         params![update.doc, REPLICA_PUSHER, update.data, now],
                     )?;
                 }
-                let seq = tx.query_row("SELECT coalesce(max(seq), 0) FROM update_log", [], |r| r.get(0))?;
+                let log = log_position(&tx)?;
                 tx.commit()?;
-                Ok(seq)
+                Ok(log)
             })();
             match result {
-                Ok(seq) => seq,
+                Ok(log) => log,
                 Err(e) => return tracing::error!(error = %e, "web replica: push failed"),
             }
         };
-        if let Err(e) = store.ack_push(outgoing) {
+        if let Err(e) = store.ack_push(outgoing, Some(&log)) {
             tracing::error!(error = %e, "web replica: ack failed");
         }
-        let _ = self.pokes.send(seq);
+        let _ = self.pokes.send(log.seq);
     }
 
     // ---- images ----
@@ -486,13 +527,14 @@ impl AppState {
     pub fn devices(&self) -> rusqlite::Result<Vec<DeviceInfo>> {
         let db = self.db.lock().unwrap();
         let mut stmt =
-            db.prepare_cached("SELECT id, name, created_at, last_seen_at FROM device ORDER BY id")?;
+            db.prepare_cached("SELECT id, name, created_at, last_seen_at, agent FROM device ORDER BY id")?;
         let rows = stmt.query_map([], |r| {
             Ok(DeviceInfo {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 created_at: r.get(2)?,
                 last_seen_at: r.get(3)?,
+                agent: r.get(4)?,
             })
         })?;
         rows.collect()
@@ -549,27 +591,27 @@ impl AppState {
         if consumed == 0 {
             return Ok(None);
         }
-        let paired = insert_device(&tx, &name, now)?;
+        let paired = insert_device(&tx, &name, false, now)?;
         tx.commit()?;
         Ok(Some(paired))
     }
 
-    /// Registers a device without a pairing code, for whoever could make a code as well: a paired
-    /// device or the CLI on the host.
-    pub fn add_device(&self, name: &str) -> rusqlite::Result<PairResponse> {
-        insert_device(&self.db.lock().unwrap(), &device_name(name), now_millis())
+    /// Lets an AI agent in, for whoever could pair a device as well: a paired device or the CLI on
+    /// the host. It's listed and revoked as a device, but its token only opens `/mcp`.
+    pub fn add_agent(&self, name: &str) -> rusqlite::Result<PairResponse> {
+        insert_device(&self.db.lock().unwrap(), &device_name(name), true, now_millis())
     }
 
-    fn authenticate(&self, token: &str) -> rusqlite::Result<Option<DeviceId>> {
+    fn authenticate(&self, token: &str) -> rusqlite::Result<Option<Caller>> {
         let db = self.db.lock().unwrap();
-        let id: Option<i64> = db
+        let found: Option<(i64, bool)> = db
             .query_row(
-                "SELECT id FROM device WHERE token_hash = ?1",
+                "SELECT id, agent FROM device WHERE token_hash = ?1",
                 [hash(token)],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some(id) = id {
+        if let Some((id, _)) = found {
             let now = now_millis();
             db.execute(
                 "UPDATE device SET last_seen_at = ?2
@@ -577,7 +619,13 @@ impl AppState {
                 params![id, now, LAST_SEEN_GRANULARITY_MS],
             )?;
         }
-        Ok(id.map(DeviceId))
+        Ok(found.map(|(id, agent)| {
+            if agent {
+                Caller::Agent
+            } else {
+                Caller::Device(DeviceId(id))
+            }
+        }))
     }
 
     fn is_paired(&self, device: DeviceId) -> rusqlite::Result<bool> {
@@ -638,7 +686,29 @@ async fn security_headers(mut response: Response) -> Response {
     response
 }
 
+/// For the sync API. An agent gets 403: 401 tells an app that its device was revoked.
 async fn require_device(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    match bearer(&state, &request) {
+        Ok(Caller::Device(device)) => {
+            request.extensions_mut().insert(device);
+            next.run(request).await
+        }
+        Ok(Caller::Agent) => StatusCode::FORBIDDEN.into_response(),
+        Err(refusal) => refusal,
+    }
+}
+
+/// For `/mcp`: agents, and devices, since agents added with 0.6.1 are stored as devices.
+async fn require_agent_or_device(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match bearer(&state, &request) {
+        Ok(Caller::Agent | Caller::Device(_)) => next.run(request).await,
+        Err(refusal) => refusal,
+    }
+}
+
+/// Whose token the request carries; otherwise what to answer instead.
+#[allow(clippy::result_large_err)]
+fn bearer(state: &AppState, request: &Request) -> Result<Caller, Response> {
     let presented = request
         .headers()
         .get(header::AUTHORIZATION)
@@ -646,12 +716,9 @@ async fn require_device(State(state): State<AppState>, mut request: Request, nex
         .and_then(|v| v.strip_prefix("Bearer "));
     // Tokens are 256-bit random values looked up by hash, so the lookup's timing reveals nothing useful.
     match presented.map(|token| state.authenticate(token)) {
-        Some(Ok(Some(device))) => {
-            request.extensions_mut().insert(device);
-            next.run(request).await
-        }
-        Some(Err(e)) => AppError(e).into_response(),
-        _ => StatusCode::UNAUTHORIZED.into_response(),
+        Some(Ok(Some(caller))) => Ok(caller),
+        Some(Err(e)) => Err(AppError(e).into_response()),
+        _ => Err(StatusCode::UNAUTHORIZED.into_response()),
     }
 }
 
@@ -681,7 +748,7 @@ async fn add_agent(
     Extension(caller): Extension<DeviceId>,
     Json(request): Json<AddAgent>,
 ) -> Result<Json<PairResponse>, AppError> {
-    let added = state.add_device(&request.name)?;
+    let added = state.add_agent(&request.name)?;
     tracing::info!(id = added.device.id, name = %added.device.name, by = caller.0, "agent added");
     Ok(Json(added))
 }
@@ -775,9 +842,22 @@ async fn push(
     Extension(device): Extension<DeviceId>,
     Json(request): Json<PushRequest>,
 ) -> Result<Json<PushResponse>, AppError> {
-    let seq = {
+    let log = {
         let mut db = state.db.lock().unwrap();
-        let tx = db.transaction()?;
+        // Immediate, as it reads before it writes: a CLI command may write in between.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if lost(&tx, request.log.as_ref())? {
+            tracing::warn!(
+                device = device.0,
+                "the log lost what this device saw: it starts over"
+            );
+            let log = log_position(&tx)?;
+            return Ok(Json(PushResponse {
+                seq: log.seq,
+                log: Some(log),
+                reset: true,
+            }));
+        }
         let now = now_millis();
         for update in &request.updates {
             tx.execute(
@@ -785,17 +865,22 @@ async fn push(
                 params![update.doc, device.0.to_string(), update.data, now],
             )?;
         }
-        let seq: Seq = tx.query_row("SELECT coalesce(max(seq), 0) FROM update_log", [], |r| r.get(0))?;
+        let log = log_position(&tx)?;
         tx.commit()?;
-        seq
+        log
     };
+    let seq = log.seq;
     if !request.updates.is_empty() {
         tracing::debug!(device = device.0, count = request.updates.len(), seq, "push");
         // No listeners is fine.
         let _ = state.pokes.send(seq);
         state.compact_if_long();
     }
-    Ok(Json(PushResponse { seq }))
+    Ok(Json(PushResponse {
+        seq,
+        log: Some(log),
+        reset: false,
+    }))
 }
 
 async fn pull(
@@ -805,6 +890,18 @@ async fn pull(
 ) -> Result<Json<PullResponse>, AppError> {
     let limit = query.limit.unwrap_or(DEFAULT_PULL_LIMIT).clamp(1, MAX_PULL_LIMIT);
     let db = state.db.lock().unwrap();
+    if lost(&db, query.position().as_ref())? {
+        tracing::warn!(
+            device = device.0,
+            "the log lost what this device saw: it starts over"
+        );
+        return Ok(Json(PullResponse {
+            seq: query.since,
+            log: Some(log_position(&db)?),
+            reset: true,
+            ..Default::default()
+        }));
+    }
     let mut stmt = db.prepare_cached(
         "SELECT seq, doc, device, data FROM update_log WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
@@ -829,7 +926,50 @@ async fn pull(
         .filter(|(_, pusher)| *pusher != own)
         .map(|(u, _)| u)
         .collect();
-    Ok(Json(PullResponse { updates, seq, more }))
+    Ok(Json(PullResponse {
+        updates,
+        seq,
+        more,
+        log: Some(log_position(&db)?),
+        reset: false,
+    }))
+}
+
+/// Where the log is now, for devices to remember. The run is read back rather than kept in memory:
+/// a CLI command beside the server starts one too, and the latest is the one that goes on.
+fn log_position(db: &Connection) -> rusqlite::Result<LogPosition> {
+    db.query_row(
+        "SELECT (SELECT id FROM log_run ORDER BY n DESC LIMIT 1),
+                (SELECT coalesce(max(seq), 0) FROM update_log)",
+        [],
+        |r| {
+            Ok(LogPosition {
+                run: r.get(0)?,
+                seq: r.get(1)?,
+            })
+        },
+    )
+}
+
+/// Whether the log no longer holds what a device saw at `position`, because the files were put back
+/// from an older copy (ADR 0035): the run it saw isn't in them, or ended before what it saw. Goes
+/// by seqs alone, so rows a compaction folded aren't missed.
+fn lost(db: &Connection, position: Option<&LogPosition>) -> rusqlite::Result<bool> {
+    let Some(LogPosition { run, seq }) = position else {
+        return Ok(false); // an app from before positions, or a device that starts from nothing
+    };
+    let head = "(SELECT coalesce(max(seq), 0) FROM update_log)";
+    let end: Option<Seq> = match run {
+        Some(run) => db
+            .prepare_cached(&format!(
+                "SELECT coalesce((SELECT start FROM log_run WHERE n > r.n ORDER BY n LIMIT 1), {head})
+                 FROM log_run r WHERE id = ?1"
+            ))?
+            .query_row([run], |r| r.get(0))
+            .optional()?,
+        None => Some(db.query_row(&format!("SELECT {head}"), [], |r| r.get(0))?),
+    };
+    Ok(end.is_none_or(|end| *seq > end))
 }
 
 async fn ws(
@@ -880,11 +1020,31 @@ async fn send_poke(socket: &mut WebSocket, seq: Seq) -> Result<(), axum::Error> 
     socket.send(Message::Text(text.into())).await
 }
 
-fn insert_device(db: &Connection, name: &str, now: i64) -> rusqlite::Result<PairResponse> {
+/// Adds the `agent` column to a database from before it. Everyone in it stays a device: agents
+/// added with 0.6.1 can't be told apart.
+fn mark_agents(db: &Connection) -> rusqlite::Result<()> {
+    let there = || {
+        db.query_row(
+            "SELECT count(*) > 0 FROM pragma_table_info('device') WHERE name = 'agent'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !there()?
+        && let Err(e) = db.execute("ALTER TABLE device ADD COLUMN agent INTEGER NOT NULL DEFAULT 0", [])
+        // Unless the server and a command opened the database at once, and the other one added it.
+        && !there()?
+    {
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn insert_device(db: &Connection, name: &str, agent: bool, now: i64) -> rusqlite::Result<PairResponse> {
     let token = random_token();
     db.execute(
-        "INSERT INTO device (name, token_hash, created_at) VALUES (?1, ?2, ?3)",
-        params![name, hash(&token), now],
+        "INSERT INTO device (name, token_hash, created_at, agent) VALUES (?1, ?2, ?3, ?4)",
+        params![name, hash(&token), now, agent],
     )?;
     Ok(PairResponse {
         device: DeviceInfo {
@@ -892,6 +1052,7 @@ fn insert_device(db: &Connection, name: &str, now: i64) -> rusqlite::Result<Pair
             name: name.to_owned(),
             created_at: now,
             last_seen_at: None,
+            agent,
         },
         token,
     })
@@ -1207,7 +1368,7 @@ mod tests {
                     [&out.request.updates[0].data],
                 )
                 .unwrap();
-            self.phone.ack_push(out).unwrap();
+            self.phone.ack_push(out, None).unwrap();
         }
 
         /// How many tasks someone new to the log ends up with.

@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,10 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
-        let state = AppState::in_memory().unwrap();
+        Self::serve(AppState::in_memory().unwrap()).await
+    }
+
+    async fn serve(state: AppState) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let router = not_server::router(state.clone());
@@ -166,13 +170,141 @@ async fn a_paired_device_lets_an_agent_in() {
             .any(|d| d.id == agent.device.id)
     );
 
-    let as_agent = SyncClient::new(&server.base, &agent.token);
-    as_agent.devices().await.unwrap();
     phone.revoke(agent.device.id).await.unwrap();
-    assert!(matches!(as_agent.devices().await, Err(Error::Unauthorized)));
+    assert_eq!(phone.devices().await.unwrap().len(), 1);
     // Nobody without a token of their own makes one.
     let stranger = SyncClient::new(&server.base, "nope");
     assert!(matches!(stranger.add_agent("x").await, Err(Error::Unauthorized)));
+}
+
+/// The status of a request made with `token`, driven through the router in-process.
+async fn status(state: &AppState, token: &str, method: &str, path: &str, body: &str) -> u16 {
+    use tower::ServiceExt;
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_owned()))
+        .unwrap();
+    let response = not_server::router(state.clone()).oneshot(request).await.unwrap();
+    response.status().as_u16()
+}
+
+const PING: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+
+/// 403 rather than 401, which would tell an app that its device was revoked.
+#[tokio::test]
+async fn an_agents_token_only_opens_mcp() {
+    let server = Server::start().await;
+    let phone = server.client("Phone").await;
+    let agent = phone.add_agent("Agent").await.unwrap();
+    let share = phone.create_share(INBOX, false).await.unwrap();
+    let blob = format!("/v1/blobs/{}.png", "0".repeat(64));
+    let phone_id = phone.devices().await.unwrap()[0].id;
+
+    for (method, path, body) in [
+        ("POST", "/v1/push", r#"{"updates":[]}"#),
+        ("GET", "/v1/pull?since=0", ""),
+        ("GET", "/v1/ws", ""),
+        ("POST", "/v1/pairings", ""),
+        ("POST", "/v1/agents", r#"{"name":"Spare"}"#),
+        ("GET", "/v1/devices", ""),
+        ("DELETE", &format!("/v1/devices/{phone_id}"), ""),
+        ("GET", "/v1/shares", ""),
+        ("POST", "/v1/shares", r#"{"list_id":"inbox","can_edit":true}"#),
+        ("DELETE", &format!("/v1/shares/{}", share.id), ""),
+        ("GET", &blob, ""),
+        ("PUT", &blob, "x"),
+    ] {
+        let refused = status(&server.state, &agent.token, method, path, body).await;
+        assert_eq!(refused, 403, "{method} {path}");
+    }
+    let mut request = format!("{}/v1/ws", server.base.replace("http", "ws"))
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "authorization",
+        format!("Bearer {}", agent.token).parse().unwrap(),
+    );
+    let Err(tokio_tungstenite::tungstenite::Error::Http(refused)) =
+        tokio_tungstenite::connect_async(request).await
+    else {
+        panic!("an agent opened the WebSocket")
+    };
+    assert_eq!(refused.status(), 403);
+
+    // Nothing came of any of it.
+    let names: Vec<String> = phone
+        .devices()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(names, ["Phone", "Agent"]);
+    assert_eq!(phone.shares().await.unwrap(), [share]);
+
+    assert_eq!(
+        status(&server.state, &agent.token, "POST", "/mcp", PING).await,
+        200
+    );
+}
+
+#[tokio::test]
+async fn revoking_an_agent_ends_its_access() {
+    let server = Server::start().await;
+    let phone = server.client("Phone").await;
+    let agent = phone.add_agent("Agent").await.unwrap();
+    let spare = SyncClient::new(&server.base, &agent.token)
+        .add_agent("Spare")
+        .await;
+    assert!(matches!(spare, Err(Error::Status(403))), "{spare:?}");
+
+    phone.revoke(agent.device.id).await.unwrap();
+    assert_eq!(
+        status(&server.state, &agent.token, "POST", "/mcp", PING).await,
+        401
+    );
+    assert_eq!(
+        status(&server.state, &agent.token, "GET", "/v1/devices", "").await,
+        401
+    );
+}
+
+#[tokio::test]
+async fn devices_say_which_are_agents() {
+    use tower::ServiceExt;
+    let server = Server::start().await;
+    let phone = server.pair("Phone").await;
+    let agent = SyncClient::from_credentials(&phone)
+        .add_agent("Agent")
+        .await
+        .unwrap();
+    // Pairing by code makes a device, whoever sends the code.
+    let code = server.state.create_pairing_code().unwrap().code;
+    let request = format!(r#"{{"code":"{code}","name":"Mac"}}"#);
+    let paired = status(&server.state, &agent.token, "POST", "/v1/pair", &request).await;
+    assert_eq!(paired, 200);
+
+    let request = axum::http::Request::get("/v1/devices")
+        .header("authorization", format!("Bearer {}", phone.token))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = not_server::router(server.state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let devices: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+    let agents: Vec<_> = devices
+        .iter()
+        .map(|d| (d["name"].as_str().unwrap(), d.get("agent")))
+        .collect();
+    let yes = serde_json::Value::Bool(true);
+    assert_eq!(agents, [("Phone", None), ("Agent", Some(&yes)), ("Mac", None)]);
 }
 
 #[tokio::test]
@@ -359,4 +491,375 @@ async fn compacting_the_log_keeps_every_device_whole() {
     phone_client.sync(&phone).await.unwrap();
     assert_eq!(phone.all_tasks().unwrap().len(), 31);
     assert_eq!(before.seq, 30, "the snapshot kept the last row's seq");
+}
+
+// ---- a server put back from an older copy (ADR 0035) ----
+
+/// A server on files, whose files can be copied and put back.
+struct Restorable {
+    dir: PathBuf,
+    /// Names the next copy or restored folder.
+    n: usize,
+    live: PathBuf,
+    server: Server,
+}
+
+impl Restorable {
+    async fn start(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("not-restore-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let live = dir.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let server = Server::serve(AppState::open(live.join("not.db")).unwrap()).await;
+        Self {
+            dir,
+            n: 0,
+            live,
+            server,
+        }
+    }
+
+    /// Copies files into a new folder: from each source, the web replica's or the log's.
+    fn copy(&mut self, sources: &[(&Path, bool)]) -> PathBuf {
+        self.n += 1;
+        let to = self.dir.join(self.n.to_string());
+        std::fs::create_dir_all(&to).unwrap();
+        for (from, replica) in sources {
+            for file in std::fs::read_dir(from).unwrap() {
+                let file = file.unwrap();
+                if file.file_name().to_string_lossy().contains("replica") == *replica {
+                    std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
+                }
+            }
+        }
+        to
+    }
+
+    fn backup(&mut self) -> PathBuf {
+        let live = self.live.clone();
+        self.copy(&[(&live, false), (&live, true)])
+    }
+
+    /// Starts again, at another address, on a copy of these files.
+    async fn run_on(&mut self, log: &Path, replica: &Path) {
+        self.live = self.copy(&[(log, false), (replica, true)]);
+        self.server = Server::serve(AppState::open(self.live.join("not.db")).unwrap()).await;
+    }
+
+    async fn restore(&mut self, backup: &Path) {
+        self.run_on(backup, backup).await;
+    }
+
+    /// A device paired before, at the server's current address.
+    fn client(&self, device: &Credentials) -> SyncClient {
+        SyncClient::new(&self.server.base, &device.token)
+    }
+
+    async fn sync(&self, device: &Credentials, store: &Store) -> not_core::SyncReport {
+        self.client(device).sync(store).await.unwrap()
+    }
+
+    /// What a device paired just now gets.
+    async fn fresh(&self) -> Vec<String> {
+        let store = Store::open_in_memory().unwrap();
+        self.server.client("Fresh").await.sync(&store).await.unwrap();
+        titles(&store)
+    }
+}
+
+impl Drop for Restorable {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn titles(store: &Store) -> Vec<String> {
+    let mut titles: Vec<_> = store.all_tasks().unwrap().into_iter().map(|t| t.title).collect();
+    titles.sort();
+    titles
+}
+
+fn add(store: &Store, title: &str) {
+    store.add_task(INBOX, title, day()).unwrap();
+}
+
+fn memory() -> Store {
+    Store::open_in_memory().unwrap()
+}
+
+#[tokio::test]
+async fn devices_notice_a_server_restored_from_an_older_backup() {
+    let mut s = Restorable::start("older").await;
+    let (a, b) = (memory(), memory());
+    let (ca, cb) = (s.server.pair("A").await, s.server.pair("B").await);
+    add(&a, "one");
+    s.sync(&ca, &a).await;
+    s.sync(&cb, &b).await;
+    let backup = s.backup();
+    for title in ["two", "three", "four"] {
+        add(&a, title);
+        s.sync(&ca, &a).await;
+        s.sync(&cb, &b).await;
+    }
+
+    s.restore(&backup).await;
+    add(&a, "after");
+    assert!(s.sync(&ca, &a).await.pushed);
+    s.sync(&cb, &b).await;
+    let all = ["after", "four", "one", "three", "two"];
+    assert_eq!(titles(&b), all);
+    assert_eq!(s.fresh().await, all);
+
+    // Once is enough: no more resets, with the server started again or not.
+    s.sync(&ca, &a).await;
+    for restart in [false, true] {
+        if restart {
+            let live = s.live.clone();
+            s.restore(&live).await;
+        }
+        for (device, store) in [(&ca, &a), (&cb, &b)] {
+            let report = s.sync(device, store).await;
+            assert_eq!((report.pushed, report.pulled), (false, 0));
+        }
+    }
+    // The backup's row and one full push per device: nothing was appended before starting over.
+    assert_eq!(s.server.state.compact().unwrap().unwrap().rows, 3);
+}
+
+/// A device that never saw what was lost takes the log past everyone's cursor before they're back.
+#[tokio::test]
+async fn devices_notice_even_after_the_log_has_grown_past_them() {
+    let mut s = Restorable::start("grown").await;
+    let (a, b, c) = (memory(), memory(), memory());
+    let (ca, cb, cc) = (
+        s.server.pair("A").await,
+        s.server.pair("B").await,
+        s.server.pair("C").await,
+    );
+    add(&a, "one");
+    s.sync(&ca, &a).await;
+    s.sync(&cc, &c).await;
+    let backup = s.backup();
+    add(&a, "lost");
+    s.sync(&ca, &a).await;
+    s.sync(&cb, &b).await;
+
+    s.restore(&backup).await;
+    for i in 0..5 {
+        add(&c, &format!("new {i}"));
+        let report = s.sync(&cc, &c).await;
+        assert_eq!(report.pulled, 0, "C saw nothing that was lost: no reset");
+    }
+    // Nothing of its own to push: it notices when it pulls.
+    s.sync(&cb, &b).await;
+    s.sync(&ca, &a).await;
+    s.sync(&cc, &c).await;
+    let all = ["lost", "new 0", "new 1", "new 2", "new 3", "new 4", "one"];
+    for store in [&a, &b, &c] {
+        assert_eq!(titles(store), all);
+    }
+    assert_eq!(s.fresh().await, all);
+}
+
+#[tokio::test]
+async fn restarts_compaction_and_an_empty_log_are_not_a_loss() {
+    let mut s = Restorable::start("same").await;
+    let (a, b) = (memory(), memory());
+    let (ca, cb) = (s.server.pair("A").await, s.server.pair("B").await);
+    let quiet = |r: not_core::SyncReport| assert_eq!((r.pushed, r.pulled), (false, 0));
+    quiet(s.sync(&ca, &a).await);
+    let live = s.live.clone();
+    s.restore(&live).await;
+    quiet(s.sync(&ca, &a).await);
+
+    for i in 0..4 {
+        add(&a, &format!("task {i}"));
+        s.sync(&ca, &a).await;
+        if i == 1 {
+            s.sync(&cb, &b).await;
+        }
+    }
+    assert_eq!(s.server.state.compact().unwrap().unwrap().rows, 4);
+    // A CLI command beside the running server.
+    drop(AppState::open_for_command(s.live.join("not.db"), None).unwrap());
+    quiet(s.sync(&ca, &a).await);
+    let live = s.live.clone();
+    s.restore(&live).await;
+    quiet(s.sync(&ca, &a).await);
+    // B is behind the snapshot: it only pulls that.
+    let report = s.sync(&cb, &b).await;
+    assert_eq!((report.pushed, report.pulled), (false, 1));
+    assert_eq!(titles(&b).len(), 4);
+}
+
+#[tokio::test]
+async fn a_web_replica_ahead_of_a_restored_log_puts_its_edits_back() {
+    let mut s = Restorable::start("replica").await;
+    let a = memory();
+    let ca = s.server.pair("A").await;
+    let browser = s.server.pair("Browser").await.token;
+    add(&a, "one");
+    s.sync(&ca, &a).await;
+    let backup = s.backup();
+    web(&s.server.state, &browser, Some("from the web")).await;
+
+    // The log alone is put back; the phone never saw the web's task.
+    let replica = s.live.clone();
+    s.run_on(&backup, &replica).await;
+    for i in 0..3 {
+        add(&a, &format!("new {i}"));
+        s.sync(&ca, &a).await;
+    }
+    let page = web(&s.server.state, &browser, None).await;
+    assert!(page.contains("from the web") && page.contains("new 2"), "{page}");
+    s.sync(&ca, &a).await;
+    let all = ["from the web", "new 0", "new 1", "new 2", "one"];
+    assert_eq!(titles(&a), all);
+    assert_eq!(s.fresh().await, all);
+}
+
+/// Opens the inbox in a browser, or adds a task to it.
+async fn web(state: &AppState, token: &str, add: Option<&str>) -> String {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let request = match add {
+        None => axum::http::Request::get("/l/inbox").body(axum::body::Body::empty()),
+        Some(text) => axum::http::Request::post("/l/inbox/add")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(format!("text={}", text.replace(' ', "+")).into()),
+    };
+    let mut request = request.unwrap();
+    request
+        .headers_mut()
+        .insert("cookie", format!("not_session={token}").parse().unwrap());
+    let response = not_server::router(state.clone()).oneshot(request).await.unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+#[tokio::test]
+async fn images_a_restored_server_lost_are_sent_again() {
+    let mut s = Restorable::start("images").await;
+    let a = memory();
+    let ca = s.server.pair("A").await;
+    add(&a, "one");
+    s.sync(&ca, &a).await;
+    let backup = s.backup();
+    let png = b"\x89PNG\r\n\x1a\nnot really pixels";
+    let id = a.add_image(png).unwrap();
+    a.create_note(None, &format!("Trip\n{}", not_core::markdown::image_markup(&id)))
+        .unwrap();
+    assert_eq!(s.sync(&ca, &a).await.images_up, 1);
+
+    s.restore(&backup).await;
+    assert_eq!(s.sync(&ca, &a).await.images_up, 1);
+    assert_eq!(s.sync(&ca, &a).await.images_up, 0);
+    let fresh = memory();
+    let report = s.server.client("Fresh").await.sync(&fresh).await.unwrap();
+    assert_eq!(report.images_down, 1);
+    assert_eq!(fresh.image(&id).unwrap().as_deref(), Some(&png[..]));
+}
+
+/// An app from before positions: what it sends, and that nothing it reads has changed.
+#[tokio::test]
+async fn an_old_app_syncs_with_a_new_server() {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let server = Server::start().await;
+    let old = server.pair("Old app").await.token;
+    let send = |method: &str, path: &str, body: String| {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {old}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let router = not_server::router(server.state.clone());
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        }
+    };
+    let push = r#"{"updates":[{"doc":"workspace","data":"AAH+/w=="}]}"#;
+    assert_eq!(send("POST", "/v1/push", push.into()).await["seq"], 1);
+    // Even with a cursor past the head: it couldn't act on being told.
+    let pulled = send("GET", "/v1/pull?since=9", String::new()).await;
+    assert_eq!(
+        (&pulled["seq"], &pulled["more"]),
+        (&serde_json::json!(9), &serde_json::json!(false))
+    );
+    assert_eq!(pulled["updates"], serde_json::json!([]));
+    assert_eq!(send("POST", "/v1/push", push.into()).await["seq"], 2);
+}
+
+/// A server from before positions, with answers written out as it gave them.
+async fn old_server() -> String {
+    use axum::extract::{Query, State};
+    use axum::routing::{get, post};
+    use serde_json::{Value, json};
+    type Log = Arc<Mutex<Vec<Value>>>;
+    async fn push(State(log): State<Log>, axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
+        let mut log = log.lock().unwrap();
+        log.extend(body["updates"].as_array().unwrap().iter().cloned());
+        axum::Json(json!({"seq": log.len()}))
+    }
+    async fn pull(
+        State(log): State<Log>,
+        Query(query): Query<std::collections::HashMap<String, String>>,
+    ) -> axum::Json<Value> {
+        let log = log.lock().unwrap();
+        let since: usize = query["since"].parse().unwrap();
+        let updates: Vec<_> = log
+            .iter()
+            .enumerate()
+            .skip(since)
+            .map(|(i, u)| json!({"seq": i + 1, "doc": u["doc"], "data": u["data"]}))
+            .collect();
+        axum::Json(json!({"updates": updates, "seq": log.len().max(since), "more": false}))
+    }
+    let router = axum::Router::new()
+        .route("/v1/push", post(push))
+        .route("/v1/pull", get(pull))
+        .with_state(Log::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    base
+}
+
+#[tokio::test]
+async fn a_new_app_syncs_with_an_old_server() {
+    let client = SyncClient::new(&old_server().await, "token");
+    let (a, b) = (memory(), memory());
+    add(&a, "one");
+    client.sync(&a).await.unwrap();
+    client.sync(&b).await.unwrap();
+    add(&b, "two");
+    client.sync(&b).await.unwrap();
+    client.sync(&a).await.unwrap();
+    for store in [&a, &b] {
+        assert_eq!(titles(store), ["one", "two"]);
+        let report = client.sync(store).await.unwrap();
+        assert_eq!((report.pushed, report.pulled), (false, 0));
+    }
+}
+
+/// The app was updated first, then the server, on files put back from an older copy.
+#[tokio::test]
+async fn a_cursor_from_an_old_server_past_the_head_starts_over() {
+    let old = SyncClient::new(&old_server().await, "token");
+    let a = memory();
+    for title in ["one", "two", "three"] {
+        add(&a, title);
+        old.sync(&a).await.unwrap();
+    }
+    let server = Server::start().await;
+    add(&a, "four");
+    server.client("A").await.sync(&a).await.unwrap();
+    let fresh = memory();
+    server.client("Fresh").await.sync(&fresh).await.unwrap();
+    assert_eq!(titles(&fresh), ["four", "one", "three", "two"]);
 }
