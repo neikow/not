@@ -217,11 +217,20 @@ fn backups_restore_into_another_store() {
     from.add_task(not_ffi::inbox_id(), "kept".into(), TODAY.into())
         .unwrap();
     let note = from.create_note(None, "Note\nbody".into()).unwrap();
+    let png = b"\x89PNG\r\n\x1a\npixels".to_vec();
+    let image = from.add_image(png.clone()).unwrap();
+    from.create_note(None, not_ffi::image_markup(image.clone()))
+        .unwrap();
+    // Not on this device: left out, and said so.
+    from.create_note(None, not_ffi::image_markup(format!("{}.png", "0".repeat(64))))
+        .unwrap();
+    assert_eq!(from.backup_images_missing().unwrap(), 1);
 
     let to = NotStore::new(b.path()).unwrap();
     to.restore_backup(from.backup().unwrap()).unwrap();
     assert_eq!(to.search_tasks("kept".into(), 5).unwrap().len(), 1);
     assert_eq!(to.note_body(note).unwrap(), "Note\nbody");
+    assert_eq!(to.image(image).unwrap(), Some(png));
     assert!(matches!(
         to.restore_backup(b"junk".to_vec()),
         Err(NotError::Invalid { .. })

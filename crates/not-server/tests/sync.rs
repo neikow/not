@@ -378,7 +378,13 @@ async fn live_sync_reports_revocation() {
             move |status| *last.lock().unwrap() = Some(status)
         },
     );
-    wait_until(|| *last.lock().unwrap() == Some(SyncStatus::Synced)).await;
+    wait_until(|| {
+        *last.lock().unwrap()
+            == Some(SyncStatus::Synced {
+                picture_problem: None,
+            })
+    })
+    .await;
 
     assert!(server.state.revoke(credentials.device_id).unwrap());
     live.sync_now();
@@ -454,6 +460,152 @@ async fn note_images_travel_beside_the_doc() {
         .await
         .unwrap();
     assert_eq!(response.status(), 422);
+}
+
+/// The server behind a proxy that answers 413 to these images, counting the tries.
+async fn behind_a_strict_proxy(server: &Server, refused: &[&str]) -> (String, Arc<Mutex<Vec<String>>>) {
+    let tries = Arc::new(Mutex::new(Vec::new()));
+    let refused: Vec<String> = refused.iter().map(|id| format!("/v1/blobs/{id}")).collect();
+    let router = not_server::router(server.state.clone()).layer(axum::middleware::from_fn({
+        let tries = tries.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let path = request.uri().path().to_owned();
+            let refuse = request.method() == axum::http::Method::PUT && refused.contains(&path);
+            if refuse {
+                tries.lock().unwrap().push(path);
+            }
+            async move {
+                if refuse {
+                    axum::response::IntoResponse::into_response(axum::http::StatusCode::PAYLOAD_TOO_LARGE)
+                } else {
+                    next.run(request).await
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (base, tries)
+}
+
+fn png(n: u8) -> Vec<u8> {
+    [b"\x89PNG\r\n\x1a\n picture ".as_slice(), &[n]].concat()
+}
+
+#[tokio::test]
+async fn a_refused_image_holds_up_no_other() {
+    let server = Server::start().await;
+    let mac_client = server.client("Mac").await;
+    let mac = Store::open_in_memory().unwrap();
+    let phone = Store::open_in_memory().unwrap();
+    let mut ids: Vec<String> = (0..3).map(|n| phone.add_image(&png(n)).unwrap()).collect();
+    ids.sort(); // The order they're sent in: the first is refused.
+    let (base, tries) = behind_a_strict_proxy(&server, &[&ids[0]]).await;
+    let phone_client = SyncClient::new(&base, &server.pair("Phone").await.token);
+
+    let on_mac = mac.add_image(&png(9)).unwrap();
+    mac.create_note(None, &not_core::markdown::image_markup(&on_mac))
+        .unwrap();
+    mac_client.sync(&mac).await.unwrap();
+
+    let report = phone_client.sync(&phone).await.unwrap();
+    assert_eq!((report.images_up, report.images_down), (2, 1));
+    assert_eq!(report.images_unsent, 1);
+    assert_eq!(report.image_error.as_deref(), Some("server responded 413"));
+    assert!(phone.image(&on_mac).unwrap().is_some());
+
+    // It waits before it's sent again, and is still known to be missing on the server.
+    let report = phone_client.sync(&phone).await.unwrap();
+    assert_eq!(
+        (report.images_up, report.images_unsent, report.image_error),
+        (0, 1, None)
+    );
+    assert_eq!(tries.lock().unwrap().len(), 1);
+
+    // Past the proxy, it goes.
+    let direct = server.client("Phone at home").await;
+    let report = direct.sync(&phone).await.unwrap();
+    assert_eq!((report.images_up, report.images_unsent), (1, 0));
+}
+
+#[tokio::test]
+async fn live_sync_says_which_images_were_not_sent() {
+    let server = Server::start().await;
+    let phone = Arc::new(Store::open_in_memory().unwrap());
+    let ids = [
+        phone.add_image(&png(1)).unwrap(),
+        phone.add_image(&png(2)).unwrap(),
+    ];
+    let (base, _) = behind_a_strict_proxy(&server, &[&ids[0], &ids[1]]).await;
+    let client = SyncClient::new(&base, &server.pair("Phone").await.token);
+    let last = Arc::new(Mutex::new(None));
+    let _live = LiveSync::start(&tokio::runtime::Handle::current(), phone, client, {
+        let last = last.clone();
+        move |status| *last.lock().unwrap() = Some(status)
+    });
+    wait_until(|| {
+        let last = last.lock().unwrap();
+        let Some(SyncStatus::Synced {
+            picture_problem: Some(problem),
+        }) = &*last
+        else {
+            return false;
+        };
+        problem.starts_with("2 pictures couldn't be sent (server responded 413).")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn images_of_notes_in_the_trash_are_downloaded() {
+    let server = Server::start().await;
+    let mac_client = server.client("Mac").await;
+    let mac = Store::open_in_memory().unwrap();
+    let add = |bytes: &[u8]| {
+        let image = mac.add_image(bytes).unwrap();
+        let body = not_core::markdown::image_markup(&image);
+        (mac.create_note(None, &body).unwrap(), image)
+    };
+    let (trashed, kept) = add(b"\x89PNG\r\n\x1a\nin the trash");
+    let (purged, gone) = add(b"\x89PNG\r\n\x1a\ndeleted for good");
+    mac.delete_note_or_folder(&trashed).unwrap();
+    mac.delete_note_or_folder(&purged).unwrap();
+    mac.delete_forever(&purged).unwrap();
+    mac_client.sync(&mac).await.unwrap();
+
+    let phone = Store::open_in_memory().unwrap();
+    let report = server.client("Phone").await.sync(&phone).await.unwrap();
+    assert_eq!((report.images_down, report.image_error), (1, None));
+    assert!(phone.image(&kept).unwrap().is_some());
+    assert_eq!(phone.image(&gone).unwrap(), None);
+    assert_eq!(phone.backup_images_missing().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn images_from_a_backup_go_to_a_new_server() {
+    let (old, new) = (Server::start().await, Server::start().await);
+    let mac_client = old.client("Mac").await;
+    let mac = Store::open_in_memory().unwrap();
+    let png = b"\x89PNG\r\n\x1a\nin a backup";
+    let id = mac.add_image(png).unwrap();
+    mac.create_note(None, &format!("Trip\n{}", not_core::markdown::image_markup(&id)))
+        .unwrap();
+    assert_eq!(mac_client.sync(&mac).await.unwrap().images_up, 1);
+    let backup = mac.backup().unwrap();
+    // An image that is already here keeps what is known of it: the server has it.
+    mac.restore_backup(&backup).unwrap();
+    assert_eq!(mac_client.sync(&mac).await.unwrap().images_up, 0);
+    assert_eq!(mac.image(&id).unwrap().as_deref(), Some(&png[..]));
+
+    let restored = Store::open_in_memory().unwrap();
+    restored.restore_backup(&backup).unwrap();
+    let report = new.client("Mac").await.sync(&restored).await.unwrap();
+    assert_eq!((report.images_up, report.image_error), (1, None));
+    let phone = Store::open_in_memory().unwrap();
+    let report = new.client("Phone").await.sync(&phone).await.unwrap();
+    assert_eq!(report.images_down, 1);
+    assert_eq!(phone.image(&id).unwrap().as_deref(), Some(&png[..]));
 }
 
 #[tokio::test]
