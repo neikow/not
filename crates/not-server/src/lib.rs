@@ -216,6 +216,7 @@ impl AppState {
             ",
         )?;
         db.execute_batch(github::SCHEMA)?;
+        db.execute_batch(github::create::SCHEMA)?;
         mark_agents(&db)?;
         // Before anything can be appended: what this run adds must never pass for an earlier run's.
         db.execute(
@@ -670,6 +671,7 @@ pub fn router(state: AppState) -> Router {
         .route("/devices/{id}", delete(revoke_device))
         .route("/shares", get(list_shares).post(new_share))
         .route("/shares/{id}", delete(delete_share))
+        .merge(github::create::api())
         .route("/blobs/{id}", get(get_blob).put(put_blob))
         .layer(middleware::from_fn_with_state(state.clone(), require_device));
     let api = Router::new()

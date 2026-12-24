@@ -30,6 +30,8 @@ use tokio::time::Instant;
 
 use crate::{AppState, DeviceId, now_millis, random_token};
 
+pub(crate) mod create;
+
 /// Webhooks bring changes within seconds; this catches those that never arrived, as GitHub doesn't
 /// send a failed delivery again.
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
@@ -240,6 +242,7 @@ struct Repository {
 struct Issue {
     number: u64,
     title: String,
+    body: Option<String>,
     state: String,
     html_url: String,
     #[serde(default)]
@@ -795,6 +798,12 @@ impl AppState {
             found => found?,
         };
         self.save_github_repos(&found.repos)?;
+        if !self.sent_issues()?.is_empty() {
+            // Renewed meanwhile, maybe.
+            let token = self.github_token(github, false).await?;
+            self.settle_sent(github, &token, (me, &login), &found.repos)
+                .await?;
+        }
         let mut outside = github.public.lock().await;
         if public
             && let Err(e) = github
@@ -911,7 +920,9 @@ impl AppState {
             let token = tx
                 .query_row("SELECT access_token FROM github_account", [], |r| r.get(0))
                 .optional()?;
-            tx.execute_batch("DELETE FROM github_account; DELETE FROM github_repo;")?;
+            tx.execute_batch(
+                "DELETE FROM github_account; DELETE FROM github_repo; DELETE FROM github_sent;",
+            )?;
             tx.commit()?;
             token
         };

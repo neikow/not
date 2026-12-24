@@ -13,6 +13,7 @@ pub fn routes() -> Router<AppState> {
         .route("/t/{task}/restore", post(restore_task))
         .route("/t/{task}/unlink", post(unlink))
         .route("/t/{task}/link", post(link_again))
+        .route("/t/{task}/issue", get(issue_page).post(open_issue))
 }
 
 /// What the form holds, as typed.
@@ -104,10 +105,27 @@ async fn task_page(
     if let Some(deleted) = &query.deleted {
         undo = deleted_banner(&store, deleted, &task_href(&id, &query.back));
     }
-    task_html(&store, &task, &shown, &shown, &undo, &query.back, today(&headers)).into_response()
+    let github = github_ready(&state);
+    task_html(
+        &store,
+        &task,
+        &shown,
+        &shown,
+        &undo,
+        &query.back,
+        today(&headers),
+        github,
+    )
+    .into_response()
+}
+
+/// Whether issues can be opened.
+fn github_ready(state: &AppState) -> bool {
+    matches!(state.github_account(), Ok(Some(account)) if !account.signed_out)
 }
 
 /// The page, with `typed` in the form; `was` is what counts as unedited.
+#[allow(clippy::too_many_arguments)]
 fn task_html(
     store: &Store,
     task: &Task,
@@ -116,6 +134,7 @@ fn task_html(
     message: &str,
     back: &str,
     today: Date,
+    github: bool,
 ) -> Html<String> {
     let id = esc(&task.id);
     let back = safe_back(back, "/");
@@ -272,8 +291,16 @@ fn task_html(
         body,
         r#"<form method="post" action="/t/{id}/add" class="add" data-quick><input type="hidden" name="back" value="{back}"><input name="text" placeholder="New subtask" aria-label="New subtask" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{plus}</button></form></div>
 <form method="post" action="/t/{id}/out" id="out"><input type="hidden" name="back" value="{here}"></form>
-<form method="post" action="/t/{id}/delete" class="delete"><input type="hidden" name="back" value="{after}"><button class="quiet danger">Delete task</button></form></main>"#,
+{issue}<form method="post" action="/t/{id}/delete" class="delete"><input type="hidden" name="back" value="{after}"><button class="quiet danger">Delete task</button></form></main>"#,
         plus = icon("plus"),
+        issue = if github && store.can_link(&task.id).is_ok() {
+            format!(
+                r#"<p><a class="muted" href="/t/{id}/issue?back={}">Create GitHub issue</a></p>"#,
+                urlencode(back)
+            )
+        } else {
+            String::new()
+        },
         back = esc(back),
         here = esc(&here),
         // This page is gone after that: up to the task it was under, or back to the list.
@@ -328,7 +355,16 @@ async fn save_task(
     // Nothing is written unless all of it can be; what was typed stays in the form.
     let refuse = |message: &str, was: &Fields| {
         let message = format!(r#"<div class="error" role="alert">{message}</div>"#);
-        let html = task_html(&store, &task, &typed, was, &message, &form.back, today);
+        let html = task_html(
+            &store,
+            &task,
+            &typed,
+            was,
+            &message,
+            &form.back,
+            today,
+            github_ready(&state),
+        );
         (StatusCode::BAD_REQUEST, html).into_response()
     };
     if typed.title.trim().is_empty() {
@@ -570,6 +606,147 @@ async fn link_again(
     Form(form): Form<BackForm>,
 ) -> Response {
     change(&state, &headers, &id, &form.back, |store| store.relink(&id))
+}
+
+async fn issue_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let Ok(draft) = store.issue_draft(&id) else {
+        return not_found();
+    };
+    if !github_ready(&state) {
+        return Redirect::to("/github").into_response();
+    }
+    if let Err(e) = store.can_link(&id) {
+        return core_error(e);
+    }
+    match issue_html(
+        &state,
+        &store,
+        &id,
+        &draft,
+        None,
+        "",
+        &query.back,
+        today(&headers),
+    ) {
+        Ok(html) => html.into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// What will be published, and where.
+#[allow(clippy::too_many_arguments)]
+fn issue_html(
+    state: &AppState,
+    store: &Store,
+    id: &str,
+    draft: &not_core::IssueDraft,
+    picked: Option<i64>,
+    message: &str,
+    back: &str,
+    today: Date,
+) -> rusqlite::Result<Html<String>> {
+    let repos = state.github_repos()?;
+    let choices: String = repos
+        .iter()
+        .map(|r| {
+            format!(
+                r#"<label class="chip"><input type="radio" name="repo" value="{}" required{}>{} · {}</label>"#,
+                r.id,
+                if picked == Some(r.id) { " checked" } else { "" },
+                esc(&r.name),
+                if r.private { "Private" } else { "Public" }
+            )
+        })
+        .collect();
+    let left_out = match draft.pictures {
+        0 => "",
+        1 => r#"<p class="muted">The picture in the notes is left out.</p>"#,
+        _ => r#"<p class="muted">The pictures in the notes are left out.</p>"#,
+    };
+    let task = task_href(id, back);
+    let body = format!(
+        r#"<main><p class="up"><a href="{task}">{back_icon}Back</a></p><h1>Create GitHub issue</h1>{message}
+<p class="muted">This is published under your name and assigned to you. In a public repository, everyone can read it. The task then follows the issue.</p>
+<form method="post" action="/t/{id}/issue" class="stack"><input type="hidden" name="back" value="{back}"><input type="hidden" name="pictures" value="{pictures}">
+<fieldset><legend>Repository</legend>{choices}</fieldset>
+<label>Title<input name="title" value="{title}" readonly></label>
+<label>Text<textarea name="body" rows="10" readonly>
+{text}</textarea></label>{left_out}
+<button>Create issue</button></form></main>"#,
+        task = esc(&task),
+        back_icon = icon("back"),
+        id = esc(id),
+        back = esc(back),
+        pictures = draft.pictures,
+        title = esc(&draft.title),
+        text = esc(&draft.body),
+    );
+    let place = Place {
+        section: "tasks",
+        ..Place::default()
+    };
+    Ok(owner_page(store, today, &place, "Create GitHub issue", &body))
+}
+
+#[derive(Deserialize)]
+struct IssueForm {
+    repo: i64,
+    title: String,
+    body: String,
+    #[serde(default)]
+    pictures: u32,
+    #[serde(default)]
+    back: String,
+}
+
+async fn open_issue(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<IssueForm>,
+) -> Response {
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let draft = not_core::IssueDraft {
+        title: form.title,
+        body: lf(&form.body),
+        pictures: form.pictures,
+    };
+    let request = not_core::CreateIssue {
+        task_id: id.clone(),
+        repo_id: form.repo,
+        title: draft.title.clone(),
+        body: draft.body.clone(),
+    };
+    let Err(why) = state.create_issue(request).await else {
+        return Redirect::to(&task_href(&id, &form.back)).into_response();
+    };
+    let message = format!(r#"<div class="error" role="alert">{}</div>"#, esc(&why));
+    let today = today(&headers);
+    match issue_html(
+        &state,
+        &store,
+        &id,
+        &draft,
+        Some(form.repo),
+        &message,
+        &form.back,
+        today,
+    ) {
+        Ok(html) => (StatusCode::BAD_REQUEST, html).into_response(),
+        Err(e) => server_error(e),
+    }
 }
 
 async fn restore_task(

@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lysen.not.core.Device
 import dev.lysen.not.core.HabitSummary
+import dev.lysen.not.core.GithubStatus
+import dev.lysen.not.core.IssueDraft
 import dev.lysen.not.core.ListShare
 import dev.lysen.not.core.NotException
 import dev.lysen.not.core.Outline
@@ -224,6 +226,29 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
     fun unlink(task: TaskItem) {
         run { store.unlink(task.id) } ?: return
         _undoables.trySend(Undoable("“${task.title}” unlinked"))
+    }
+
+    /** The owner's GitHub as the server has it, or why it can't be asked. */
+    suspend fun github(): Result<GithubStatus> = try {
+        Result.success(store.github())
+    } catch (e: NotException) {
+        Result.failure(e)
+    }
+
+    fun issueDraft(taskId: String): IssueDraft? = run { store.issueDraft(taskId) }
+
+    /** Opens an issue, also when its dialog is closed meanwhile; [then] gets why it didn't work, if so. */
+    fun openIssue(taskId: String, repoId: Long, draft: IssueDraft, then: (String?) -> Unit) {
+        viewModelScope.launch {
+            then(
+                try {
+                    store.issueFromTask(taskId, repoId, draft)
+                    null
+                } catch (e: NotException) {
+                    e.userMessage
+                },
+            )
+        }
     }
 
     /** Puts a completed task back, open (from the Logbook). */

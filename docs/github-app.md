@@ -77,6 +77,11 @@ Issues assigned to you and reviews asked of you in public repositories without t
 the server about changes there, so they take up to 15 minutes
 ([ADR 0044](adr/0044-public-repositories-without-the-app.md)).
 
+You can also make an issue from a task: **Create GitHub issue** under More on Android, in a task's info or menu on the
+Mac, or on its web page. It shows what will be published, and whether the repository is public, before anything is
+sent. The issue is opened under your name and assigned to you, and the task follows it
+([ADR 0045](adr/0045-issues-from-tasks.md)).
+
 **Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
 installed until you uninstall it at GitHub. Tasks from GitHub stay, as normal ones.
 

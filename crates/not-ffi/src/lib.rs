@@ -569,6 +569,32 @@ pub struct IssueLink {
     pub says: String,
 }
 
+/// The owner's GitHub, as the server has it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct GithubStatus {
+    /// Who is signed in; none when GitHub isn't connected, or has to be again.
+    pub account: Option<String>,
+    pub repos: Vec<GithubRepo>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct GithubRepo {
+    pub id: i64,
+    /// `owner/name`.
+    pub name: String,
+    pub private: bool,
+}
+
+/// What a task becomes as a GitHub issue (ADR 0045).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueDraft {
+    pub title: String,
+    /// Markdown.
+    pub body: String,
+    /// Pictures in the notes, which are left out.
+    pub pictures: u32,
+}
+
 /// A task in display order with its nesting depth.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OutlineRow {
@@ -2336,6 +2362,56 @@ impl NotStore {
             .on_runtime(async move { client.create_share(&list_id, can_edit).await })
             .await?;
         Ok(share(&credentials.server_url, created))
+    }
+
+    /// Who is signed in to GitHub on the server, and where issues can be opened.
+    pub async fn github(&self) -> Result<GithubStatus, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let status = self.on_runtime(async move { client.github().await }).await?;
+        Ok(GithubStatus {
+            account: status.account,
+            repos: status
+                .repos
+                .into_iter()
+                .map(|r| GithubRepo {
+                    id: r.id,
+                    name: r.name,
+                    private: r.private,
+                })
+                .collect(),
+        })
+    }
+
+    /// What `issue_from_task` would publish, to show first.
+    pub fn issue_draft(&self, task_id: String) -> Result<IssueDraft, NotError> {
+        let draft = self.store.issue_draft(&task_id)?;
+        Ok(IssueDraft {
+            title: draft.title,
+            body: draft.body,
+            pictures: draft.pictures,
+        })
+    }
+
+    /// Opens an issue as `draft` says in a repository of `github`, and links the task to it. Returns its
+    /// name (`owner/name#12`). Needs the server; trying again never opens a second one.
+    pub async fn issue_from_task(
+        &self,
+        task_id: String,
+        repo_id: i64,
+        draft: IssueDraft,
+    ) -> Result<String, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let store = self.store.clone();
+        let issue = not_core::CreateIssue {
+            task_id,
+            repo_id,
+            title: draft.title,
+            body: draft.body,
+        };
+        let created = self
+            .on_runtime(async move { client.create_issue(&store, &issue).await })
+            .await?;
+        Ok(created.name)
     }
 
     /// The link stops working at once.
