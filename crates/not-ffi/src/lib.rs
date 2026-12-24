@@ -1015,7 +1015,10 @@ pub struct NoteSummary {
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum SyncState {
     Syncing,
-    Synced,
+    Synced {
+        /// What to tell the user when pictures couldn't be sent. Everything else is in sync.
+        picture_problem: Option<String>,
+    },
     Offline {
         reason: String,
     },
@@ -1954,6 +1957,11 @@ impl NotStore {
         Ok(self.store.task_by_id(&id)?.into())
     }
 
+    /// Whether the task or one above it, at any depth, is completed.
+    pub fn is_done(&self, id: String) -> Result<bool, NotError> {
+        Ok(self.store.is_done(&id)?)
+    }
+
     /// A task's direct subtasks, in order.
     pub fn subtasks(&self, id: String) -> Result<Vec<TaskItem>, NotError> {
         Ok(self
@@ -2103,9 +2111,15 @@ impl NotStore {
         Ok(self.store.export_json(date(&today)?)?)
     }
 
-    /// The whole workspace with its history, as one file for `restore_backup`.
+    /// The whole workspace with its history and the notes' images, as one file for
+    /// `restore_backup`. It can be large (all images, in memory): call it off the main thread.
     pub fn backup(&self) -> Result<Vec<u8>, NotError> {
         Ok(self.store.backup()?)
+    }
+
+    /// How many of the notes' images a `backup` made now leaves out, as they aren't on this device.
+    pub fn backup_images_missing(&self) -> Result<u32, NotError> {
+        Ok(self.store.backup_images_missing()?)
     }
 
     /// Merges a backup file in, like a sync: nothing on this device is lost or undone.
@@ -2436,7 +2450,7 @@ impl From<SyncStatus> for SyncState {
     fn from(s: SyncStatus) -> Self {
         match s {
             SyncStatus::Syncing => Self::Syncing,
-            SyncStatus::Synced => Self::Synced,
+            SyncStatus::Synced { picture_problem } => Self::Synced { picture_problem },
             SyncStatus::Offline(reason) => Self::Offline { reason },
             SyncStatus::Unauthorized => Self::Unauthorized,
         }

@@ -347,6 +347,25 @@ async fn clients_with_a_handshake() {
     );
 }
 
+/// A stack overflow would end the test process, and the server with it, rather than fail one request.
+#[tokio::test]
+async fn json_nested_past_the_limit_gets_an_answer() {
+    let s = Setup::new().await;
+    let bearer = format!("Bearer {}", s.token);
+    let mut params = "1".to_owned();
+    for _ in 0..200 {
+        let nested = format!("{}{params}{}", "[".repeat(120), "]".repeat(120));
+        let nested = nested.replace('\\', "\\u005c").replace('"', "\\u0022");
+        params = format!(r#"{{"$serde_json::private::RawValue":"{nested}"}}"#);
+    }
+    let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{params}}}"#);
+    let (status, body) = s.send(&[("authorization", &bearer)], body).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::BAD_REQUEST, &json!(-32700))
+    );
+}
+
 #[tokio::test]
 async fn clients_of_the_current_protocol() {
     const NOW: &str = "2026-07-28";
@@ -513,6 +532,30 @@ async fn tasks_are_added_changed_and_completed() {
     .await;
     s.sync().await;
     assert!(s.phone.task_by_id(id(&added)).unwrap().completed_at.is_none());
+}
+
+#[tokio::test]
+async fn a_month_end_repeat_keeps_its_day_when_an_agent_edits_it() {
+    let s = Setup::new().await;
+    let added = s
+        .call(
+            "add_task",
+            json!({ "title": "Rent", "start": "2027-01-31", "repeat": "every month", "today": TODAY }),
+        )
+        .await;
+    let complete = json!({ "ids": [id(&added)], "today": "2027-01-31" });
+    let done = s.call("complete_tasks", complete).await;
+    let task = &done["tasks"][0];
+    assert_eq!(task["start"], "2027-02-28");
+    // What it read, sent back.
+    s.call(
+        "update_task",
+        json!({ "id": id(&added), "start": task["start"], "repeat": task["repeat"], "time": "09:00", "today": TODAY }),
+    )
+    .await;
+    let complete = json!({ "ids": [id(&added)], "today": "2027-02-28" });
+    let done = s.call("complete_tasks", complete).await;
+    assert_eq!(done["tasks"][0]["start"], "2027-03-31");
 }
 
 #[tokio::test]

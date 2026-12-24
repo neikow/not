@@ -119,12 +119,12 @@ private fun rememberCalm(state: SyncState?, asked: Int = 0): SyncState? {
 private fun SyncBadge(state: SyncState?, paired: Boolean, size: Dp) {
     val colors = Not.colors
     val problem = state is SyncState.Offline || state == SyncState.Unauthorized
-    val clay = animateClay(if (!paired) colors.clay.soft else if (problem) colors.clay.danger else if (state == SyncState.Synced) colors.clay.accent else colors.clay.soft)
+    val clay = animateClay(if (!paired) colors.clay.soft else if (problem) colors.clay.danger else if (state is SyncState.Synced) colors.clay.accent else colors.clay.soft)
     val icon = when {
         !paired -> R.drawable.ic_sync
         state is SyncState.Offline -> R.drawable.ic_cloud_off
         state == SyncState.Unauthorized -> R.drawable.ic_error
-        state == SyncState.Synced -> R.drawable.ic_check
+        state is SyncState.Synced -> R.drawable.ic_check
         else -> R.drawable.ic_sync
     }
     Box(Modifier.size(size).clay(clay, CircleShape, if (size > 50.dp) ButtonDepth else 1.5.dp), contentAlignment = Alignment.Center) {
@@ -151,7 +151,7 @@ private fun SyncBadge(state: SyncState?, paired: Boolean, size: Dp) {
 private fun headline(state: SyncState?): String = when (state) {
     null -> "Connecting…"
     SyncState.Syncing -> "Syncing…"
-    SyncState.Synced -> "Up to date"
+    is SyncState.Synced -> "Up to date"
     is SyncState.Offline -> "Offline"
     SyncState.Unauthorized -> "Disconnected"
 }
@@ -342,6 +342,7 @@ private fun Paired(info: SyncInfo, state: UiState, viewModel: TasksViewModel, to
             )
             // The error's innermost cause; what's around it is the request.
             (shown as? SyncState.Offline)?.let { Text(it.reason.substringAfterLast(": "), style = Not.type.caption, color = colors.inkFaint, maxLines = 1) }
+            (shown as? SyncState.Synced)?.pictureProblem?.let { Text(it, style = Not.type.caption, color = colors.inkMuted, textAlign = TextAlign.Center) }
             if (rejected) {
                 Button("Pair again", viewModel::unpair, enabled = !state.busy)
             } else {

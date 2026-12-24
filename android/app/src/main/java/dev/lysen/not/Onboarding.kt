@@ -53,7 +53,9 @@ import dev.lysen.not.ui.Text
 import dev.lysen.not.widget.HabitsWidgetReceiver
 import dev.lysen.not.widget.TasksWidgetReceiver
 import dev.lysen.not.widget.TimedWidgetReceiver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Whether the first-run steps are behind us. Devices that are paired or already hold data (every
@@ -199,12 +201,14 @@ private fun DataStep(
     var pairing by rememberSaveable { mutableStateOf(false) }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        message = runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-            app.store.restoreBackup(bytes)
-            onRestored()
-            "Backup restored."
-        }.getOrElse { if (it is dev.lysen.not.core.NotException) it.userMessage else "Couldn't read that file." }
+        scope.launch {
+            withContext(Dispatchers.IO) { restoreBackup(context, app.store, uri) }
+                .onSuccess {
+                    message = "Backup restored."
+                    onRestored()
+                }
+                .onFailure { message = if (it is dev.lysen.not.core.NotException) it.userMessage else "Couldn't read that file." }
+        }
     }
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult

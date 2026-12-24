@@ -354,7 +354,8 @@ pub use not_protocol::{DeviceInfo, PairingCode};
 
 #[cfg(feature = "net")]
 mod client {
-    use std::sync::Arc;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
     use futures_util::StreamExt;
@@ -377,6 +378,10 @@ mod client {
     /// Safety net in case a poke is missed.
     const PERIODIC_SYNC: Duration = Duration::from_secs(60);
     const MAX_BACKOFF: Duration = Duration::from_secs(30);
+    /// How long a picture that couldn't be sent waits before it goes again, doubling each time: sending
+    /// every refused one each round would use up a phone's mobile data.
+    const PICTURE_RETRY: Duration = Duration::from_secs(60);
+    const MAX_PICTURE_RETRY: Duration = Duration::from_secs(60 * 60);
     /// A socket that stayed up this long resets the reconnect backoff.
     const STABLE_CONNECTION: Duration = Duration::from_secs(10);
 
@@ -387,15 +392,20 @@ mod client {
         /// Images sent and fetched.
         pub images_up: usize,
         pub images_down: usize,
-        /// Why images didn't all go through (they're tried again next round); text sync is
-        /// unaffected.
+        /// Images the server doesn't have because sending them failed, now or in an earlier round.
+        /// They're tried again later.
+        pub images_unsent: usize,
+        /// The first thing that went wrong with images this round; text sync is unaffected.
         pub image_error: Option<String>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum SyncStatus {
         Syncing,
-        Synced,
+        Synced {
+            /// What to tell the user when pictures couldn't be sent. Everything else is in sync.
+            picture_problem: Option<String>,
+        },
         Offline(String),
         /// The server no longer accepts this device's token (revoked, or the server was reset).
         /// Sync pauses until the next local change or [`LiveSync::sync_now`]; pair again to fix.
@@ -408,6 +418,14 @@ mod client {
         tls: Arc<rustls::ClientConfig>,
         base: String,
         token: String,
+        unsent: Arc<Mutex<HashMap<String, Unsent>>>,
+    }
+
+    /// An image that couldn't be sent.
+    struct Unsent {
+        reason: String,
+        wait: Duration,
+        retry_at: Instant,
     }
 
     impl SyncClient {
@@ -424,6 +442,7 @@ mod client {
                 tls,
                 base: format!("{}{API_PREFIX}", base_url.trim_end_matches('/')),
                 token: token.to_owned(),
+                unsent: Arc::default(),
             }
         }
 
@@ -619,39 +638,127 @@ mod client {
             }
         }
 
-        /// Uploads images added here, then downloads the ones notes point at that aren't here.
+        /// Uploads images added here, then downloads the ones notes point at that aren't here. One that
+        /// fails doesn't hold up the others.
         async fn sync_images(&self, store: &Store, report: &mut SyncReport) -> Result<()> {
             let round = store.sync_round();
-            for id in store.images_to_upload()? {
-                let Some(bytes) = store.image(&id)? else { continue };
-                let response = self
-                    .http
-                    .put(format!("{}/blobs/{id}", self.base))
-                    .bearer_auth(&self.token)
-                    .header(reqwest::header::CONTENT_TYPE, not_protocol::image_mime(&id))
-                    .body(bytes)
-                    .send()
-                    .await?;
-                checked(response)?;
-                store.image_uploaded(round, &id)?;
-                report.images_up += 1;
-            }
-            for id in store.missing_images()? {
-                let response = self
-                    .http
-                    .get(format!("{}/blobs/{id}", self.base))
-                    .bearer_auth(&self.token)
-                    .send()
-                    .await?;
-                // Not uploaded yet by the device that added it: next round.
-                if response.status() == StatusCode::NOT_FOUND {
+            let waiting = store.images_to_upload()?;
+            self.unsent().retain(|id, _| waiting.contains(id));
+            for id in waiting {
+                if self
+                    .unsent()
+                    .get(&id)
+                    .is_some_and(|u| Instant::now() < u.retry_at)
+                {
                     continue;
                 }
-                let bytes = checked(response)?.bytes().await?;
-                store.image_downloaded(round, &id, &bytes)?;
-                report.images_down += 1;
+                let Some(bytes) = store.image(&id)? else { continue };
+                match self.upload_image(&id, bytes).await {
+                    Ok(()) => {
+                        self.unsent().remove(&id);
+                        store.image_uploaded(round, &id)?;
+                        report.images_up += 1;
+                    }
+                    Err(e) => {
+                        let next = after_image_error(&e);
+                        if next == AfterError::Fail {
+                            return Err(e);
+                        }
+                        report.image_error.get_or_insert(e.to_string());
+                        if next != AfterError::Unreachable {
+                            self.keep_for_later(id, e.to_string());
+                        }
+                        if next != AfterError::Others {
+                            break;
+                        }
+                    }
+                }
+            }
+            report.images_unsent = self.unsent().len();
+            for id in store.missing_images()? {
+                let downloaded = match self.download_image(&id).await {
+                    Ok(Some(bytes)) => store.image_downloaded(round, &id, &bytes).map(|()| 1),
+                    // Not uploaded yet by the device that added it: next round.
+                    Ok(None) => Ok(0),
+                    Err(e) => Err(e),
+                };
+                match downloaded {
+                    Ok(n) => report.images_down += n,
+                    Err(e) => {
+                        let next = after_image_error(&e);
+                        if next == AfterError::Fail {
+                            return Err(e);
+                        }
+                        report.image_error.get_or_insert(e.to_string());
+                        if next != AfterError::Others {
+                            break;
+                        }
+                    }
+                }
             }
             Ok(())
+        }
+
+        async fn upload_image(&self, id: &str, bytes: Vec<u8>) -> Result<()> {
+            let response = self
+                .http
+                .put(format!("{}/blobs/{id}", self.base))
+                .bearer_auth(&self.token)
+                .header(reqwest::header::CONTENT_TYPE, not_protocol::image_mime(id))
+                .body(bytes)
+                .send()
+                .await?;
+            checked(response).map(drop)
+        }
+
+        /// `None` if the server doesn't have it.
+        async fn download_image(&self, id: &str) -> Result<Option<Vec<u8>>> {
+            let response = self
+                .http
+                .get(format!("{}/blobs/{id}", self.base))
+                .bearer_auth(&self.token)
+                .send()
+                .await?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            Ok(Some(checked(response)?.bytes().await?.into()))
+        }
+
+        fn unsent(&self) -> std::sync::MutexGuard<'_, HashMap<String, Unsent>> {
+            self.unsent.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        fn keep_for_later(&self, id: String, reason: String) {
+            let mut unsent = self.unsent();
+            let wait = unsent
+                .get(&id)
+                .map_or(PICTURE_RETRY, |u| (u.wait * 2).min(MAX_PICTURE_RETRY));
+            let retry_at = Instant::now() + wait;
+            unsent.insert(
+                id,
+                Unsent {
+                    reason,
+                    wait,
+                    retry_at,
+                },
+            );
+        }
+
+        /// What the apps say about images that couldn't be sent.
+        fn picture_problem(&self) -> Option<String> {
+            let unsent = self.unsent();
+            let reason = &unsent.values().min_by_key(|u| u.retry_at)?.reason;
+            // The innermost cause; what's around it is the request.
+            let reason = reason.rsplit(": ").next().unwrap_or(reason);
+            Some(match unsent.len() {
+                1 => {
+                    format!("1 picture couldn't be sent ({reason}). It stays here and is tried again later.")
+                }
+                n => format!(
+                    "{n} pictures couldn't be sent ({reason}). They stay here and are tried again later."
+                ),
+            })
         }
 
         /// Holds the poke socket open, calling `on_poke` per message, until it closes or fails.
@@ -731,7 +838,9 @@ mod client {
                         let wait = match client.sync(&store).await {
                             Ok(_) => {
                                 backoff.reset();
-                                on_status(SyncStatus::Synced);
+                                on_status(SyncStatus::Synced {
+                                    picture_problem: client.picture_problem(),
+                                });
                                 Some(PERIODIC_SYNC)
                             }
                             // Retrying on a timer won't help; only re-pairing will.
@@ -813,6 +922,29 @@ mod client {
             s if s.is_success() => Ok(response),
             StatusCode::UNAUTHORIZED => Err(Error::Unauthorized),
             s => Err(Error::Status(s.as_u16())),
+        }
+    }
+
+    /// What to do after an image failed.
+    #[derive(PartialEq, Eq)]
+    enum AfterError {
+        /// It's about this image: go on with the others.
+        Others,
+        /// It took too long: leave the rest for the next round, as text sync waits for this one.
+        Later,
+        /// No connection: nothing wrong with the image.
+        Unreachable,
+        /// It's not about images.
+        Fail,
+    }
+
+    fn after_image_error(e: &Error) -> AfterError {
+        match e {
+            Error::Net(e) if e.is_connect() => AfterError::Unreachable,
+            Error::Net(e) if e.is_timeout() => AfterError::Later,
+            // A proxy may also cut off an upload it refuses, without an answer.
+            Error::Net(_) | Error::Status(_) | Error::Invalid(_) => AfterError::Others,
+            _ => AfterError::Fail,
         }
     }
 
