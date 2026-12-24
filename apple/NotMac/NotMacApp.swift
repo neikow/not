@@ -76,11 +76,13 @@ private struct TaskCommands: Commands {
             Divider()
         }
         CommandMenu("Task") {
-            Button(model.selectedTasks.contains { $0.completedAt == nil } || model.selectedTasks.isEmpty ? "Complete" : "Mark as Not Completed") {
+            // GitHub completes the linked ones.
+            let own = model.selectedTasks.filter { $0.link == nil }
+            Button(own.contains { $0.completedAt == nil } || own.isEmpty ? "Complete" : "Mark as Not Completed") {
                 model.toggleSelected()
             }
             .keyboardShortcut("k")
-            .disabled(model.selectedTasks.isEmpty)
+            .disabled(own.isEmpty)
             Button(model.showsInspector ? "Hide Info" : "Show Info") { model.showsInspector.toggle() }
                 .keyboardShortcut("i")
             Divider()

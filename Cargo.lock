@@ -1574,6 +1574,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "http-body-util",
+ "loro",
  "not-core",
  "not-protocol",
  "qrcode",

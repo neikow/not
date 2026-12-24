@@ -13,6 +13,8 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use http_body_util::BodyExt;
+use not_core::date::Date;
+use not_core::{Store, SyncClient, Task};
 use not_server::{AppState, GithubConfig};
 use ring::hmac;
 use serde_json::{Value, json};
@@ -26,6 +28,7 @@ struct Hub {
     user: (i64, &'static str),
     /// By installation.
     repos: Vec<Vec<(i64, String, bool)>>,
+    issues: Vec<Issue>,
     /// The tokens it accepts now; each renewal replaces both.
     access: String,
     refresh: String,
@@ -42,6 +45,31 @@ struct Hub {
     revoked: Vec<String>,
 }
 
+#[derive(Clone)]
+struct Issue {
+    repo: i64,
+    number: u64,
+    title: String,
+    open: bool,
+    /// Assigned to user 7.
+    mine: bool,
+    pull_request: bool,
+    /// Deleted at GitHub.
+    gone: bool,
+}
+
+fn issue(repo: i64, number: u64, title: &str, mine: bool) -> Issue {
+    Issue {
+        repo,
+        number,
+        title: title.into(),
+        open: true,
+        mine,
+        pull_request: false,
+        gone: false,
+    }
+}
+
 type Shared = Arc<Mutex<Hub>>;
 
 impl Hub {
@@ -53,6 +81,27 @@ impl Hub {
             "access_token": self.access, "expires_in": self.expires_in,
             "refresh_token": self.refresh, "token_type": "bearer",
         }))
+    }
+
+    fn issue_json(&self, i: &Issue) -> Value {
+        let (id, name, private) = self.repos.iter().flatten().find(|r| r.0 == i.repo).unwrap();
+        let mut out = json!({
+            "id": i.repo * 1000 + i.number as i64, "number": i.number, "title": i.title,
+            "state": if i.open { "open" } else { "closed" },
+            "html_url": format!("https://github.com/{name}/issues/{}", i.number),
+            "created_at": format!("2026-01-{:02}T00:00:00Z", i.number),
+            "assignees": if i.mine { json!([{ "id": 7, "login": "octocat" }]) } else { json!([]) },
+            "repository": { "id": id, "full_name": name, "private": private },
+        });
+        if i.pull_request {
+            out["pull_request"] = json!({ "url": "x" });
+        }
+        out
+    }
+
+    fn open_issues(&self, which: impl Fn(&Issue) -> bool) -> Vec<Value> {
+        let open = self.issues.iter().filter(|i| i.open && !i.gone && which(i));
+        open.map(|i| self.issue_json(i)).collect()
     }
 
     fn accepts(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
@@ -134,6 +183,50 @@ async fn repositories(
     ))
 }
 
+type Answer = Result<Json<Value>, StatusCode>;
+
+async fn assigned(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Answer {
+    let hub = hub.lock().unwrap();
+    hub.accepts(&headers)?;
+    assert_eq!((q["filter"].as_str(), q["state"].as_str()), ("assigned", "open"));
+    Ok(Json(page_of(&hub.open_issues(|i| i.mine), &q).into()))
+}
+
+async fn of_repo(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Answer {
+    let hub = hub.lock().unwrap();
+    hub.accepts(&headers)?;
+    let name = format!("{owner}/{name}");
+    let repo = hub.repos.iter().flatten().find(|r| r.1 == name);
+    let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
+    Ok(Json(page_of(&hub.open_issues(|i| i.repo == id), &q).into()))
+}
+
+async fn one_issue(
+    State(hub): State<Shared>,
+    headers: HeaderMap,
+    Path((owner, name, number)): Path<(String, String, u64)>,
+) -> Answer {
+    let hub = hub.lock().unwrap();
+    hub.accepts(&headers)?;
+    let name = format!("{owner}/{name}");
+    let repo = hub.repos.iter().flatten().find(|r| r.1 == name);
+    let id = repo.ok_or(StatusCode::NOT_FOUND)?.0;
+    let found = hub.issues.iter().find(|i| (i.repo, i.number) == (id, number));
+    match found {
+        Some(i) if !i.gone => Ok(Json(hub.issue_json(i))),
+        _ => Err(StatusCode::GONE),
+    }
+}
+
 async fn revoke(State(hub): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> StatusCode {
     let mut hub = hub.lock().unwrap();
     if hub.down {
@@ -165,6 +258,7 @@ async fn start() -> (AppState, Shared) {
     let hub = Arc::new(Mutex::new(Hub {
         user: (7, "octocat"),
         repos: vec![vec![repo(1, "octocat/one"), repo(2, "octocat/two")]],
+        issues: Vec::new(),
         access: String::new(),
         refresh: String::new(),
         minted: 0,
@@ -181,6 +275,9 @@ async fn start() -> (AppState, Shared) {
         .route("/user", on_get(user))
         .route("/user/installations", on_get(installations))
         .route("/user/installations/{id}/repositories", on_get(repositories))
+        .route("/issues", on_get(assigned))
+        .route("/repos/{owner}/{name}/issues", on_get(of_repo))
+        .route("/repos/{owner}/{name}/issues/{number}", on_get(one_issue))
         .route("/applications/Iv1.test/grant", delete(revoke))
         .with_state(hub.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -525,6 +622,263 @@ async fn webhooks_set_off_one_check_and_a_start_catches_up() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(hub.lock().unwrap().checks, before + 2);
     assert_eq!(names(&state).len(), 4);
+}
+
+// ---- issues ---------------------------------------------------------------------------------------
+
+/// A phone paired with the server.
+struct Phone {
+    store: Store,
+    client: SyncClient,
+}
+
+impl Phone {
+    async fn new(state: &AppState) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = not_server::router(state.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let code = state.create_pairing_code().unwrap().code;
+        Self {
+            store: Store::open_in_memory().unwrap(),
+            client: SyncClient::from_credentials(&SyncClient::pair(&base, &code, "Phone").await.unwrap()),
+        }
+    }
+
+    async fn tasks(&self) -> Vec<Task> {
+        self.client.sync(&self.store).await.unwrap();
+        self.store.all_tasks().unwrap()
+    }
+
+    async fn titles(&self) -> Vec<String> {
+        self.tasks().await.into_iter().map(|t| t.title).collect()
+    }
+
+    async fn task(&self, title: &str) -> Task {
+        let tasks = self.tasks().await;
+        tasks.into_iter().find(|t| t.title == title).unwrap()
+    }
+}
+
+fn change(hub: &Shared, number: u64, change: impl FnOnce(&mut Issue)) {
+    let mut hub = hub.lock().unwrap();
+    change(hub.issues.iter_mut().find(|i| i.number == number).unwrap());
+}
+
+#[tokio::test]
+async fn issues_become_tasks_on_every_device() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![
+        issue(1, 1, "mine", true),
+        issue(1, 2, "someone's", false),
+        issue(2, 3, "also mine", true),
+        Issue {
+            pull_request: true,
+            ..issue(1, 4, "a pull request", true)
+        },
+        issue(2, 5, "theirs", false),
+    ];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    assert_eq!(phone.titles().await, ["also mine", "mine"], "newest first");
+    let task = phone.task("mine").await;
+    assert_eq!(task.tags, ["github", "one"]);
+    let link = task.link.unwrap();
+    assert_eq!((link.repo.as_str(), link.number), ("octocat/one", 1));
+    assert_eq!(link.url, "https://github.com/octocat/one/issues/1");
+
+    // All of a repository's.
+    post(&state, "/github/repos/2", "all=true", &cookie).await;
+    state.check_github().await;
+    assert_eq!(phone.titles().await.len(), 3);
+
+    // Closed, renamed, unassigned (in a repository picked or not), deleted.
+    change(&hub, 3, |i| i.mine = false);
+    change(&hub, 1, |i| i.open = false);
+    change(&hub, 5, |i| i.title = "renamed".into());
+    state.check_github().await;
+    assert!(phone.task("mine").await.completed_at.is_some());
+    assert_eq!(phone.titles().await.len(), 3, "still wanted");
+    assert!(phone.titles().await.contains(&"renamed".to_owned()));
+    change(&hub, 1, |i| i.open = true);
+    state.check_github().await;
+    assert!(phone.task("mine").await.completed_at.is_none(), "reopened");
+    change(&hub, 1, |i| i.mine = false);
+    change(&hub, 3, |i| i.gone = true);
+    state.check_github().await;
+    assert_eq!(phone.titles().await, ["renamed", "also mine"], "one unassigned");
+    assert_eq!(phone.store.trash().unwrap().len(), 1);
+
+    // Where the app no longer is, nothing is known: the tasks stay.
+    hub.lock().unwrap().repos = vec![vec![repo(1, "octocat/one")]];
+    state.check_github().await;
+    assert_eq!(phone.titles().await.len(), 2);
+
+    // Half an answer changes nothing.
+    hub.lock().unwrap().down = true;
+    state.check_github().await;
+    assert_eq!(phone.titles().await.len(), 2);
+}
+
+#[tokio::test]
+async fn no_longer_picking_a_repository_takes_its_issues_away() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![issue(1, 1, "mine", true), issue(1, 2, "theirs", false)];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    for (all, count) in [("true", 2), ("false", 1), ("true", 2)] {
+        post(&state, "/github/repos/1", &format!("all={all}"), &cookie).await;
+        state.check_github().await;
+        assert_eq!(phone.titles().await.len(), count, "{all}");
+    }
+    assert!(phone.store.trash().unwrap().is_empty(), "the same task came back");
+}
+
+#[tokio::test]
+async fn disconnecting_leaves_normal_tasks() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![issue(1, 1, "mine", true)];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    post(&state, "/github/disconnect", "", &cookie).await;
+    assert_eq!(phone.task("mine").await.link, None);
+    connect(&state, &hub, &cookie).await;
+    assert!(phone.task("mine").await.link.is_some());
+    assert_eq!(phone.titles().await.len(), 1);
+
+    // As someone else.
+    hub.lock().unwrap().user = (8, "hubot");
+    hub.lock().unwrap().issues.clear();
+    connect(&state, &hub, &cookie).await;
+    assert_eq!(phone.task("mine").await.link, None);
+}
+
+/// Completes a task as an app from before links would.
+fn complete_with_an_old_app(store: &Store, id: &str) {
+    const MAGIC: &[u8] = b"not-backup-1\n";
+    let doc = loro::LoroDoc::new();
+    doc.import(&store.snapshot().unwrap().data).unwrap();
+    let meta = doc.get_tree("tasks").get_meta(id.try_into().unwrap()).unwrap();
+    meta.insert("completed_at", 1).unwrap();
+    doc.commit();
+    let snapshot = doc.export(loro::ExportMode::Snapshot).unwrap();
+    store.restore_backup(&[MAGIC, &snapshot].concat()).unwrap();
+}
+
+#[tokio::test]
+async fn a_linked_task_completed_by_an_older_app_is_reopened() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![issue(1, 1, "mine", true)];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    let before = hub.lock().unwrap().checks;
+    tokio::spawn(state.clone().follow_github());
+    checks_reach(&hub, before + 1).await;
+
+    let id = phone.task("mine").await.id;
+    complete_with_an_old_app(&phone.store, &id);
+    assert!(phone.store.task_by_id(&id).unwrap().completed_at.is_some());
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while phone.task("mine").await.completed_at.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("reopened");
+    assert_eq!(hub.lock().unwrap().checks, before + 1, "without asking GitHub");
+}
+
+#[tokio::test]
+async fn the_web_pages_show_and_unlink_a_linked_task() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![issue(1, 1, "<i>mine", true)];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    let id = phone.task("<i>mine").await.id;
+    let list = "/l/%23github";
+    let (_, _, html) = get(&state, list, &cookie).await;
+    assert!(html.contains("Closes on GitHub: &lt;i&gt;mine"));
+    assert!(html.contains("https://github.com/octocat/one/issues/1"));
+    assert!(!html.contains(&format!("/t/{id}/toggle")), "no check to tick");
+    let (_, _, html) = get(&state, &format!("/t/{id}"), &cookie).await;
+    assert!(html.contains("readonly") && !html.contains(r#"name="repeat""#));
+
+    // An open page from before it was linked can still ask.
+    let (status, ..) = post(&state, &format!("/t/{id}/toggle"), "", &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let form = "title=other&priority=0&notes=new";
+    let (status, _, html) = post(&state, &format!("/t/{id}"), form, &cookie).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(html.contains("follows a GitHub issue"));
+    assert_eq!(phone.task("<i>mine").await.notes, "", "nothing was saved");
+
+    // A guest sees neither the address nor a way to tick it.
+    let view = phone.store.create_view("Work", "#github").unwrap();
+    phone.tasks().await;
+    let token = phone.client.create_share(&view, true).await.unwrap().token;
+    let share = &format!("/s/{token}");
+    let (_, _, html) = get(&state, share, "").await;
+    assert!(html.contains("&lt;i&gt;mine") && html.contains("Closes on GitHub"));
+    assert!(!html.contains("octocat") && !html.contains("/toggle"));
+    let (status, ..) = post(&state, &format!("{share}/t/{id}/toggle"), "", "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let back = format!("back={}", list.replace('%', "%25"));
+    let (_, to, _) = post(&state, &format!("/t/{id}/unlink"), &back, &cookie).await;
+    assert_eq!(phone.task("<i>mine").await.link, None);
+    let (_, _, html) = get(&state, &to, &cookie).await;
+    assert!(html.contains("unlinked") && html.contains(&format!("/t/{id}/toggle")));
+    post(&state, &format!("/t/{id}/link"), &back, &cookie).await;
+    assert!(phone.task("<i>mine").await.link.is_some());
+}
+
+#[tokio::test]
+async fn agents_are_told_that_github_decides() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![issue(1, 1, "mine", true)];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    let id = phone.task("mine").await.id;
+    let day = Date::parse("2026-11-08").unwrap();
+    let other = phone.store.add_task("inbox", "other", day).unwrap();
+    phone.tasks().await;
+    let bearer = format!("Bearer {}", state.add_agent("Agent").unwrap().token);
+    let call = async |tool: &str, arguments: Value| {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments } });
+        let request = Request::post("/mcp")
+            .header(header::AUTHORIZATION, &bearer)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream");
+        let (_, _, body) = send(&state, request.body(Body::from(body.to_string())).unwrap()).await;
+        let body: Value = serde_json::from_str(&body).unwrap();
+        let result = &body["result"];
+        let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+        (result["isError"].as_bool().unwrap(), text)
+    };
+    let (failed, text) = call("get_task", json!({ "id": id })).await;
+    assert!(!failed && text.contains("https://github.com/octocat/one/issues/1"));
+    for (tool, arguments) in [
+        ("complete_tasks", json!({ "ids": [other, id] })),
+        ("update_task", json!({ "id": id, "title": "x", "notes": "x" })),
+        (
+            "update_task",
+            json!({ "id": id, "repeat": "every day", "notes": "x" }),
+        ),
+    ] {
+        let (failed, text) = call(tool, arguments).await;
+        assert!(failed && text.contains("follows a GitHub issue"), "{text}");
+    }
+    assert_eq!(phone.task("other").await.completed_at, None);
+    assert_eq!(phone.task("mine").await.notes, "");
+    let (failed, text) = call("update_task", json!({ "id": id, "priority": "high" })).await;
+    assert!(!failed, "{text}");
 }
 
 #[test]

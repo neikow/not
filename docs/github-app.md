@@ -1,7 +1,7 @@
 # Connecting GitHub
 
-> **In progress.** The server connects to GitHub and lists your repositories. Issues and review requests
-> don't come in as tasks yet ([#110](https://github.com/neikow/not/issues/110)).
+> **In progress.** Issues come in as tasks. Review requests don't yet
+> ([#113](https://github.com/neikow/not/issues/113)).
 
 The server acts as a GitHub App that you register yourself, so no keys are shared between servers. It
 will bring in issues and review requests as tasks ([#110](https://github.com/neikow/not/issues/110)).
@@ -68,8 +68,12 @@ them. Set `NOT_DB_KEY` as well: your GitHub sign-in is kept in the server's data
    even after installing: the server only accepts a sign-in that was started from its own page.
 3. Your repositories are listed. Choose those where every open issue should come in, not only yours.
 
+Open issues assigned to you come in as tasks tagged `#github`, and so does every open issue of the repositories you
+chose. They are completed by closing the issue on GitHub; tap GitHub's mark on a task to go there, or to unlink
+it and make it a normal task ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)).
+
 **Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
-installed until you uninstall it at GitHub.
+installed until you uninstall it at GitHub. Tasks from issues stay, as normal ones.
 
 ## More
 

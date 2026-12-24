@@ -11,6 +11,8 @@ pub fn routes() -> Router<AppState> {
         .route("/t/{task}/out", post(move_out))
         .route("/t/{task}/delete", post(delete_task))
         .route("/t/{task}/restore", post(restore_task))
+        .route("/t/{task}/unlink", post(unlink))
+        .route("/t/{task}/link", post(link_again))
 }
 
 /// What the form holds, as typed.
@@ -180,16 +182,48 @@ fn task_html(
         })
         .collect();
     let done = task.completed_at.is_some();
+    let on = if done { " on" } else { "" };
+    // GitHub decides a linked task's title and when it's done, and issues don't repeat.
+    let (check, follows, repeat) = match &task.link {
+        Some(link) => (
+            if done {
+                r#"<span class="check on"></span>"#.to_owned()
+            } else {
+                format!(r#"<span class="check gh">{}</span>"#, icon("github"))
+            },
+            format!(
+                r#"<p class="muted linked">{}</p>"#,
+                link_panel(task, link, &here, r#" form="unlink""#)
+            ),
+            String::new(),
+        ),
+        None => (
+            format!(
+                r#"<button form="tick" class="check p{}{on}" aria-label="{}"></button>"#,
+                task.priority,
+                if done {
+                    "Reopen this task"
+                } else {
+                    "Complete this task"
+                },
+            ),
+            String::new(),
+            format!(
+                r#"<div class="row"><span class="name">Repeat</span><div class="fields"><input name="repeat" value="{}" placeholder="like “every 2 weeks”" aria-label="Repeat" autocomplete="off">{repeats}</div></div>"#,
+                esc(&typed.repeat)
+            ),
+        ),
+    };
     let _ = write!(
         body,
         r##"<form method="post" action="/t/{id}" class="edit" data-live="edit">
 <input type="hidden" name="back" value="{back}"><input type="hidden" name="was" value="{was}">
-<div class="head"><button form="tick" class="check p{level}{on}" aria-label="{tick}"></button><textarea name="title" rows="1" aria-label="Title" required>
-{title}</textarea></div>
+<div class="head">{check}<textarea name="title" rows="1" aria-label="Title" required{readonly}>
+{title}</textarea></div>{follows}
 <div class="group">
 <div class="row"><span class="name">Start</span><div class="fields"><input type="date" name="start" value="{start}" aria-label="Start date"><input type="time" name="time" value="{time}" aria-label="Time">{days}</div></div>
 <div class="row"><span class="name">Deadline</span><div class="fields"><input type="date" name="deadline" value="{deadline}" aria-label="Deadline">{deadlines}</div></div>
-<div class="row"><span class="name">Repeat</span><div class="fields"><input name="repeat" value="{repeat}" placeholder="like “every 2 weeks”" aria-label="Repeat" autocomplete="off">{repeats}</div></div>
+{repeat}
 <fieldset class="row"><legend class="hide">Priority</legend><span class="name" aria-hidden="true">Priority</span><div class="fields">{priorities}</div></fieldset>
 <div class="row"><span class="name">Tags</span><div class="fields"><input name="tags" value="{tags}" placeholder="#home #errands" aria-label="Tags" autocapitalize="none" autocomplete="off">{known}</div></div>
 <div class="row"><span class="name">Notes</span><div class="fields"><textarea name="notes" class="notes" rows="4" aria-label="Notes">
@@ -197,22 +231,16 @@ fn task_html(
 </div>
 <div class="bar"><button>Save</button></div>
 </form>
-<form method="post" action="/t/{id}/toggle" id="tick" data-quick><input type="hidden" name="back" value="{here}"></form>"##,
+<form method="post" action="/t/{id}/toggle" id="tick" data-quick><input type="hidden" name="back" value="{here}"></form>
+<form method="post" action="/t/{id}/unlink" id="unlink"><input type="hidden" name="back" value="{here}"></form>"##,
         here = esc(&here),
-        level = task.priority,
-        on = if done { " on" } else { "" },
-        tick = if done {
-            "Reopen this task"
-        } else {
-            "Complete this task"
-        },
+        readonly = if task.link.is_some() { " readonly" } else { "" },
         back = esc(back),
         was = esc(&serde_json::to_string(was).unwrap_or_default()),
         title = esc(&typed.title),
         start = esc(&typed.start),
         time = esc(&typed.time),
         deadline = esc(&typed.deadline),
-        repeat = esc(&typed.repeat),
         tags = esc(&typed.tags),
         notes = esc(&typed.notes),
     );
@@ -305,6 +333,9 @@ async fn save_task(
     };
     if typed.title.trim().is_empty() {
         return refuse("A task needs a title.", &was);
+    }
+    if task.link.is_some() && (typed.title != was.title || typed.repeat != was.repeat) {
+        return refuse(&esc(&not_core::Error::Linked.to_string()), &was);
     }
     let schedule = match schedule(&store, &task, &typed, &was, today) {
         Ok(schedule) => schedule,
@@ -519,6 +550,28 @@ fn change(
     Redirect::to(safe_back(back, "/")).into_response()
 }
 
+/// Makes a linked task a normal one; the page it goes back to offers to undo that.
+async fn unlink(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<BackForm>,
+) -> Response {
+    let back = safe_back(&form.back, "/");
+    let join = if back.contains('?') { '&' } else { '?' };
+    let back = format!("{back}{join}deleted={}", urlencode(&id));
+    change(&state, &headers, &id, &back, |store| store.unlink(&id))
+}
+
+async fn link_again(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Form(form): Form<BackForm>,
+) -> Response {
+    change(&state, &headers, &id, &form.back, |store| store.relink(&id))
+}
+
 async fn restore_task(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -544,7 +597,7 @@ pub fn task_href(id: &str, back: &str) -> String {
     format!("/t/{}?back={}", urlencode(id), urlencode(safe_back(back, "/")))
 }
 
-/// "“Call mum” deleted · Undo", while it can be undone.
+/// "“Call mum” deleted · Undo", or "unlinked", while it can be undone.
 pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
     // A smart list isn't in the trash. Undo goes back to it, on a new page.
     if let Some(title) = store.deleted_view_title(id) {
@@ -552,6 +605,17 @@ pub fn deleted_banner(store: &Store, id: &str, back: &str) -> String {
             r#"<form method="post" action="/l/{}/restore" class="toast" role="status"><span>“{}” deleted</span><button class="quiet">Undo</button></form>"#,
             esc(&urlencode(id)),
             esc(&title)
+        );
+    }
+    // Nor is a task that was only unlinked.
+    if store.is_unlinked(id)
+        && let Ok(task) = store.task_by_id(id)
+    {
+        return format!(
+            r#"<form method="post" action="/t/{}/link" class="toast" role="status"><input type="hidden" name="back" value="{}"><span>“{}” unlinked</span><button class="quiet">Undo</button></form>"#,
+            esc(&urlencode(id)),
+            esc(back),
+            esc(&task.title)
         );
     }
     let Some(item) = store

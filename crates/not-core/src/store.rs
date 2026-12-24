@@ -12,6 +12,7 @@ use not_protocol::Seq;
 use rusqlite::Connection;
 
 use crate::date::Date;
+use crate::links::{self, TaskLink};
 use crate::parse::{self, ParsedTask};
 use crate::projection::{
     self, COMPLETED_AT, DEADLINE, DELETED_AT, DUE, DUE_TIME, Dirty, KIND, KIND_TASK, NOTES, PRIORITY, REPEAT,
@@ -39,6 +40,8 @@ const VIEW_ORDER: &str = "view_order";
 const NOTE_SORT: &str = "note_sort";
 /// Pinned workouts: title key → mergeable map; see [`crate::workout_pins`].
 const WORKOUT_PINS: &str = "workout_pins";
+/// Issue → what became of it; see [`crate::links`].
+const LINKS: &str = "links";
 
 /// Completed tasks stay in their list this long; after that only the Logbook and views naming
 /// `done` show them.
@@ -124,6 +127,8 @@ pub struct Task {
     pub repeat: Option<String>,
     /// Its own tags, sorted (subtasks also count their ancestors' in views).
     pub tags: Vec<String>,
+    /// The GitHub issue it follows, which decides its title and whether it's done.
+    pub link: Option<TaskLink>,
 }
 
 /// A task in display order, with its nesting depth.
@@ -178,6 +183,7 @@ pub struct Store {
     pub(crate) view_order: LoroMap,
     pub(crate) note_sort: LoroMap,
     pub(crate) workout_pins: LoroMap,
+    pub(crate) links: LoroMap,
     pub(crate) inner: Mutex<Inner>,
     dirty: Arc<Mutex<Dirty>>,
     /// This session's local edits; remote changes are never undone.
@@ -251,6 +257,7 @@ impl Store {
         let view_order = doc.get_map(VIEW_ORDER);
         let note_sort = doc.get_map(NOTE_SORT);
         let workout_pins = doc.get_map(WORKOUT_PINS);
+        let links = doc.get_map(LINKS);
 
         let tx = db.transaction()?;
         if storage::needs_compaction(&tx, WORKSPACE)? {
@@ -288,6 +295,7 @@ impl Store {
         let history = {
             let mut history = UndoManager::new(&doc);
             history.add_exclude_origin_prefix(crate::checklist::MIGRATE_ORIGIN);
+            history.add_exclude_origin_prefix(crate::links::ORIGIN);
             Mutex::new(history)
         };
 
@@ -311,6 +319,7 @@ impl Store {
             view_order,
             note_sort,
             workout_pins,
+            links,
             dirty,
             history,
             edits: AtomicU64::new(0),
@@ -480,7 +489,13 @@ impl Store {
     /// date; a repeat needs a start date or deadline; a start date ends Someday.
     pub fn set_schedule(&self, id: &str, schedule: &Schedule) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
-        self.write(|tree| write_schedule(&tree.get_meta(id)?, schedule))
+        self.write(|tree| {
+            let meta = tree.get_meta(id)?;
+            if schedule.repeat.is_some() {
+                links::refuse_linked(&meta)?;
+            }
+            write_schedule(&meta, schedule)
+        })
     }
 
     /// Puts tasks off (one undo step) to a [`Snooze`] point, relative to `today` and the time of day
@@ -548,12 +563,17 @@ impl Store {
 
     /// Completes or reopens several tasks in one undo step, leaving alone those that already are and
     /// subtasks of another one in `ids`. Repeating ones move on as with [`Store::set_completed`].
+    /// Linked ones stay as they are; an error if there are no others.
     pub fn set_completed_all(&self, ids: &[String], completed: bool, today: Date) -> Result<()> {
         let mut ids = self.outermost(ids)?;
+        let linked = |id: &TreeID| self.tasks.get_meta(*id).is_ok_and(|m| links::is_linked(&m));
+        if !ids.is_empty() && ids.iter().all(linked) {
+            return Err(Error::Linked);
+        }
         ids.retain(|&id| {
             self.tasks
                 .get_meta(id)
-                .is_ok_and(|m| meta_i64(&m, COMPLETED_AT).is_some() != completed)
+                .is_ok_and(|m| !links::is_linked(&m) && meta_i64(&m, COMPLETED_AT).is_some() != completed)
         });
         self.write_each(&ids, |tree, id| complete_in(tree, id, completed, today))
     }
@@ -634,6 +654,10 @@ impl Store {
         let id = self.node(id, &[KIND_TASK])?;
         self.write(|tree| {
             let meta = tree.get_meta(id)?;
+            if meta_str(&meta, TITLE).as_deref() == Some(&title) {
+                return Ok(());
+            }
+            links::refuse_linked(&meta)?;
             Ok(meta.insert(TITLE, title)?)
         })
     }
@@ -654,6 +678,7 @@ impl Store {
     /// copy and moves the task on to its next date after `today`, with its subtasks reopened.
     pub fn set_completed(&self, id: &str, completed: bool, today: Date) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
+        links::refuse_linked(&self.tasks.get_meta(id)?)?;
         self.write(|tree| complete_in(tree, id, completed, today))
     }
 
@@ -1047,7 +1072,7 @@ pub(crate) fn new_doc() -> LoroDoc {
 pub(crate) const SERVER_VV_KEY: &str = "server_vv:workspace";
 
 pub(crate) const TASK_COLUMNS: &str = "t.id, t.parent_id, t.title, t.notes, t.completed_at, t.start, t.time, \
-     t.deadline, t.someday, t.priority, t.repeat, t.tags";
+     t.deadline, t.someday, t.priority, t.repeat, t.tags, t.link, t.link_repo, t.link_url";
 
 pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let tags: String = r.get(11)?;
@@ -1068,6 +1093,14 @@ pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
             .collect(),
+        link: r
+            .get::<_, Option<String>>(12)?
+            .map(|key| -> rusqlite::Result<_> {
+                let text = |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.unwrap_or_default());
+                Ok(links::task_link(&key, text(13)?, text(14)?))
+            })
+            .transpose()?
+            .flatten(),
     })
 }
 
@@ -1249,7 +1282,8 @@ fn copy_task(from: &LoroMap, to: &LoroMap, schedule: Option<Schedule>) -> Result
 /// The subtasks of a repeating task that just moved on: each is copied under the logged
 /// occurrence `log` as it was (done or not), then reopened, its dates `shift` days later.
 /// Occurrences logged by repeating subtasks move to `log` instead: they belong to this round.
-/// Deleted subtasks stay as they are.
+/// Deleted subtasks stay as they are, and so do linked ones until their issue is closed: then they go
+/// to `log`, as they can't be reopened.
 fn start_over(tree: &LoroTree, from: TreeID, log: TreeID, shift: i64) -> Result<()> {
     for child in tree.children(from).unwrap_or_default() {
         let meta = tree.get_meta(child)?;
@@ -1258,6 +1292,12 @@ fn start_over(tree: &LoroTree, from: TreeID, log: TreeID, shift: i64) -> Result<
         }
         if meta.get(OCCURRENCE_OF).is_some() {
             tree.mov(child, TreeParentId::Node(log))?;
+            continue;
+        }
+        if links::is_linked(&meta) {
+            if meta.get(COMPLETED_AT).is_some() {
+                tree.mov(child, TreeParentId::Node(log))?;
+            }
             continue;
         }
         let copy = tree.create(TreeParentId::Node(log))?;

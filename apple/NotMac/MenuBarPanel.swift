@@ -125,10 +125,16 @@ private struct PanelTaskRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Toggle("", isOn: Binding(get: { ticked }, set: { if $0 { tick() } }))
-                .toggleStyle(.check)
-                .labelsHidden()
-                .disabled(ticked)
+            if let link = row.task.link, let url = URL(string: link.url) {
+                Link(destination: url) { GitHubMark() }
+                    .help("\(linkSays(done: false)): open \(link.name)")
+                    .accessibilityLabel("\(linkSays(done: false)): \(row.task.title)")
+            } else {
+                Toggle("", isOn: Binding(get: { ticked }, set: { if $0 { tick() } }))
+                    .toggleStyle(.check)
+                    .labelsHidden()
+                    .disabled(ticked)
+            }
             Text(row.task.title)
                 .lineLimit(2)
                 .strikethrough(ticked)

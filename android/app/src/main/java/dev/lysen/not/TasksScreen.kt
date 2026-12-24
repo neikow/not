@@ -81,7 +81,6 @@ import dev.lysen.not.ui.Menu
 import dev.lysen.not.ui.MenuItem
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.PromptDialog
-import dev.lysen.not.ui.RoundCheck
 import dev.lysen.not.ui.OnTabGesture
 import dev.lysen.not.ui.PullAction
 import dev.lysen.not.ui.PagePosition
@@ -569,7 +568,8 @@ private fun TaskRow(
     val indent by animateDpAsState(ROW_INDENT * level, spring(stiffness = Spring.StiffnessMedium), label = "indent")
     val checkSize by animateDpAsState(if (level > 0) 20.dp else 24.dp, label = "check")
     SwipeRow(
-        start = SwipeAction(if (done) "Reopen" else "Complete", if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
+        // GitHub completes a linked one.
+        start = if (row.task.link != null) null else SwipeAction(if (done) "Reopen" else "Complete", if (done) R.drawable.ic_add_task else R.drawable.ic_check, colors.accent, colors.onAccent) { viewModel.toggle(row.task) },
         end = SwipeAction("Delete", R.drawable.ic_delete, colors.danger, Color.White, dismisses = true) {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             viewModel.delete(row.task)
@@ -591,13 +591,7 @@ private fun TaskRow(
                 .padding(start = 12.dp + indent.coerceAtLeast(0.dp), end = 24.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundCheck(
-                done,
-                { viewModel.toggle(row.task) },
-                size = checkSize,
-                contentDescription = checkLabel(row.task),
-                ring = colors.priority(row.task.priority).takeUnless { row.done },
-            )
+            TaskCheck(row.task, viewModel, size = checkSize, ring = colors.priority(row.task.priority).takeUnless { row.done })
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(
                     row.task.title,

@@ -189,7 +189,7 @@ class Reminders(private val app: NotApp) {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(openTask(id))
-                .addAction(0, "Done", actionIntent(ACTION_DONE, id))
+                .apply { if (task.link == null) addAction(0, "Done", actionIntent(ACTION_DONE, id)) }
                 .addAction(0, "In 15 min", actionIntent(ACTION_SNOOZE, id, title))
                 .addAction(0, "Tomorrow", actionIntent(ACTION_TOMORROW, id))
                 .build(),
@@ -296,7 +296,7 @@ class Reminders(private val app: NotApp) {
         try {
             app.store.setCompleted(id, true, LocalDate.now().toString())
         } catch (_: NotException) {
-            // Gone already: nothing to do.
+            // Gone already, or linked to an issue since: nothing to do.
         }
     }
 

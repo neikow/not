@@ -12,6 +12,7 @@ Look here before naming or drawing something, and add what's new.
 | Today | Sun | `sun.max` | `ic_today` | `today` |
 | Upcoming | Calendar | `calendar` | `ic_calendar` | `upcoming` |
 | Someday | Cloud | `cloud` | `ic_someday` | `someday` |
+| GitHub issue | GitHub's mark, in place of the check | `github` (Assets) | `ic_github` | `github` |
 
 - **Settings on Android opens from a profile figure**, not a gear, at the top right of each tab, with a red dot
   when sync is signed out. There is no account behind it; it's how the owner likes it.
@@ -28,6 +29,7 @@ Look here before naming or drawing something, and add what's new.
 | On hold | A habit resting without breaking its streak | Paused (a timed habit's state) |
 | AI agent | A program such as Claude Code, let in over MCP | Bot, Assistant, MCP client |
 | Trash | Where deleted things wait 30 days | Bin, Deleted |
+| Unlink | Making a task that follows a GitHub issue a normal one | Disconnect (that's the whole of GitHub), Detach |
 
 The Mac writes buttons and menus in title case ("Same Again"), as Mac apps do; the others in sentence
 case.

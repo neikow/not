@@ -427,6 +427,9 @@ impl From<not_core::Error> for NotError {
         match e {
             not_core::Error::NotFound(detail) => Self::NotFound { detail },
             not_core::Error::Invalid(detail) => Self::Invalid { detail },
+            e @ not_core::Error::Linked => Self::Invalid {
+                detail: e.to_string(),
+            },
             other => Self::Internal {
                 detail: other.to_string(),
             },
@@ -545,6 +548,17 @@ pub struct TaskItem {
     pub repeat: Option<String>,
     /// Its own tags (subtasks also show in their parent's tag views).
     pub tags: Vec<String>,
+    /// The GitHub issue it follows: only GitHub completes, reopens and renames it.
+    #[uniffi(default = None)]
+    pub link: Option<IssueLink>,
+}
+
+/// The GitHub issue a task follows (ADR 0039).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueLink {
+    /// `owner/name#12`.
+    pub name: String,
+    pub url: String,
 }
 
 /// A task in display order with its nesting depth.
@@ -1147,6 +1161,11 @@ impl NotStore {
 
     pub fn rename(&self, id: String, title: String) -> Result<(), NotError> {
         Ok(self.store.rename(&id, &title)?)
+    }
+
+    /// Makes a task that follows a GitHub issue a normal one. One undo step.
+    pub fn unlink(&self, id: String) -> Result<(), NotError> {
+        Ok(self.store.unlink(&id)?)
     }
 
     /// Completing a repeating task moves it to its next date after `today` (`YYYY-MM-DD`).
@@ -2354,6 +2373,10 @@ impl From<not_core::Task> for TaskItem {
             priority: t.priority,
             repeat: t.repeat,
             tags: t.tags,
+            link: t.link.map(|l| IssueLink {
+                name: format!("{}#{}", l.repo, l.number),
+                url: l.url,
+            }),
         }
     }
 }

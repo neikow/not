@@ -5,7 +5,7 @@
 //! changed: [`AppState::check_github`] then reads what's true now, as it also does on a timer. So a
 //! delivery that is lost, repeated or late changes nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +18,7 @@ use axum::routing::post;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use futures_util::FutureExt;
+use not_core::{GithubIssue, IssueState};
 use reqwest::Method;
 use ring::hmac;
 use rusqlite::{OptionalExtension, params};
@@ -25,6 +26,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use crate::{AppState, DeviceId, now_millis, random_token};
 
@@ -108,6 +110,8 @@ pub(crate) struct Github {
     turn: tokio::sync::Mutex<()>,
     sign_ins: Mutex<HashMap<String, SignIn>>,
     last_check: Mutex<Option<LastCheck>>,
+    /// As of the last check, to put right what an app that doesn't know about links changes.
+    issues: Mutex<Vec<GithubIssue>>,
 }
 
 /// A browser sent to GitHub to sign in, by the `state` it has to come back with.
@@ -225,6 +229,41 @@ struct Repository {
     private: bool,
 }
 
+#[derive(Deserialize)]
+struct Issue {
+    number: u64,
+    title: String,
+    state: String,
+    html_url: String,
+    #[serde(default)]
+    created_at: String,
+    #[serde(default)]
+    assignees: Vec<User>,
+    /// GitHub lists pull requests as issues too, with this.
+    pull_request: Option<serde::de::IgnoredAny>,
+    /// Only when listed across repositories.
+    repository: Option<Repository>,
+}
+
+impl Issue {
+    fn into_core(self, repo: &Repository, state: IssueState) -> GithubIssue {
+        GithubIssue {
+            repo_id: repo.id,
+            repo: repo.full_name.clone(),
+            number: self.number,
+            title: self.title,
+            url: self.html_url,
+            state,
+        }
+    }
+}
+
+/// What a check reads.
+struct Found {
+    repos: Vec<Repository>,
+    issues: Vec<GithubIssue>,
+}
+
 impl Github {
     fn new(config: GithubConfig) -> Self {
         let http = reqwest::Client::builder()
@@ -241,6 +280,7 @@ impl Github {
             turn: tokio::sync::Mutex::default(),
             sign_ins: Mutex::default(),
             last_check: Mutex::default(),
+            issues: Mutex::default(),
         }
     }
 
@@ -333,35 +373,110 @@ impl Github {
             .header("x-github-api-version", "2026-03-10")
     }
 
-    /// Every repository the app is installed on that the owner can see.
-    async fn repos(&self, token: &str) -> Result<Vec<Repository>> {
-        let mut installations = Vec::new();
+    /// Every page of a list.
+    async fn list<T: DeserializeOwned, R>(
+        &self,
+        token: &str,
+        path: &str,
+        rows: impl Fn(T) -> Vec<R>,
+    ) -> Result<Vec<R>> {
+        let join = if path.contains('?') { '&' } else { '?' };
+        let mut all = Vec::new();
         for page in 1..=MAX_PAGES {
-            let path = format!("/user/installations?per_page={PER_PAGE}&page={page}");
-            let found: Installations = self.get(token, &path).await?;
-            let last = found.installations.len() < PER_PAGE;
-            installations.extend(found.installations);
+            let path = format!("{path}{join}per_page={PER_PAGE}&page={page}");
+            let found = rows(self.get(token, &path).await?);
+            let last = found.len() < PER_PAGE;
+            all.extend(found);
             if last {
                 break;
             }
         }
+        Ok(all)
+    }
+
+    /// Every repository the app is installed on that the owner can see.
+    async fn repos(&self, token: &str) -> Result<Vec<Repository>> {
+        let installations = self
+            .list(token, "/user/installations", |i: Installations| i.installations)
+            .await?;
         let mut repos = Vec::new();
         for Installation { id } in installations {
-            for page in 1..=MAX_PAGES {
-                let path = format!("/user/installations/{id}/repositories?per_page={PER_PAGE}&page={page}");
-                let found: Repositories = match self.get(token, &path).await {
-                    // Uninstalled since the list was read.
-                    Err(GithubError::Answer(StatusCode::NOT_FOUND)) => break,
-                    found => found?,
-                };
-                let last = found.repositories.len() < PER_PAGE;
-                repos.extend(found.repositories);
-                if last {
-                    break;
-                }
-            }
+            let path = format!("/user/installations/{id}/repositories");
+            let found = self.list(token, &path, |r: Repositories| r.repositories).await;
+            // Uninstalled since the list was read.
+            repos.extend(gone_is_none(found)?.unwrap_or_default());
         }
         Ok(repos)
+    }
+
+    /// The repositories, and the issues that are or were tasks: open ones assigned to `me`, all open
+    /// ones where `picked`, and whatever became of `linked` ones that are neither.
+    async fn read(
+        &self,
+        token: &str,
+        me: i64,
+        picked: &HashSet<i64>,
+        linked: &[(i64, u64)],
+    ) -> Result<Found> {
+        let repos = self.repos(token).await?;
+        let by_id: HashMap<i64, &Repository> = repos.iter().map(|r| (r.id, r)).collect();
+        let mut open: Vec<(&Repository, Issue)> = Vec::new();
+        let assigned = self
+            .list(token, "/issues?filter=assigned&state=open", |i: Vec<Issue>| i)
+            .await?;
+        for issue in assigned {
+            // GitHub may list more than where the app is installed.
+            if let Some(repo) = issue.repository.as_ref().and_then(|r| by_id.get(&r.id)) {
+                open.push((repo, issue));
+            }
+        }
+        for repo in repos.iter().filter(|r| picked.contains(&r.id)) {
+            let path = format!("/repos/{}/issues?state=open", repo.full_name);
+            let found = self.list(token, &path, |i: Vec<Issue>| i).await;
+            // Gone, or its issues were turned off.
+            let found = gone_is_none(found)?.unwrap_or_default();
+            open.extend(found.into_iter().map(|issue| (repo, issue)));
+        }
+        open.retain(|(_, issue)| issue.pull_request.is_none());
+        open.sort_by(|(_, a), (_, b)| b.created_at.cmp(&a.created_at));
+        let mut seen = HashSet::new();
+        open.retain(|(repo, issue)| seen.insert((repo.id, issue.number)));
+        let mut issues: Vec<GithubIssue> = open
+            .into_iter()
+            .map(|(repo, issue)| issue.into_core(repo, IssueState::Wanted))
+            .collect();
+
+        for (repo_id, number) in linked.iter().filter(|key| !seen.contains(key)) {
+            // Nothing is known about an issue where the app no longer is: its task stays as it was.
+            let Some(repo) = by_id.get(repo_id) else {
+                continue;
+            };
+            let path = format!("/repos/{}/issues/{number}", repo.full_name);
+            let Some(issue) = gone_is_none(self.get::<Issue>(token, &path).await)? else {
+                continue;
+            };
+            let mine = picked.contains(repo_id) || issue.assignees.iter().any(|a| a.id == me);
+            let state = match (issue.state.as_str(), mine) {
+                ("closed", _) => IssueState::Closed,
+                (_, true) => IssueState::Wanted,
+                (_, false) => IssueState::Unwanted,
+            };
+            // A transferred issue answers with its new number: it's still the one the task follows.
+            issues.push(GithubIssue {
+                number: *number,
+                ..issue.into_core(repo, state)
+            });
+        }
+        Ok(Found { repos, issues })
+    }
+}
+
+/// `None` for what's no longer at GitHub, or no longer the owner's to see.
+fn gone_is_none<T>(found: Result<T>) -> Result<Option<T>> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(GithubError::Answer(StatusCode::NOT_FOUND | StatusCode::GONE)) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -373,20 +488,67 @@ impl AppState {
         self
     }
 
-    /// Checks GitHub at start, on a timer and when a webhook says so. Never ends when GitHub is set up.
+    /// Checks GitHub at start, on a timer and when a webhook says so, and looks after linked tasks when
+    /// a device changed something. Never ends when GitHub is set up.
     pub async fn follow_github(self) {
         let Some(github) = self.github.clone() else {
             return;
         };
+        let mut pokes = self.pokes.subscribe();
         loop {
             self.check_github().await;
-            let woken = tokio::time::timeout(CHECK_EVERY, github.wake.notified()).await;
-            if woken.is_ok() {
-                tokio::time::sleep(SETTLE).await;
-                // The check about to run covers what came in meanwhile.
-                let _ = github.wake.notified().now_or_never();
+            let next = Instant::now() + CHECK_EVERY;
+            loop {
+                tokio::select! {
+                    () = tokio::time::sleep_until(next) => break,
+                    () = github.wake.notified() => {
+                        tokio::time::sleep(SETTLE).await;
+                        // The check about to run covers what came in meanwhile.
+                        let _ = github.wake.notified().now_or_never();
+                        break;
+                    }
+                    // Missed ones don't matter: it looks at all of them.
+                    _ = pokes.recv() => {
+                        let _turn = github.turn.lock().await;
+                        self.follow_issues(&github);
+                    }
+                }
             }
         }
+    }
+
+    /// Asks for a check soon.
+    pub(crate) fn wake_github(&self) {
+        if let Some(github) = &self.github {
+            github.wake.notify_one();
+        }
+    }
+
+    /// Brings the tasks in line with the issues as of the last check.
+    fn follow_issues(&self, github: &Github) {
+        let issues = github.issues.lock().unwrap().clone();
+        if issues.is_empty() {
+            return;
+        }
+        let Some(store) = self.replica(true) else {
+            return;
+        };
+        if let Err(e) = store.follow_github(&issues) {
+            tracing::error!(error = %e, "couldn't update the tasks from GitHub");
+        }
+        self.publish_replica();
+    }
+
+    /// Makes linked tasks normal ones: nobody follows their issues anymore.
+    fn release_issues(&self, github: &Github) {
+        github.issues.lock().unwrap().clear();
+        let Some(store) = self.replica(true) else {
+            return;
+        };
+        if let Err(e) = store.release_github() {
+            tracing::error!(error = %e, "couldn't unlink the tasks from GitHub");
+        }
+        self.publish_replica();
     }
 
     /// Reads from GitHub what may have changed. Does nothing while nobody is signed in to it.
@@ -409,21 +571,38 @@ impl AppState {
 
     async fn read_github(&self, github: &Github) -> Result<()> {
         let token = self.github_token(github, false).await?;
-        let repos = match github.repos(&token).await {
+        let me: i64 = {
+            let db = self.db.lock().unwrap();
+            db.query_row("SELECT user_id FROM github_account", [], |r| r.get(0))?
+        };
+        let picked = self.github_repos()?.into_iter().filter(|r| r.all_issues);
+        let picked: HashSet<i64> = picked.map(|r| r.id).collect();
+        // Done ones aren't asked about: reopened, they are among the open ones again.
+        let linked: Vec<(i64, u64)> = self
+            .replica(true)
+            .map(|store| store.github_links())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|link| !link.done)
+            .map(|link| (link.repo_id, link.number))
+            .collect();
+        let found = match github.read(&token, me, &picked, &linked).await {
             // Refused before its time: GitHub may have ended it. The refresh token tells.
             Err(GithubError::SignedOut) => {
                 let token = self.github_token(github, true).await?;
-                match github.repos(&token).await {
+                match github.read(&token, me, &picked, &linked).await {
                     Err(GithubError::SignedOut) => {
                         self.end_github_session()?;
                         return Err(GithubError::SignedOut);
                     }
-                    repos => repos?,
+                    found => found?,
                 }
             }
-            repos => repos?,
+            found => found?,
         };
-        self.save_github_repos(&repos)?;
+        self.save_github_repos(&found.repos)?;
+        *github.issues.lock().unwrap() = found.issues;
+        self.follow_issues(github);
         Ok(())
     }
 
@@ -482,6 +661,14 @@ impl AppState {
             ])
             .await?;
         let user: User = github.get(&tokens.access_token, "/user").await?;
+        let before: Option<i64> = {
+            let db = self.db.lock().unwrap();
+            db.query_row("SELECT user_id FROM github_account", [], |r| r.get(0))
+                .optional()?
+        };
+        if before.is_some_and(|id| id != user.id) {
+            self.release_issues(github);
+        }
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         // Another account: what was chosen for the one before doesn't apply.
@@ -506,7 +693,7 @@ impl AppState {
         Ok(())
     }
 
-    /// Forgets the GitHub account here, and takes the app's access back at GitHub. Returns whether
+    /// Forgets the GitHub account here, makes its tasks normal ones, and takes the app's access back at GitHub. Returns whether
     /// GitHub confirmed that.
     pub(crate) async fn disconnect_github(&self, github: &Github) -> rusqlite::Result<bool> {
         let _turn = github.turn.lock().await;
@@ -521,6 +708,7 @@ impl AppState {
             token
         };
         *github.last_check.lock().unwrap() = None;
+        self.release_issues(github);
         let Some(token) = token.filter(|t| !t.is_empty()) else {
             return Ok(false);
         };
