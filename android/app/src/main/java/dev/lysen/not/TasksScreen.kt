@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -267,7 +268,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                     item(key = "day-$label") { DayHeader(label, Modifier.animateItem()) }
                     items(events, key = { "event-${it.key}" }) { event -> EventRow(event, Modifier.animateItem()) }
                     items(rows, key = { it.task.id }) { row ->
-                        TaskRow(row, viewModel, Modifier.animateItem(), hideTag = null, onHold = { held = row.task.id }, menu = taskMenu)
+                        TaskRow(row, viewModel, Modifier.animateItem(), hideTag = null, onHold = { held = row.task.id }, collapsed = row.task.id in state.collapsed, menu = taskMenu)
                     }
                 }
             } else items(reorder.items, key = { it.task.id }) { row ->
@@ -281,6 +282,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                     // The tag a view is about goes without saying on its rows.
                     hideTag = state.selectedViewId.removePrefix("#").takeIf { state.isTag } ?: soleTag(state.selectedView?.query),
                     reorder = reorder,
+                    collapsed = row.task.id in state.collapsed,
                     menu = taskMenu,
                 )
             }
@@ -295,7 +297,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 }
                 if (showsCompleted) {
                     items(outline.completed, key = { it.task.id }) { row ->
-                        TaskRow(row, viewModel, Modifier.animateItem(), hideTag = null)
+                        TaskRow(row, viewModel, Modifier.animateItem(), hideTag = null, collapsed = row.task.id in state.collapsed)
                     }
                 }
             }
@@ -560,6 +562,7 @@ private fun TaskRow(
     hideTag: String?,
     onHold: (() -> Unit)? = null,
     reorder: ReorderState<OutlineRow>? = null,
+    collapsed: Boolean = false,
     menu: (@Composable (TaskItem) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -610,6 +613,17 @@ private fun TaskRow(
             if (link != null) {
                 val context = LocalContext.current
                 IconButton(R.drawable.ic_open_in_new, "Open ${link.host}", { Links.open(context, link.url) }, tint = colors.accentInk)
+            }
+            if (row.subtasks > 0u) {
+                val turn by animateFloatAsState(if (collapsed) -90f else 0f, label = "chevron")
+                IconButton(
+                    R.drawable.ic_expand_more,
+                    if (collapsed) "Show subtasks of ${row.task.title}" else "Hide subtasks of ${row.task.title}",
+                    { viewModel.collapse(row.task.id, !collapsed) },
+                    // The row's end keeps clear of the edge; the chevron's own room does that too.
+                    Modifier.offset(x = 12.dp).rotate(turn),
+                    tint = colors.inkFaint,
+                )
             }
         }
         menu?.invoke(row.task)

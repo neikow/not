@@ -614,6 +614,12 @@ private struct TaskListView: View {
             model.editTitle(id)
             return .handled
         }
+        .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]), model.editingTaskID == nil,
+                  model.addingSubtaskTo == nil
+            else { return .ignored }
+            return withAnimation(.snappy) { model.collapseSelected(press.key == .leftArrow) } ? .handled : .ignored
+        }
         // Tab nests the selected task under the one above; ⇧Tab moves it back out.
         .onKeyPress(.tab, phases: .down) { press in
             guard model.editingTaskID == nil, model.addingSubtaskTo == nil, model.selectedTask != nil else { return .ignored }
@@ -770,6 +776,22 @@ private struct TaskRowView: View {
                 }
             }
             Spacer(minLength: 0)
+            if row.subtasks > 0 {
+                let collapsed = model.collapsed.contains(task.id)
+                Button {
+                    withAnimation(.snappy) { model.collapse(task.id, !collapsed) }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(collapsed ? "Show subtasks (→)" : "Hide subtasks (←)")
+                .accessibilityLabel(collapsed ? "Show subtasks of \(task.title)" : "Hide subtasks of \(task.title)")
+            }
         }
         .padding(.leading, CGFloat(row.depth) * 22)
         .padding(.vertical, 2)

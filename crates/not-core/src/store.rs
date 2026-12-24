@@ -201,6 +201,23 @@ pub struct Outline {
     pub completed: Vec<OutlineRow>,
 }
 
+impl Outline {
+    /// Leaves out everything under the tasks in `collapsed`. What is collapsed is each device's own
+    /// (ADR 0040), so it's passed in.
+    pub fn collapse(&mut self, collapsed: &std::collections::HashSet<String>) {
+        for rows in [&mut self.open, &mut self.completed] {
+            let mut under = None;
+            rows.retain(|row| {
+                if under.is_some_and(|depth| row.depth > depth) {
+                    return false;
+                }
+                under = collapsed.contains(&row.task.id).then_some(row.depth);
+                true
+            });
+        }
+    }
+}
+
 /// Where a change to the store came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeOrigin {

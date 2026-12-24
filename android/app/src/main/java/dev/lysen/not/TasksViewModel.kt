@@ -43,7 +43,9 @@ data class UiState(
     val tags: List<TagInfo> = emptyList(),
     /** A view id, or a `#tag` being browsed. */
     val selectedViewId: String = INBOX_ID,
+    /** Without the subtasks of the [collapsed] tasks. */
     val outline: Outline = Outline(emptyList(), emptyList()),
+    val collapsed: Set<String> = emptySet(),
     /** With nothing open: what the list will show once its start day comes, soonest first. */
     val later: List<TaskItem> = emptyList(),
     /** For the empty state: what a task added here gets, so it shows in this list. */
@@ -101,7 +103,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as NotApp
     private val store = app.store
     private val memory = app.screenMemory
-    private val _state = MutableStateFlow(UiState(selectedViewId = memory.list ?: INBOX_ID))
+    private val _state = MutableStateFlow(UiState(selectedViewId = memory.list ?: INBOX_ID, collapsed = memory.collapsed))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private val _undoables = Channel<Undoable>(Channel.CONFLATED)
@@ -327,6 +329,8 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun nest(task: TaskItem, parentId: String?, beforeId: String?, say: Boolean = false) {
         run { store.nestInView(_state.value.selectedViewId, task.id, parentId, beforeId, today()) } ?: return
+        // It would vanish under a collapsed one.
+        parentId?.let { collapse(it, false) }
         if (say) {
             val parent = parentId?.let { run { store.taskById(it) } }
             _undoables.trySend(Undoable(if (parent != null) "Moved under “${parent.title}”" else "Moved out to the top"))
@@ -338,10 +342,22 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         run { store.moveTaskBefore(subtask.id, subtask.parentId, beforeId) }
     }
 
+    /** Hides a task's subtasks in the lists, or shows them; on this device only. */
+    fun collapse(id: String, collapsed: Boolean) {
+        val before = _state.value.collapsed
+        if (collapsed == id in before) return
+        // Deleted tasks drop out here, so the set doesn't grow forever.
+        val after = (if (collapsed) before + id else before - id).filterTo(mutableSetOf()) { taskById(it) != null }
+        memory.collapsed = after
+        _state.update { it.copy(collapsed = after) }
+        reloadTasks()
+    }
+
     fun taskById(id: String): TaskItem? = runCatching { store.taskById(id) }.getOrNull()
 
     fun indent(task: TaskItem) {
         run { store.indentInView(_state.value.selectedViewId, task.id, today()) }
+        taskById(task.id)?.parentId?.let { collapse(it, false) }
     }
 
     fun outdent(task: TaskItem) {
@@ -507,7 +523,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reloadTasks() {
         val viewId = _state.value.selectedViewId
-        val outline = run { store.viewOutline(viewId, today()) } ?: return
+        val outline = run { store.viewOutlineCollapsed(viewId, today(), _state.value.collapsed.toList()) } ?: return
         val later = if (outline.open.isEmpty()) run { store.viewLater(viewId, today()) }.orEmpty() else emptyList()
         val hint = run { store.viewDefaults(viewId, today()) }?.let { newTaskHint(it, today()) }.orEmpty()
         val habits = if (viewId == TODAY_ID) run { store.habitsNow(today()) }.orEmpty().filter { it.onToday } else emptyList()
