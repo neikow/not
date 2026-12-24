@@ -533,6 +533,21 @@ final class AppModel {
         run { try store.setNotes(id: id, notes: notes) }
     }
 
+    /// Starts editing a title in the list. GitHub names a linked one: its info opens instead.
+    func editTitle(_ id: String) {
+        if tasks([id]).first?.link == nil {
+            editingTaskID = id
+        } else {
+            selectedTaskID = id
+            showsInspector = true
+        }
+    }
+
+    /// Makes a task that follows a GitHub issue a normal one.
+    func unlink(_ task: TaskItem) {
+        run { try store.unlink(id: task.id) }
+    }
+
     func toggle(_ task: TaskItem) {
         refreshToday()
         run { try store.setCompleted(id: task.id, completed: task.completedAt == nil, today: today) }
@@ -619,6 +634,8 @@ final class AppModel {
     /// Completes those still open; when they all are done, reopens them. One undo step, as for all
     /// that's done to several tasks here.
     func toggle(_ tasks: [TaskItem]) {
+        // GitHub completes the linked ones.
+        let tasks = tasks.filter { $0.link == nil }
         guard !tasks.isEmpty else { return }
         refreshToday()
         let completed = tasks.contains { $0.completedAt == nil }
