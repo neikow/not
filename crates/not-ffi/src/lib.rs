@@ -1015,7 +1015,10 @@ pub struct NoteSummary {
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum SyncState {
     Syncing,
-    Synced,
+    Synced {
+        /// What to tell the user when pictures couldn't be sent. Everything else is in sync.
+        picture_problem: Option<String>,
+    },
     Offline {
         reason: String,
     },
@@ -2436,7 +2439,7 @@ impl From<SyncStatus> for SyncState {
     fn from(s: SyncStatus) -> Self {
         match s {
             SyncStatus::Syncing => Self::Syncing,
-            SyncStatus::Synced => Self::Synced,
+            SyncStatus::Synced { picture_problem } => Self::Synced { picture_problem },
             SyncStatus::Offline(reason) => Self::Offline { reason },
             SyncStatus::Unauthorized => Self::Unauthorized,
         }
