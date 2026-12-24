@@ -1,7 +1,7 @@
 //! Dates, views (smart lists), tags, order and migration from lists (ADR 0014).
 
 use not_core::date::Date;
-use not_core::{INBOX, Outline, SOMEDAY_VIEW, Schedule, Store, TODAY, Task, TaskSort, UPCOMING};
+use not_core::{INBOX, NewTask, Outline, SOMEDAY_VIEW, Schedule, Store, TODAY, Task, TaskSort, UPCOMING};
 mod common;
 
 use common::Log;
@@ -891,6 +891,114 @@ fn snoozing_puts_tasks_off() {
     assert_eq!(at(&b).0, "2026-11-09");
     assert!(s.undo().unwrap());
     assert_eq!(at(&b).0, "2026-11-21");
+}
+
+#[test]
+fn several_tasks_are_added_in_order_and_in_one_step() {
+    let s = Store::open_in_memory().unwrap();
+    let work = s.create_view("Work", "#work").unwrap();
+    let old = s.add_task(&work, "old", today()).unwrap();
+    s.add_task(&old, "first", today()).unwrap();
+    let task = |title: &str| NewTask {
+        title: title.into(),
+        ..NewTask::default()
+    };
+    let plan = NewTask {
+        notes: "why".into(),
+        priority: 2,
+        tags: vec!["#Big".into(), "work".into()],
+        schedule: Schedule {
+            deadline: Some(day("2026-12-01")),
+            ..Schedule::default()
+        },
+        subtasks: vec![
+            NewTask {
+                subtasks: vec![task("deep")],
+                ..task("a")
+            },
+            NewTask {
+                notes: "how".into(),
+                tags: vec!["home".into()],
+                ..task("b")
+            },
+        ],
+        ..task(" plan ")
+    };
+    let to = |target: &str, task: NewTask| (target.to_owned(), task);
+    let ids = s
+        .add_tasks(
+            &[
+                to(&work, plan),
+                to(&old, task("second")),
+                to(&work, task("ship")),
+                to(&old, task("third")),
+            ],
+            today(),
+        )
+        .unwrap();
+    let titles: Vec<_> = ids.iter().map(|id| s.task_by_id(id).unwrap().title).collect();
+    assert_eq!(titles, ["plan", "second", "ship", "third"]);
+    let rows = s.view_outline(&work, today()).unwrap().open;
+    let shown: Vec<_> = rows.iter().map(|r| (r.depth, r.task.title.as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            (0, "plan"),
+            (1, "a"),
+            (2, "deep"),
+            (1, "b"),
+            (0, "ship"),
+            (0, "old"),
+            (1, "first"),
+            (1, "second"),
+            (1, "third")
+        ]
+    );
+    let plan = &rows[0].task;
+    assert_eq!((plan.notes.as_str(), plan.priority), ("why", 2));
+    assert_eq!(plan.tags, ["big", "work"]);
+    assert_eq!(plan.deadline.as_deref(), Some("2026-12-01"));
+    assert_eq!(find(&s, "b").notes, "how");
+    assert_eq!(find(&s, "b").tags, ["home"]);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.all_tasks().unwrap().len(), 2, "one undo step");
+}
+
+#[test]
+fn one_bad_task_adds_none() {
+    let s = Store::open_in_memory().unwrap();
+    let task = |title: &str| NewTask {
+        title: title.into(),
+        ..NewTask::default()
+    };
+    let late = Schedule {
+        start: Some(today()),
+        time: Some(24 * 60),
+        ..Schedule::default()
+    };
+    for bad in [
+        task(" "),
+        NewTask {
+            priority: 4,
+            ..task("x")
+        },
+        NewTask {
+            schedule: late,
+            ..task("x")
+        },
+        NewTask {
+            subtasks: vec![task("")],
+            ..task("x")
+        },
+    ] {
+        let tasks = [(INBOX.to_owned(), task("good")), (INBOX.to_owned(), bad)];
+        assert!(s.add_tasks(&tasks, today()).is_err());
+    }
+    let tasks = [(INBOX.to_owned(), task("good")), ("nope".to_owned(), task("x"))];
+    assert!(s.add_tasks(&tasks, today()).is_err());
+    assert!(s.all_tasks().unwrap().is_empty());
+    assert!(!s.can_undo());
 }
 
 #[test]

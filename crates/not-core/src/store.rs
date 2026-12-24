@@ -124,6 +124,54 @@ pub struct Task {
     pub tags: Vec<String>,
 }
 
+/// A task to add, with its subtasks (see [`Store::add_tasks`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTask {
+    pub title: String,
+    /// Markdown.
+    pub notes: String,
+    pub schedule: Schedule,
+    /// As in [`Task::priority`].
+    pub priority: u8,
+    pub tags: Vec<String>,
+    pub subtasks: Vec<NewTask>,
+}
+
+impl NewTask {
+    /// Cleaned up, or why it can't be written: a write that fails halfway keeps its first half.
+    fn checked(&self) -> Result<Self> {
+        if let Some(time) = self.schedule.time {
+            check_time(time)?;
+        }
+        check_priority(self.priority)?;
+        Ok(Self {
+            title: clean_title(&self.title)?,
+            notes: self.notes.clone(),
+            schedule: self.schedule,
+            priority: self.priority,
+            tags: self
+                .tags
+                .iter()
+                .map(|t| parse::normalize_tag(t))
+                .filter(|t| !t.is_empty())
+                .collect(),
+            subtasks: self.subtasks.iter().map(Self::checked).collect::<Result<_>>()?,
+        })
+    }
+
+    fn fill(&self, tree: &LoroTree, id: TreeID) -> Result<()> {
+        let meta = tree.get_meta(id)?;
+        fill_task(&meta, &self.title, &self.schedule, self.priority, &self.tags)?;
+        if !self.notes.trim().is_empty() {
+            write_notes(&meta, &self.notes)?;
+        }
+        for subtask in &self.subtasks {
+            subtask.fill(tree, tree.create(TreeParentId::Node(id))?)?;
+        }
+        Ok(())
+    }
+}
+
 /// A task in display order, with its nesting depth.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutlineRow {
@@ -338,34 +386,52 @@ impl Store {
         tags: &[String],
         today: Date,
     ) -> Result<String> {
-        let title = clean_title(title)?;
-        let (parent, defaults) = self.target(target, today)?;
-        let mut schedule = *schedule;
-        let mut priority = priority;
-        let mut all_tags: Vec<String> = Vec::new();
-        if let Some(d) = defaults {
-            if schedule.start.is_none() && schedule.deadline.is_none() && !schedule.someday {
-                schedule.start = d.start;
-                schedule.someday = d.someday;
+        let task = NewTask {
+            title: title.to_owned(),
+            schedule: *schedule,
+            priority,
+            tags: tags.to_vec(),
+            ..NewTask::default()
+        };
+        let mut ids = self.add_tasks(&[(target.to_owned(), task)], today)?;
+        Ok(ids.remove(0))
+    }
+
+    /// Adds tasks with their subtasks, each to its target as [`Store::add_task_with`] does, but in the
+    /// order given. All or none, in one undo step. Returns their ids (not the subtasks') in that order.
+    pub fn add_tasks(&self, tasks: &[(String, NewTask)], today: Date) -> Result<Vec<String>> {
+        let mut ready = Vec::new();
+        for (target, task) in tasks {
+            let (parent, defaults) = self.target(target, today)?;
+            let mut task = task.checked()?;
+            if let Some(d) = defaults {
+                let schedule = &mut task.schedule;
+                if schedule.start.is_none() && schedule.deadline.is_none() && !schedule.someday {
+                    schedule.start = d.start;
+                    schedule.someday = d.someday;
+                }
+                if task.priority == 0 {
+                    task.priority = d.priority;
+                }
+                task.tags.extend(d.tags);
             }
-            if priority == 0 {
-                priority = d.priority;
-            }
-            all_tags = d.tags;
-        }
-        for tag in tags
-            .iter()
-            .map(|t| parse::normalize_tag(t))
-            .filter(|t| !t.is_empty())
-        {
-            if !all_tags.contains(&tag) {
-                all_tags.push(tag);
-            }
+            ready.push((parent, task));
         }
         self.write(|tree| {
-            let id = create_task_node(tree, parent)?;
-            fill_task(&tree.get_meta(id)?, &title, &schedule, priority, &all_tags)?;
-            Ok(id.to_string())
+            // New top-level tasks go first: each after the one before it, or they'd end up reversed.
+            let mut last_top: Option<TreeID> = None;
+            let mut ids = Vec::new();
+            for (parent, task) in &ready {
+                let id = create_task_node(tree, *parent)?;
+                if matches!(parent, TreeParentId::Root)
+                    && let Some(prev) = last_top.replace(id)
+                {
+                    tree.mov_after(id, prev)?;
+                }
+                task.fill(tree, id)?;
+                ids.push(id.to_string());
+            }
+            Ok(ids)
         })
     }
 
@@ -640,13 +706,7 @@ impl Store {
     /// Replaces the notes; the text CRDT merges concurrent edits from other devices.
     pub fn set_notes(&self, id: &str, notes: &str) -> Result<()> {
         let id = self.node(id, &[KIND_TASK])?;
-        self.write(|tree| {
-            // Mergeable: two devices adding the first notes concurrently share one text.
-            let meta = tree.get_meta(id)?;
-            let text = meta.ensure_mergeable_text(NOTES)?;
-            text.update(notes, Default::default())
-                .map_err(|e| Error::Invalid(format!("notes: {e}")))
-        })
+        self.write(|tree| write_notes(&tree.get_meta(id)?, notes))
     }
 
     /// Completes or reopens a task. Completing a repeating task logs this occurrence as a completed
@@ -1051,8 +1111,10 @@ pub(crate) fn write_schedule(meta: &LoroMap, schedule: &Schedule) -> Result<()> 
     set_date(DUE, schedule.start)?;
     set_date(DEADLINE, schedule.deadline)?;
     match schedule.time.filter(|_| schedule.start.is_some()) {
-        Some(t) if t < 24 * 60 => meta.insert(DUE_TIME, i64::from(t))?,
-        Some(t) => return Err(Error::Invalid(format!("time {t} is past midnight"))),
+        Some(t) => {
+            check_time(t)?;
+            meta.insert(DUE_TIME, i64::from(t))?;
+        }
         None => meta.delete(DUE_TIME)?,
     }
     match schedule.repeat.filter(|_| schedule.anchor().is_some()) {
@@ -1085,12 +1147,35 @@ pub(crate) fn write_tags(meta: &LoroMap, tags: &[String]) -> Result<()> {
 }
 
 fn write_priority(meta: &LoroMap, priority: u8) -> Result<()> {
+    check_priority(priority)?;
     match priority {
         0 => meta.delete(PRIORITY)?,
-        1..=3 => meta.insert(PRIORITY, i64::from(priority))?,
-        _ => return Err(Error::Invalid(format!("priority {priority} is not 0-3"))),
+        p => meta.insert(PRIORITY, i64::from(p))?,
     }
     Ok(())
+}
+
+fn check_priority(priority: u8) -> Result<()> {
+    match priority {
+        0..=3 => Ok(()),
+        _ => Err(Error::Invalid(format!("priority {priority} is not 0-3"))),
+    }
+}
+
+/// Minutes after midnight.
+fn check_time(time: u32) -> Result<()> {
+    if time < 24 * 60 {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!("time {time} is past midnight")))
+    }
+}
+
+fn write_notes(meta: &LoroMap, notes: &str) -> Result<()> {
+    // Mergeable: two devices adding the first notes concurrently share one text.
+    let text = meta.ensure_mergeable_text(NOTES)?;
+    text.update(notes, Default::default())
+        .map_err(|e| Error::Invalid(format!("notes: {e}")))
 }
 
 pub(crate) fn push_subtree(

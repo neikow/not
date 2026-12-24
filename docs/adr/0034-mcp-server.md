@@ -19,6 +19,8 @@ own that works on that Mac alone.
 - **Tools for tasks, notes and workouts**, with fields rather than quick-add text, so a title with "today" in it
   stays a title. A task's dates follow the same rules as the web's form. Habits, smart lists, folders,
   images and shares stay in the apps.
+- **A plan is added in one call** (`add_tasks`, #109): up to 100 tasks, subtasks to any depth included, all or
+  none, in one write. So a failure never leaves part of a list behind.
 - **An agent can't lose data for good.** Deleting goes to the trash, and there is no tool to empty it.
   Notes are edited by replacing a passage that must still be there, so what was written elsewhere since the
   agent read it stays. Task notes and sets are replaced whole, and the answer carries the old ones.
