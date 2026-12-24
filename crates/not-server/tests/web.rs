@@ -2093,3 +2093,67 @@ async fn workouts_are_started_logged_and_edited_in_the_browser() {
     client.sync(&phone).await.unwrap();
     assert_eq!(phone.workouts().unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn lists_are_moved_and_hidden_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let c = Some(cookie.as_str());
+    let work = phone.create_view("<b>Work", "#work").unwrap();
+    client.sync(&phone).await.unwrap();
+    let sidebar = |html: &str| {
+        let lists = html.split(r#"aria-label="Lists""#).nth(1).unwrap();
+        lists.split("</nav>").next().unwrap().to_owned()
+    };
+    let titles = |phone: &Store| -> Vec<String> {
+        let views = phone.views(utc_today()).unwrap();
+        views.into_iter().map(|v| v.title).collect()
+    };
+
+    let (_, _, html) = send(&state, get("/lists/edit", c)).await;
+    assert!(
+        html.contains("Move Inbox up\" disabled")
+            && html.contains("&lt;b&gt;Work")
+            && !html.contains("<b>Work")
+    );
+
+    let up = format!("/lists/{work}/move");
+    let (_, location, _) = send(&state, post(&up, "to=up", c)).await;
+    assert_eq!(location.as_deref(), Some("/lists/edit"));
+    send(&state, post("/lists/inbox/move", "to=down", c)).await;
+    // Past either end: stays there.
+    send(&state, post("/lists/today/move", "to=up", c)).await;
+    send(&state, post("/lists/all/move", "to=down", c)).await;
+    client.sync(&phone).await.unwrap();
+    let moved = ["Today", "Inbox", "Upcoming", "Someday", "<b>Work", "All tasks"];
+    assert_eq!(titles(&phone), moved);
+
+    send(&state, post("/lists/upcoming/show", "shown=false", c)).await;
+    let (_, _, html) = send(&state, get("/lists/edit", c)).await;
+    let side = sidebar(&html);
+    assert!(!side.contains("/l/upcoming") && side.contains("/l/someday"));
+    assert!(html.contains("Show Upcoming") && html.contains("Hide Someday"));
+    let (status, _, _) = send(&state, get("/l/upcoming", c)).await;
+    assert_eq!(status, StatusCode::OK, "it still opens");
+
+    // With all of them hidden, the way back is still there.
+    for id in ["inbox", "today", "someday", "all", &work] {
+        send(&state, post(&format!("/lists/{id}/show"), "shown=false", c)).await;
+    }
+    let (_, _, html) = send(&state, get("/l/today", c)).await;
+    assert!(!sidebar(&html).contains("/l/") && sidebar(&html).contains("/lists/edit"));
+    send(&state, post("/lists/upcoming/show", "shown=true", c)).await;
+    client.sync(&phone).await.unwrap();
+    let views = phone.views(utc_today()).unwrap();
+    let shown: Vec<_> = views.iter().filter(|v| !v.hidden).map(|v| &v.title).collect();
+    assert_eq!(shown, ["Upcoming"]);
+
+    for path in ["/lists/nope/move", "/lists/%23work/move"] {
+        let (status, _, _) = send(&state, post(path, "to=up", c)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, _, _) = send(&state, post("/lists/nope/show", "shown=false", c)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, location, _) = send(&state, post("/lists/inbox/show", "shown=true", None)).await;
+    assert_eq!(location.as_deref(), Some("/login"));
+}

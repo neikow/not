@@ -14,6 +14,7 @@ Look here before naming or drawing something, and add what's new.
 | Someday | Cloud | `cloud` | `ic_someday` | `someday` |
 | All tasks | Check in a circle, as for a task | `checkmark.circle` | `ic_task_alt` | `all` |
 | Show or hide subtasks | Chevron, turning | `chevron.right` | `ic_expand_more` | – |
+| Edit lists | Pencil | `pencil` | `ic_edit` | `edit` |
 | GitHub issue | GitHub's mark, in place of the check | `github` (Assets) | `ic_github` | `github` |
 
 - **Settings on Android opens from a profile figure**, not a gear, at the top right of each tab, with a red dot
@@ -30,6 +31,8 @@ Look here before naming or drawing something, and add what's new.
 | Check in | Counting a habit once | Log, Tick |
 | On hold | A habit resting without breaking its streak | Paused (a timed habit's state) |
 | AI agent | A program such as Claude Code, let in over MCP | Bot, Assistant, MCP client |
+| Edit lists | Putting lists in order and hiding them | Manage, Organize |
+| Hidden | A list left out where lists are browsed | Archived, Disabled |
 | Trash | Where deleted things wait 30 days | Bin, Deleted |
 | Unlink | Making a task that follows a GitHub issue a normal one | Disconnect (that's the whole of GitHub), Detach |
 

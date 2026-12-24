@@ -115,11 +115,26 @@ private struct Sidebar: View {
 
     var body: some View {
         List(selection: $model.selection) {
-            ForEach(model.builtInViews, id: \.id) { view in
-                Label(view.title, systemImage: builtInSymbol(view.id, model))
-                    .badge(Int(view.openCount))
-                    .tag(view.id == model.todayID ? SidebarItem.today : view.id == model.upcomingID ? .upcoming : .list(view.id))
+            ForEach(model.shownLists, id: \.id) { list in
+                Label(list.title, systemImage: listSymbol(list, model))
+                    .help(list.query)
+                    .badge(Int(list.openCount))
+                    .tag(list.id == model.todayID ? SidebarItem.today : list.id == model.upcomingID ? .upcoming : .list(list.id))
+                    .contextMenu {
+                        if !list.builtIn {
+                            Button("Edit…") { editing = ViewDraft(id: list.id, title: list.title, query: list.query) }
+                            Button("Share…") { sharing = list }
+                            Divider()
+                        }
+                        Button("Hide List") { model.setListHidden(list.id, true) }
+                        Button("Edit Lists…") { model.arrangingLists = true }
+                        if !list.builtIn {
+                            Divider()
+                            Button("Delete List", role: .destructive) { model.deleteList(list.id) }
+                        }
+                    }
             }
+            .onMove { model.moveList(in: model.shownLists, from: $0, to: $1) }
             Label("Habits", systemImage: "repeat")
                 .badge(model.pendingHabits)
                 .tag(SidebarItem.habits)
@@ -158,25 +173,6 @@ private struct Sidebar: View {
                             Divider()
                             Button("Delete Folder", role: .destructive) { model.deleteFolder(folder.id) }
                         }
-                }
-            }
-            Section("Smart Lists") {
-                ForEach(model.userLists, id: \.id) { list in
-                    Label(list.title, systemImage: "line.3.horizontal.decrease.circle")
-                        .help(list.query)
-                        .badge(Int(list.openCount))
-                        .tag(SidebarItem.list(list.id))
-                        .contextMenu {
-                            Button("Edit…") { editing = ViewDraft(id: list.id, title: list.title, query: list.query) }
-                            Button("Share…") { sharing = list }
-                            Divider()
-                            Button("Delete List", role: .destructive) { model.deleteList(list.id) }
-                        }
-                }
-                .onMove { source, destination in
-                    guard let from = source.first else { return }
-                    // `destination` counts the moved row itself when moving down.
-                    model.moveList(model.userLists[from].id, to: from < destination ? destination - 1 : destination)
                 }
             }
             if !model.tags.isEmpty {
@@ -220,6 +216,9 @@ private struct Sidebar: View {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 Spacer()
+                Button { model.arrangingLists = true } label: { Label("Edit Lists", systemImage: "pencil") }
+                    .labelStyle(.iconOnly)
+                    .help("Edit lists: put them in order, and hide some")
                 Button { model.showsLogbook = true } label: { Label("Logbook", systemImage: "book.closed") }
                     .labelStyle(.iconOnly)
                     .help("Logbook: everything completed, by day (⌘L)")
@@ -240,9 +239,47 @@ private struct Sidebar: View {
         // Dev runs: `-newList "#home week"` opens the smart list sheet on that filter.
         .onAppear { if let query = UserDefaults.standard.string(forKey: "newList") { editing = ViewDraft(query: query) } }
         #endif
+        .sheet(isPresented: $model.arrangingLists) { ArrangeListsSheet(model: model) }
         .sheet(isPresented: $model.showsLogbook) { LogbookSheet(model: model) }
         .sheet(isPresented: $model.processingInbox) { ProcessInboxSheet(model: model) }
     }
+}
+
+/// Every list, to drag into order and to hide. Reachable with none left in the sidebar.
+private struct ArrangeListsSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit Lists").font(.title2.weight(.bold))
+            Text("Drag to put them in order. A hidden list keeps its tasks.").foregroundStyle(.secondary)
+            List {
+                ForEach(model.lists, id: \.id) { list in
+                    HStack {
+                        Label(list.title, systemImage: listSymbol(list, model))
+                            .foregroundStyle(list.hidden ? .secondary : .primary)
+                        Spacer()
+                        Toggle("Show \(list.title)", isOn: Binding(get: { !list.hidden }, set: { model.setListHidden(list.id, !$0) }))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                    }
+                }
+                .onMove { model.moveList(in: model.lists, from: $0, to: $1) }
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 400, height: 460)
+    }
+}
+
+func listSymbol(_ list: TaskView, _ model: AppModel) -> String {
+    list.builtIn ? builtInSymbol(list.id, model) : "line.3.horizontal.decrease.circle"
 }
 
 func builtInSymbol(_ id: String, _ model: AppModel) -> String {

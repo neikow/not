@@ -36,6 +36,10 @@ const TASK_SORT: &str = "task_sort";
 const VIEWS: &str = "views";
 /// View id → mergeable map of task id → number: the order tasks were dragged into in that view.
 const VIEW_ORDER: &str = "view_order";
+/// View id, built-in or saved → number: where the user put it among all of them (ADR 0041).
+const VIEW_PLACES: &str = "view_places";
+/// View id → `true` while the user keeps it out of the lists they browse.
+const VIEWS_HIDDEN: &str = "views_hidden";
 /// `"all"` → how All Notes sorts (see [`crate::NoteSort`]); folders keep theirs on the folder.
 const NOTE_SORT: &str = "note_sort";
 /// Pinned workouts: title key → mergeable map; see [`crate::workout_pins`].
@@ -248,6 +252,8 @@ pub struct Store {
     pub(crate) task_sort: LoroMap,
     pub(crate) views: LoroMap,
     pub(crate) view_order: LoroMap,
+    pub(crate) view_places: LoroMap,
+    pub(crate) views_hidden: LoroMap,
     pub(crate) note_sort: LoroMap,
     pub(crate) workout_pins: LoroMap,
     pub(crate) links: LoroMap,
@@ -322,6 +328,8 @@ impl Store {
         let task_sort = doc.get_map(TASK_SORT);
         let views = doc.get_map(VIEWS);
         let view_order = doc.get_map(VIEW_ORDER);
+        let view_places = doc.get_map(VIEW_PLACES);
+        let views_hidden = doc.get_map(VIEWS_HIDDEN);
         let note_sort = doc.get_map(NOTE_SORT);
         let workout_pins = doc.get_map(WORKOUT_PINS);
         let links = doc.get_map(LINKS);
@@ -384,6 +392,8 @@ impl Store {
             task_sort,
             views,
             view_order,
+            view_places,
+            views_hidden,
             note_sort,
             workout_pins,
             links,

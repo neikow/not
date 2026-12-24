@@ -38,7 +38,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class UiState(
-    /** Built-in views, then the user's smart lists. */
+    /** Every list in the user's order, hidden ones too. To browse, use [shownViews]. */
     val views: List<TaskView> = emptyList(),
     val tags: List<TagInfo> = emptyList(),
     /** A view id, or a `#tag` being browsed. */
@@ -69,6 +69,8 @@ data class UiState(
     val pairError: String? = null,
     val error: String? = null,
 ) {
+    /** The lists the user browses. */
+    val shownViews: List<TaskView> get() = views.filter { !it.hidden }
     val selectedView: TaskView? get() = views.firstOrNull { it.id == selectedViewId }
     val isToday: Boolean get() = selectedViewId == TODAY_ID
     val isUpcoming: Boolean get() = selectedViewId == UPCOMING_ID
@@ -86,6 +88,10 @@ data class UiState(
 
     fun count(viewId: String): Int = views.firstOrNull { it.id == viewId }?.openCount?.toInt() ?: 0
 }
+
+/** What to show when the list shown is gone: Inbox, else the first one not hidden, else Inbox all the same. */
+internal fun homeList(views: List<TaskView>): String =
+    INBOX_ID.takeIf { id -> views.none { it.id == id && it.hidden } } ?: views.firstOrNull { !it.hidden }?.id ?: INBOX_ID
 
 /** Something to confirm in a snackbar, with Undo. */
 data class Undoable(val message: String)
@@ -146,12 +152,17 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteView(view: TaskView) {
         run { store.deleteView(view.id) } ?: return
-        if (_state.value.selectedViewId == view.id) select(INBOX_ID)
+        if (_state.value.selectedViewId == view.id) select(homeList(_state.value.views.filter { it.id != view.id }))
         _undoables.trySend(Undoable("“${view.title}” deleted"))
     }
 
-    fun moveView(id: String, index: Int) {
-        run { store.moveView(id, index.toUInt()) }
+    /** Moves a list right before [before], or last. */
+    fun moveView(id: String, before: String?) {
+        run { store.moveView(id, before) }
+    }
+
+    fun setViewHidden(id: String, hidden: Boolean) {
+        run { store.setViewHidden(id, hidden) }
     }
 
     fun renameTag(old: String, new: String) {
@@ -162,7 +173,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteTag(tag: String) {
         run { store.deleteTag(tag) } ?: return
-        if (_state.value.selectedViewId == "#$tag") select(INBOX_ID)
+        if (_state.value.selectedViewId == "#$tag") select(homeList(_state.value.views))
         _undoables.trySend(Undoable("#$tag removed from its tasks"))
     }
 
@@ -515,7 +526,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         val tags = run { store.tags() }.orEmpty()
         _state.update { s ->
             val id = s.selectedViewId
-            val selected = id.takeIf { v -> views.any { it.id == v } || (v.startsWith("#") && tags.any { "#" + it.name == v }) } ?: INBOX_ID
+            val selected = id.takeIf { v -> views.any { it.id == v } || (v.startsWith("#") && tags.any { "#" + it.name == v }) } ?: homeList(views)
             s.copy(views = views, tags = tags, selectedViewId = selected)
         }
         reloadTasks()

@@ -586,3 +586,20 @@ fn a_task_that_follows_an_issue_crosses_with_its_link() {
     store.unlink(id.clone()).unwrap();
     store.set_completed(id, true, TODAY.into()).unwrap();
 }
+
+#[test]
+fn lists_are_moved_and_hidden() {
+    let db = TempDb::new("lists");
+    let store = NotStore::new(db.path()).unwrap();
+    let work = store.create_view("Work".into(), "#work".into()).unwrap();
+    store.move_view(work.clone(), Some(not_ffi::inbox_id())).unwrap();
+    store.move_view(not_ffi::today_view_id(), None).unwrap();
+    store.set_view_hidden(not_ffi::someday_view_id(), true).unwrap();
+    let views = store.views(TODAY.into()).unwrap();
+    assert_eq!(views[0].id, work);
+    assert_eq!(views.last().unwrap().id, not_ffi::today_view_id());
+    let hidden: Vec<_> = views.iter().filter(|v| v.hidden).map(|v| &v.title).collect();
+    assert_eq!(hidden, ["Someday"]);
+    let error = store.move_view("nope".into(), None).unwrap_err();
+    assert!(matches!(error, NotError::NotFound { .. }));
+}

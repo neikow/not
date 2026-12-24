@@ -41,6 +41,8 @@ pub struct View {
     pub sort: TaskSort,
     /// Open tasks it shows at the top level.
     pub open_count: u32,
+    /// Kept out of the lists the user browses; it still opens, and pickers still offer it.
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,33 +165,51 @@ impl Context {
 impl Store {
     // ---- views ----------------------------------------------------------------------------
 
-    /// The built-in views, then saved ones in their order.
+    /// Every view, hidden ones too, in the user's order. Those never placed come last: the built-in
+    /// ones, then saved ones as they were made.
     pub fn views(&self, today: Date) -> Result<Vec<View>> {
         let ctx = Context::new(self.all_tasks()?, today);
-        let mut out = Vec::new();
-        for (id, title, query) in BUILT_IN {
-            let q = Query::parse(query)?;
-            out.push(View {
-                id: id.into(),
-                title: title.into(),
-                query: String::new(),
-                built_in: true,
-                sort: self.view_sort(id),
-                open_count: ctx.open_tops(&q, today).len() as u32,
-            });
-        }
-        for (id, title, query) in self.saved_views() {
-            let count = Query::parse(&query).map_or(0, |q| ctx.open_tops(&q, today).len() as u32);
-            out.push(View {
+        Ok(self
+            .views_in_order()
+            .into_iter()
+            .map(|(id, title, query, built_in)| View {
                 sort: self.view_sort(&id),
+                open_count: Query::parse(&query).map_or(0, |q| ctx.open_tops(&q, today).len() as u32),
+                hidden: self.views_hidden.get(&id).is_some(),
                 id,
                 title,
-                query,
-                built_in: false,
-                open_count: count,
-            });
+                query: if built_in { String::new() } else { query },
+                built_in,
+            })
+            .collect())
+    }
+
+    /// (id, title, query, built in) of every view, in order.
+    fn views_in_order(&self) -> Vec<(String, String, String, bool)> {
+        let mut views: Vec<_> = BUILT_IN
+            .iter()
+            .map(|&(id, title, query)| (id.to_owned(), title.to_owned(), query.to_owned(), true))
+            .chain(
+                self.saved_views()
+                    .into_iter()
+                    .map(|(id, title, query)| (id, title, query, false)),
+            )
+            .collect();
+        // Stable: those without a place keep the order above, after the placed ones.
+        views.sort_by(
+            |(a, ..), (b, ..)| match (self.view_place(a), self.view_place(b)) {
+                (Some(a), Some(b)) => a.total_cmp(&b),
+                (a, b) => a.is_none().cmp(&b.is_none()),
+            },
+        );
+        views
+    }
+
+    fn view_place(&self, id: &str) -> Option<f64> {
+        match self.view_places.get(id) {
+            Some(ValueOrContainer::Value(LoroValue::Double(at))) => Some(at),
+            _ => None,
         }
-        Ok(out)
     }
 
     /// Saves a view. The query must parse (see [`crate::filter`]).
@@ -257,16 +277,60 @@ impl Store {
         }
     }
 
-    /// Moves a saved view to `index` among saved views.
-    pub fn move_view(&self, id: &str, index: usize) -> Result<()> {
-        self.saved_view(id)?;
-        let mut ids: Vec<String> = self.saved_views().into_iter().map(|(id, ..)| id).collect();
-        ids.retain(|v| v != id);
-        ids.insert(index.min(ids.len()), id.to_owned());
-        let maps: Vec<LoroMap> = ids.iter().map(|v| self.saved_view(v)).collect::<Result<_>>()?;
+    /// Moves a view, built-in or saved, right before `before`, or last when `None`. Hidden views
+    /// count: they are in [`Store::views`] too.
+    pub fn move_view(&self, id: &str, before: Option<&str>) -> Result<()> {
+        let was: Vec<String> = self.views_in_order().into_iter().map(|(id, ..)| id).collect();
+        let find = |ids: &[String], id: &str| {
+            ids.iter()
+                .position(|v| v == id)
+                .ok_or_else(|| Error::NotFound(id.to_owned()))
+        };
+        let mut ids = was.clone();
+        ids.remove(find(&was, id)?);
+        if before == Some(id) {
+            return Ok(());
+        }
+        let to = before.map_or(Ok(ids.len()), |b| find(&ids, b))?;
+        ids.insert(to, id.to_owned());
+        if ids == was {
+            return Ok(());
+        }
+        // Only its own place when there is room, so moves of other views elsewhere survive.
+        let place = |at: Option<usize>| at.and_then(|at| ids.get(at)).and_then(|v| self.view_place(v));
+        let others_placed = ids.iter().all(|v| v == id || self.view_place(v).is_some());
+        let between = match (place(to.checked_sub(1)), place(Some(to + 1))) {
+            (Some(l), Some(r)) => Some((l + r) / 2.0).filter(|m| l < *m && *m < r),
+            (Some(l), None) => Some(l + 1.0),
+            (None, Some(r)) => Some(r - 1.0),
+            (None, None) => None,
+        };
         self.transact(|| {
-            for (i, view) in maps.iter().enumerate() {
-                view.insert(POSITION, i as f64)?;
+            match between {
+                Some(at) if others_placed => self.view_places.insert(id, at)?,
+                _ => {
+                    for (i, view) in ids.iter().enumerate() {
+                        self.view_places.insert(view, i as f64)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Keeps a view, built-in or saved, out of the lists the user browses, or shows it there again.
+    pub fn set_view_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        if !BUILT_IN.iter().any(|(v, ..)| *v == id) {
+            self.saved_view(id)?;
+        }
+        if self.views_hidden.get(id).is_some() == hidden {
+            return Ok(());
+        }
+        self.transact(|| {
+            if hidden {
+                self.views_hidden.insert(id, true)?;
+            } else {
+                self.views_hidden.delete(id)?;
             }
             Ok(())
         })

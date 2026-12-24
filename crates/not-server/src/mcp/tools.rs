@@ -61,7 +61,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_task_lists",
         title: "List task lists",
-        description: "The lists tasks are seen through: the built-in ones (inbox, today, upcoming, someday, all), the user's smart lists, and their tags, with how many open tasks each has.",
+        description: "The lists tasks are seen through: the built-in ones (inbox, today, upcoming, someday, all), the user's smart lists, and their tags, with how many open tasks each has. Lists come in the user's order; hidden ones are those they keep out of sight in the apps, and work like any other.",
         effect: Effect::Read,
         input: || (json!({ "today": today_schema() }), &[]),
         run: list_task_lists,
@@ -754,7 +754,7 @@ fn list_task_lists(store: &Store, arguments: Value, utc_today: Date) -> Outcome 
         .views(today)
         .map_err(say)?
         .iter()
-        .map(|v| compact(json!({ "id": v.id, "title": v.title, "filter": v.query, "open": v.open_count })))
+        .map(|v| compact(json!({ "id": v.id, "title": v.title, "filter": v.query, "open": v.open_count, "hidden": v.hidden.then_some(true) })))
         .collect();
     let tags: Vec<Value> = store
         .tags()

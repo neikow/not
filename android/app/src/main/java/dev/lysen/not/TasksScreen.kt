@@ -1,5 +1,12 @@
 package dev.lysen.not
 
+import dev.lysen.not.ui.switches
+import dev.lysen.not.ui.Switch
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import dev.lysen.not.core.textLinks
 import dev.lysen.not.ui.swipeActions
 import androidx.compose.runtime.rememberCoroutineScope
@@ -195,9 +202,9 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                 }
             },
             onTitleLongClickLabel = "Go to Today",
-            position = state.views.indexOfFirst { it.id == state.selectedViewId }
-                .takeIf { it >= 0 && state.views.size > 1 }
-                ?.let { PagePosition(it, state.views.size) },
+            position = state.shownViews.indexOfFirst { it.id == state.selectedViewId }
+                .takeIf { it >= 0 && state.shownViews.size > 1 }
+                ?.let { PagePosition(it, state.shownViews.size) },
         ) {
             val outline = state.outline
             // The day's calendar, read only, above what there is to do.
@@ -373,6 +380,8 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             onRenameTag = { renamingTag = it },
             onDeleteTag = viewModel::deleteTag,
             onLogbook = { showsLogbook = true },
+            onMove = viewModel::moveView,
+            onHide = viewModel::setViewHidden,
             onDismiss = { showsLists = false },
         )
     }
@@ -466,10 +475,10 @@ internal fun placement(rows: List<Pair<String, Int>>, id: String, depth: Int): P
 
 /**
  * The id of the view before or after the shown one, in the lists sheet's order, going
- * round from the last to the first. From a tag, forward starts at the first view, back at the last.
+ * round from the last to the first. From a tag or a hidden list, forward starts at the first view, back at the last.
  */
 private fun neighbour(state: UiState, forward: Boolean): String? =
-    neighbourIn(state.views.map { it.id to it.title }, state.selectedViewId, forward)?.first
+    neighbourIn(state.shownViews.map { it.id to it.title }, state.selectedViewId, forward)?.first
 
 internal fun <T> neighbourIn(views: List<Pair<String, T>>, selected: String, forward: Boolean): Pair<String, T>? {
     if (views.isEmpty()) return null
@@ -792,7 +801,7 @@ private fun CompletedHeader(count: Int, expanded: Boolean, onToggle: () -> Unit,
     }
 }
 
-/** Every view, every tag, and the ways to make more: what the drawer used to hold. */
+/** The lists browsed, every tag, and the ways to make more: what the drawer used to hold. */
 @Composable
 private fun ListsSheet(
     state: UiState,
@@ -805,12 +814,19 @@ private fun ListsSheet(
     onRenameTag: (String) -> Unit,
     onDeleteTag: (String) -> Unit,
     onLogbook: () -> Unit,
+    onMove: (String, String?) -> Unit,
+    onHide: (String, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // Tags have a page of their own in the sheet: there can be many, and lists come first.
     var showsTags by rememberSaveable { mutableStateOf(false) }
-    var showsAll by rememberSaveable { mutableStateOf(false) }
+    var arranging by rememberSaveable { mutableStateOf(false) }
     Sheet(onDismiss) { close ->
+        BackHandler(arranging) { arranging = false }
+        if (arranging) {
+            ArrangePage(state.views, onBack = { arranging = false }, onMove = onMove, onHide = onHide)
+            return@Sheet
+        }
         BackHandler(showsTags) { showsTags = false }
         if (showsTags) {
             TagsPage(
@@ -833,6 +849,8 @@ private fun ListsSheet(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             Row(Modifier.padding(start = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Lists", style = Not.type.title, modifier = Modifier.weight(1f))
+                IconButton(R.drawable.ic_add, "New smart list", onNewList, tint = Not.colors.accentInk)
+                IconButton(R.drawable.ic_edit, "Edit lists", { arranging = true }, tint = Not.colors.inkMuted)
                 IconButton(R.drawable.ic_history, "Logbook", {
                     close()
                     onLogbook()
@@ -842,25 +860,17 @@ private fun ListsSheet(
                 onSelect(id)
                 close()
             }
-            state.views.filter { it.builtIn }.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { view -> ViewTile(view, selected = view.id == state.selectedViewId, onClick = { pick(view.id) }, Modifier.weight(1f)) }
-                }
+            if (state.shownViews.isEmpty()) {
+                Text("Every list is hidden. Edit lists brings them back.", style = Not.type.body, color = Not.colors.inkMuted, modifier = Modifier.padding(14.dp))
             }
-            val saved = state.views.filter { !it.builtIn }
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Smart lists", style = Not.type.label, color = Not.colors.inkMuted, modifier = Modifier.weight(1f))
-                IconButton(R.drawable.ic_add, "New smart list", onNewList, tint = Not.colors.accentInk)
-            }
-            val shown = if (showsAll) saved else firstLists(saved, state.selectedViewId)
-            shown.forEach { view ->
+            state.shownViews.forEach { view ->
                 ListRow(
-                    icon = R.drawable.ic_list,
+                    icon = listIcon(view),
                     title = view.title,
                     count = view.openCount.toInt(),
                     selected = view.id == state.selectedViewId,
                     onClick = { pick(view.id) },
-                    menu = {
+                    menu = if (view.builtIn) null else ({
                         ListMenu(
                             onEdit = { onEdit(view) },
                             onShare = { onShare(view) },
@@ -870,11 +880,8 @@ private fun ListsSheet(
                                 onDelete(view)
                             },
                         )
-                    },
+                    }),
                 )
-            }
-            if (shown.size < saved.size) {
-                ListRow(R.drawable.ic_expand_more, "Show all ${saved.size}", onClick = { showsAll = true })
             }
             if (state.tags.isNotEmpty()) {
                 val tagShown = state.selectedViewId.takeIf { it.startsWith("#") }?.removePrefix("#")
@@ -892,6 +899,52 @@ private fun ListsSheet(
                         }
                     },
                 )
+            }
+        }
+    }
+}
+
+/** The lists sheet's page to put lists in order and hide them: every one, hold to drag, tap to show or hide. */
+@Composable
+private fun ArrangePage(views: List<TaskView>, onBack: () -> Unit, onMove: (String, String?) -> Unit, onHide: (String, Boolean) -> Unit) {
+    val listState = rememberLazyListState()
+    val reorder = rememberReorderState(listState, views) { it.id }
+    LazyColumn(state = listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
+        item(key = "title") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(R.drawable.ic_arrow_back, "Back to lists", onBack, tint = Not.colors.inkMuted)
+                Text("Edit lists", style = Not.type.title, modifier = Modifier.padding(start = 2.dp))
+            }
+        }
+        item(key = "hint") {
+            Text("Hold one to move it. A hidden list keeps its tasks.", style = Not.type.caption, color = Not.colors.inkMuted, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+        }
+        items(reorder.items, key = { it.id }) { view ->
+            val at = views.indexOfFirst { it.id == view.id }
+            Row(
+                (if (reorder.isDragging(view)) Modifier else Modifier.animateItem())
+                    .reorderable(reorder, view, view.id) {
+                        reorder.start(view, canSwap = { true }, onDrop = { order ->
+                            onMove(view.id, order.getOrNull(order.indexOfFirst { it.id == view.id } + 1)?.id)
+                        })
+                    }
+                    .fillMaxWidth()
+                    .switches(!view.hidden) { shown -> if (!reorder.consumeHold(view.id)) onHide(view.id, !shown) }
+                    // Dragging, for screen readers.
+                    .semantics {
+                        customActions = listOfNotNull(
+                            CustomAccessibilityAction("Move up") { onMove(view.id, views[at - 1].id); true }.takeIf { at > 0 },
+                            CustomAccessibilityAction("Move down") { onMove(view.id, views.getOrNull(at + 2)?.id); true }.takeIf { at in 0 until views.lastIndex },
+                        )
+                    }
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(listIcon(view), null, tint = if (view.hidden) Not.colors.inkFaint else Not.colors.inkMuted)
+                Spacer(Modifier.width(14.dp))
+                Text(view.title, style = Not.type.body, color = if (view.hidden) Not.colors.inkFaint else Not.colors.ink, maxLines = 2, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                Switch(!view.hidden)
             }
         }
     }
@@ -954,32 +1007,7 @@ private fun TagsPage(
 /** Past this many tags, their page gets a filter field. */
 private const val TAG_FILTER_FROM = 8
 
-/** Smart lists shown before "Show all". */
-private const val FIRST_LISTS = 4
-
-/** The first few of [saved], and always the one being shown. All of them when only one would be left out. */
-internal fun firstLists(saved: List<TaskView>, selectedId: String): List<TaskView> =
-    if (saved.size <= FIRST_LISTS + 1) saved
-    else saved.filterIndexed { i, view -> i < FIRST_LISTS || view.id == selectedId }
-
-/** A built-in list in the lists sheet: half a row wide, or a whole one for the last of an odd number. */
-@Composable
-private fun ViewTile(view: TaskView, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = Not.colors
-    Row(
-        modifier
-            .pressable(onClick, pressedScale = 0.97f)
-            .clay(if (selected) colors.clay.soft else colors.clay.raised, RoundedCornerShape(18.dp), 2.dp)
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(builtInIcon(view.id), null, tint = if (selected) colors.accentInk else colors.inkMuted)
-        Text(view.title, style = if (selected) Not.type.bodyStrong else Not.type.body, color = colors.ink, maxLines = 1, modifier = Modifier.weight(1f))
-        if (view.openCount > 0u) Text(view.openCount.toString(), style = Not.type.label, color = colors.inkFaint)
-    }
-}
+private fun listIcon(view: TaskView): Int = if (view.builtIn) builtInIcon(view.id) else R.drawable.ic_list
 
 fun builtInIcon(id: String): Int = when (id) {
     TODAY_ID -> R.drawable.ic_today
