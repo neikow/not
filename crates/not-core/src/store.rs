@@ -854,6 +854,22 @@ impl Store {
         self.task(id)
     }
 
+    /// Whether the task or one above it, at any depth, is completed. Completing a task leaves its
+    /// subtasks as they are, so their own `completed_at` doesn't say.
+    pub fn is_done(&self, id: &str) -> Result<bool> {
+        let inner = self.lock();
+        let mut stmt = inner.db.prepare_cached(
+            "WITH RECURSIVE line (parent_id, completed_at) AS (
+                 SELECT parent_id, completed_at FROM task WHERE id = ?1
+                 UNION ALL
+                 SELECT p.parent_id, p.completed_at FROM line JOIN task p ON p.id = line.parent_id
+             )
+             SELECT max(completed_at IS NOT NULL) FROM line",
+        )?;
+        stmt.query_row([id], |r| r.get::<_, Option<bool>>(0))?
+            .ok_or_else(|| Error::NotFound(id.to_owned()))
+    }
+
     /// A task's direct subtasks, in order.
     pub fn subtasks(&self, id: &str) -> Result<Vec<Task>> {
         let inner = self.lock();

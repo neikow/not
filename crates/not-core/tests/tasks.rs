@@ -498,14 +498,18 @@ fn tasks_anywhere_under_a_completed_one_do_not_ring() {
     under(&grandchild, "deepest tomorrow 10am");
     let all = ["other", "grandchild", "deepest", "child"];
     assert_eq!(timed(&s), all, "soonest first");
+    assert!(!s.is_done(&grandchild).unwrap());
 
     s.set_completed(&top, true, today()).unwrap();
     assert_eq!(timed(&s), ["other"]);
+    assert!(s.is_done(&top).unwrap() && s.is_done(&grandchild).unwrap());
     s.set_completed(&top, false, today()).unwrap();
     assert_eq!(timed(&s), all);
     // Done in the middle: only what's below it is silent.
     s.set_completed(&grandchild, true, today()).unwrap();
     assert_eq!(timed(&s), ["other", "child"]);
+    assert!(s.is_done(&grandchild).unwrap() && !s.is_done(&child).unwrap());
+    assert!(matches!(s.is_done("999@1"), Err(not_core::Error::NotFound(_))));
 }
 
 #[test]
