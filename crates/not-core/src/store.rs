@@ -832,8 +832,13 @@ impl Store {
     }
 
     /// Imports Loro bytes from outside sync (a backup), persisting and projecting them, and keeps
-    /// the `images` (id and bytes, checked) that came along. If Loro refuses, neither stays.
-    pub(crate) fn import_local(&self, bytes: &[u8], images: &[(&str, &[u8])]) -> Result<()> {
+    /// the `images` (id and bytes, checked) that came along. If Loro refuses, or an image can't be
+    /// read, neither stays.
+    pub(crate) fn import_local(
+        &self,
+        bytes: &[u8],
+        images: impl Iterator<Item = Result<(String, Vec<u8>)>>,
+    ) -> Result<()> {
         let (result, changed) = {
             let mut inner = self.lock();
             let tx = inner.db.transaction()?;

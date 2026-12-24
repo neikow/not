@@ -2148,20 +2148,17 @@ impl NotStore {
         Ok(self.store.export_json(date(&today)?)?)
     }
 
-    /// The whole workspace with its history and the notes' images, as one file for
-    /// `restore_backup`. It can be large (all images, in memory): call it off the main thread.
-    pub fn backup(&self) -> Result<Vec<u8>, NotError> {
-        Ok(self.store.backup()?)
+    /// Writes the whole workspace with its history and the notes' images to a file at `path`, for
+    /// `restore_backup`. Returns how many images it leaves out, as they aren't on this device. After
+    /// an error, the file is incomplete: throw it away. Call it off the main thread.
+    pub fn save_backup(&self, path: String) -> Result<u32, NotError> {
+        Ok(self.store.save_backup(path.as_ref())?)
     }
 
-    /// How many of the notes' images a `backup` made now leaves out, as they aren't on this device.
-    pub fn backup_images_missing(&self) -> Result<u32, NotError> {
-        Ok(self.store.backup_images_missing()?)
-    }
-
-    /// Merges a backup file in, like a sync: nothing on this device is lost or undone.
-    pub fn restore_backup(&self, bytes: Vec<u8>) -> Result<(), NotError> {
-        Ok(self.store.restore_backup(&bytes)?)
+    /// Merges the backup file at `path` in, like a sync: nothing on this device is lost or undone.
+    /// Call it off the main thread.
+    pub fn restore_backup(&self, path: String) -> Result<(), NotError> {
+        Ok(self.store.restore_backup_file(path.as_ref())?)
     }
 
     /// Imports a Todoist project CSV or a TickTick backup CSV (one undo step). `file_name` names

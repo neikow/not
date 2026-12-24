@@ -6,6 +6,8 @@ pub enum Error {
     Crdt(#[from] loro::LoroError),
     #[error("crdt encode: {0}")]
     CrdtEncode(#[from] loro::LoroEncodeError),
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("invalid: {0}")]

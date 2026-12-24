@@ -937,12 +937,7 @@ final class AppModel {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "not-backup-\(today).notbackup"
         guard panel.runModal() == .OK, let url = panel.url,
-              let bytes = run({ try store.backup() }),
-              let missing = run({ try store.backupImagesMissing() }) else { return nil }
-        do { try bytes.write(to: url) } catch {
-            errorMessage = error.localizedDescription
-            return nil
-        }
+              let missing = run({ try writeBackup(to: url) }) else { return nil }
         switch missing {
         case 0: return "Backup saved"
         case 1: return "Backup saved, without a picture that isn't on this Mac"
@@ -950,17 +945,23 @@ final class AppModel {
         }
     }
 
+    /// Writes the backup beside its place first, so a failure halfway leaves an older one there alone.
+    private func writeBackup(to url: URL) throws -> UInt32 {
+        let files = FileManager.default
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? files.removeItem(at: folder) }
+        let written = folder.appendingPathComponent(url.lastPathComponent)
+        let missing = try store.saveBackup(path: written.path)
+        _ = try files.replaceItemAt(url, withItemAt: written)
+        return missing
+    }
+
     /// Merges a backup file in, like a sync.
     func restoreBackup() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let bytes = try Data(contentsOf: url)
-            run { try store.restoreBackup(bytes: bytes) }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        run { try store.restoreBackup(path: url.path) }
     }
 
     /// Imports a Todoist project CSV or a TickTick backup the user picks. Returns what came in
