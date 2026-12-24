@@ -25,6 +25,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 webpki-roots = "1"
 
 [dev-dependencies]
+loro = "1.17.1"
 not-core = { path = "../not-core", features = ["net"] }
 tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }

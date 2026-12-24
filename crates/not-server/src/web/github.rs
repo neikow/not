@@ -30,7 +30,7 @@ async fn github_page(State(state): State<AppState>, headers: HeaderMap, Query(q)
     let said = match q.said.as_deref() {
         Some("installed") => r#"<p role="status">The app is installed. Connect to finish.</p>"#,
         Some("failed") => r#"<p class="error" role="alert">Signing in to GitHub didn't work. Try again.</p>"#,
-        Some("gone") => r#"<p role="status">Disconnected.</p>"#,
+        Some("gone") => r#"<p role="status">Disconnected. Its tasks are normal ones now.</p>"#,
         Some("kept") => {
             r#"<p role="status">Disconnected here, but GitHub didn't confirm. To be sure, revoke the app in GitHub's settings, under Applications.</p>"#
         }
@@ -87,7 +87,7 @@ fn connection(state: &AppState, github: &Github) -> rusqlite::Result<String> {
             r#"<p class="muted">The app isn't installed on any yet: <a href="{GUIDE}">how to install it</a>.</p>"#
         );
     } else {
-        html.push_str(r#"<p class="muted">Issues assigned to you come in from all of these. Choose where every open issue should.</p><ul class="cards">"#);
+        html.push_str(r#"<p class="muted">Issues assigned to you come in from all of these. Choose where every open issue should. They are tagged #github.</p><ul class="cards">"#);
         for repo in repos {
             let _ = write!(
                 html,
@@ -213,7 +213,10 @@ async fn pick(
         return response;
     }
     match state.pick_github_repo(id, form.all) {
-        Ok(true) => Redirect::to("/github").into_response(),
+        Ok(true) => {
+            state.wake_github();
+            Redirect::to("/github").into_response()
+        }
         Ok(false) => not_found(),
         Err(e) => server_error(e),
     }

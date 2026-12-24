@@ -140,7 +140,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "complete_tasks",
         title: "Complete tasks",
-        description: "Ticks tasks off, or reopens them. A repeating task moves on to its next date instead of staying done.",
+        description: "Ticks tasks off, or reopens them. A repeating task moves on to its next date instead of staying done. One with a github link can't be: it follows its issue.",
         effect: Effect::Change(false),
         input: || {
             (
@@ -544,6 +544,7 @@ fn task_json(task: &Task) -> Map<String, Value> {
         "priority": PRIORITIES.get(usize::from(task.priority)).filter(|p| **p != "none"),
         "tags": task.tags,
         "parent_id": task.parent_id,
+        "github": task.link.as_ref().map(|l| l.url.as_str()),
     })))
 }
 
@@ -876,6 +877,7 @@ fn add_task(store: &Store, arguments: Value, utc_today: Date) -> Outcome {
         priority: 0,
         repeat: None,
         tags: Vec::new(),
+        link: None,
     };
     let was = Fields::of(&blank);
     let schedule = form::schedule(store, &blank, &args.planned.typed_over(&was), &was, today)?;
@@ -932,6 +934,10 @@ fn update_task(store: &Store, arguments: Value, utc_today: Date) -> Outcome {
     let title = args.title.as_deref().map(one_line);
     if title.as_deref() == Some("") {
         return Err("A task needs a title.".into());
+    }
+    let retitled = title.as_ref().is_some_and(|t| *t != task.title);
+    if task.link.is_some() && (retitled || schedule.is_some_and(|s| s.repeat.is_some())) {
+        return Err(say(not_core::Error::Linked));
     }
     let tags = |names: &[String]| {
         names
@@ -995,6 +1001,14 @@ struct CompleteTasks {
 fn complete_tasks(store: &Store, arguments: Value, utc_today: Date) -> Outcome {
     let args: CompleteTasks = read(arguments)?;
     let today = day(args.today.as_deref(), utc_today)?;
+    for id in &args.ids {
+        if store.task_by_id(id).map_err(say)?.link.is_some() {
+            return Err(format!(
+                "{id}: {} Nothing was changed.",
+                say(not_core::Error::Linked) + "."
+            ));
+        }
+    }
     store
         .set_completed_all(&args.ids, args.completed.unwrap_or(true), today)
         .map_err(say)?;
