@@ -558,6 +558,31 @@ async fn live_sync_says_which_images_were_not_sent() {
 }
 
 #[tokio::test]
+async fn images_of_notes_in_the_trash_are_downloaded() {
+    let server = Server::start().await;
+    let mac_client = server.client("Mac").await;
+    let mac = Store::open_in_memory().unwrap();
+    let add = |bytes: &[u8]| {
+        let image = mac.add_image(bytes).unwrap();
+        let body = not_core::markdown::image_markup(&image);
+        (mac.create_note(None, &body).unwrap(), image)
+    };
+    let (trashed, kept) = add(b"\x89PNG\r\n\x1a\nin the trash");
+    let (purged, gone) = add(b"\x89PNG\r\n\x1a\ndeleted for good");
+    mac.delete_note_or_folder(&trashed).unwrap();
+    mac.delete_note_or_folder(&purged).unwrap();
+    mac.delete_forever(&purged).unwrap();
+    mac_client.sync(&mac).await.unwrap();
+
+    let phone = Store::open_in_memory().unwrap();
+    let report = server.client("Phone").await.sync(&phone).await.unwrap();
+    assert_eq!((report.images_down, report.image_error), (1, None));
+    assert!(phone.image(&kept).unwrap().is_some());
+    assert_eq!(phone.image(&gone).unwrap(), None);
+    assert_eq!(phone.backup_images_missing().unwrap(), 0);
+}
+
+#[tokio::test]
 async fn images_from_a_backup_go_to_a_new_server() {
     let (old, new) = (Server::start().await, Server::start().await);
     let mac_client = old.client("Mac").await;
