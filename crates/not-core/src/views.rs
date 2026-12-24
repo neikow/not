@@ -1,4 +1,4 @@
-//! Views (ADR 0014): the built-in Inbox, Today, Upcoming and Someday, saved views (smart lists the
+//! Views (ADR 0014): the built-in Inbox, Today, Upcoming, Someday and All tasks, saved views (smart lists the
 //! user writes as [`crate::filter`] queries), their order and sort, tags, and the migration of
 //! lists from earlier versions into tags and saved views.
 //!
@@ -15,19 +15,20 @@ use crate::filter::{Candidate, Defaults, Query, rename_tag_in};
 use crate::parse::normalize_tag;
 use crate::projection::{self, DELETED_AT, KIND_LIST, KIND_TASK, TAGS, TITLE, meta_i64, meta_str};
 use crate::store::{
-    ARCHIVE_AFTER_MS, INBOX, Outline, SOMEDAY_VIEW, Store, TODAY, Task, TaskSort, UPCOMING, now_millis,
-    push_subtree, tree_id, write_tags,
+    ALL_TASKS, ARCHIVE_AFTER_MS, INBOX, Outline, SOMEDAY_VIEW, Store, TODAY, Task, TaskSort, UPCOMING,
+    now_millis, push_subtree, tree_id, write_tags,
 };
 use crate::{Error, Result};
 
 const QUERY: &str = "query";
 const POSITION: &str = "position";
 
-const BUILT_IN: [(&str, &str, &str); 4] = [
+const BUILT_IN: [(&str, &str, &str); 5] = [
     (INBOX, "Inbox", "untagged"),
     (TODAY, "Today", "today"),
     (UPCOMING, "Upcoming", "upcoming"),
     (SOMEDAY_VIEW, "Someday", "someday"),
+    (ALL_TASKS, "All tasks", "all"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,7 +363,7 @@ impl Store {
 
     /// Open tasks a view leaves out only because they start on a later day: what it will show once
     /// that day comes, soonest first. A subtask goes with its parent. Empty for views that already
-    /// show such tasks (Today, Upcoming, Someday, and queries about dates).
+    /// show such tasks (Today, Upcoming, Someday, All tasks, and queries about dates).
     pub fn view_later(&self, id: &str, today: Date) -> Result<Vec<Task>> {
         let query = self.view_query(id)?;
         let ctx = Context::new(self.all_tasks()?, today);

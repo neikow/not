@@ -54,6 +54,8 @@ pub const TODAY: &str = "today";
 /// Tasks starting or due after today.
 pub const UPCOMING: &str = "upcoming";
 pub const SOMEDAY_VIEW: &str = "someday";
+/// Every open task, those that start later and Someday ones included.
+pub const ALL_TASKS: &str = "all";
 
 /// How a view orders its open tasks (each level of subtasks too). Ties keep the manual order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

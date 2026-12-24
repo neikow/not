@@ -25,7 +25,9 @@ Friday of the month" repeats, and a quick way to deal with tasks that slipped pa
 
 ### Views (smart lists)
 - Built in: **Inbox** (untagged), **Today** (start or deadline on/before today), **Upcoming**
-  (start or deadline after today), **Someday**. Ids `inbox`, `today`, `upcoming`, `someday`.
+  (start or deadline after today), **Someday**, **All tasks** (every open task, those starting later
+  and Someday ones included; added later, as a tagged task without a date was in none of the
+  others). Ids `inbox`, `today`, `upcoming`, `someday`, `all`.
 - Saved views live in a root map `views`: id → mergeable map `{title, query, position,
   deleted_at?}`. Sort per view stays in `task_sort` (view id → key).
 - Query language (whitespace = AND, `or` between groups, `-` negates a term): `#tag`, `!1`/`!2`/

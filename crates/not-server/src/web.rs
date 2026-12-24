@@ -252,6 +252,10 @@ async fn list_page(
             UPCOMING => ("Nothing planned", "Tasks with a date show up here."),
             not_core::INBOX => ("Inbox is empty", "New tasks without a date or tag land here."),
             not_core::SOMEDAY_VIEW => ("Nothing parked", "Tasks you put off without a date wait here."),
+            not_core::ALL_TASKS => (
+                "No tasks",
+                "Every open task shows here, whatever its date or tag.",
+            ),
             _ => ("Nothing here", "Add a task above."),
         };
         let kind = if list.starts_with('#') {

@@ -250,6 +250,7 @@ func builtInSymbol(_ id: String, _ model: AppModel) -> String {
     case model.todayID: "sun.max"
     case model.upcomingID: "calendar"
     case model.somedayID: "cloud"
+    case model.allTasksID: "checkmark.circle"
     default: "tray"
     }
 }
@@ -414,6 +415,13 @@ private struct TaskListView: View {
                         "Nothing for someday",
                         systemImage: "cloud",
                         description: Text("Park ideas and maybes here with “someday”, out of the way until you want them.")
+                    )
+                    .frame(maxHeight: .infinity)
+                } else if model.selectedListID == model.allTasksID {
+                    ContentUnavailableView(
+                        "No tasks",
+                        systemImage: "checkmark.circle",
+                        description: Text("Every open task shows here, whatever its date or tag.")
                     )
                     .frame(maxHeight: .infinity)
                 } else {

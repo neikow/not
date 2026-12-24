@@ -34,6 +34,12 @@ pub fn someday_view_id() -> String {
     not_core::SOMEDAY_VIEW.into()
 }
 
+/// Every open task, those that start later and Someday ones included.
+#[uniffi::export]
+pub fn all_tasks_view_id() -> String {
+    not_core::ALL_TASKS.into()
+}
+
 /// "Today", "Tomorrow 9:00", "Fri", "12 Nov" for a date (`YYYY-MM-DD`) seen on `today`.
 #[uniffi::export]
 pub fn due_label(due: String, due_time: Option<u32>, today: String) -> Result<String, NotError> {

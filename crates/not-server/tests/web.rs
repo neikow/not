@@ -514,6 +514,11 @@ async fn task_rows_show_dates_tags_progress_and_completed_ones() {
         .unwrap();
     client.sync(&phone).await.unwrap();
 
+    let (status, _, html) = send(&state, get("/l/all", Some(&cookie))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<h1>All tasks</h1>"), "{html}");
+    assert!(html.contains(">Tax</a>") && html.contains(">Paint</a>"), "{html}");
+
     let (status, _, html) = send(&state, get("/l/%23home", Some(&cookie))).await;
     assert_eq!(status, StatusCode::OK, "a tag is a page without saving a view");
     assert!(html.contains("<h1>#home</h1>"), "{html}");

@@ -64,6 +64,7 @@ private struct TaskCommands: Commands {
             Button("Today") { model.showList(model.todayID) }.keyboardShortcut("2")
             Button("Upcoming") { model.showList(model.upcomingID) }.keyboardShortcut("3")
             Button("Someday") { model.showList(model.somedayID) }.keyboardShortcut("4")
+            Button("All Tasks") { model.showList(model.allTasksID) }
             Button("Habits") { model.selection = .habits }.keyboardShortcut("5")
             Button("Workouts") { model.selection = .workouts }.keyboardShortcut("6")
             Button("Notes") { model.selection = .notes(nil) }.keyboardShortcut("7")
