@@ -42,7 +42,7 @@ fn find(s: &Store, title: &str) -> Task {
 fn change_with_an_old_app(s: &Store, id: &str) {
     const MAGIC: &[u8] = b"not-backup-1\n";
     let doc = loro::LoroDoc::new();
-    doc.import(&s.backup().unwrap()[MAGIC.len()..]).unwrap();
+    doc.import(&s.snapshot().unwrap().data).unwrap();
     let meta = doc.get_tree("tasks").get_meta(id.try_into().unwrap()).unwrap();
     meta.insert("completed_at", 1).unwrap();
     meta.insert("title", "typed").unwrap();

@@ -760,7 +760,7 @@ async fn disconnecting_leaves_normal_tasks() {
 fn complete_with_an_old_app(store: &Store, id: &str) {
     const MAGIC: &[u8] = b"not-backup-1\n";
     let doc = loro::LoroDoc::new();
-    doc.import(&store.backup().unwrap()[MAGIC.len()..]).unwrap();
+    doc.import(&store.snapshot().unwrap().data).unwrap();
     let meta = doc.get_tree("tasks").get_meta(id.try_into().unwrap()).unwrap();
     meta.insert("completed_at", 1).unwrap();
     doc.commit();
