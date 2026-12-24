@@ -1570,13 +1570,17 @@ name = "not-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "futures-util",
  "getrandom 0.4.3",
  "http-body-util",
  "not-core",
  "not-protocol",
  "qrcode",
+ "reqwest",
+ "ring",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -1585,6 +1589,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]
