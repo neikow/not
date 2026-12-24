@@ -906,6 +906,8 @@ mod client {
 
     /// rustls with ring and Mozilla's root store: no platform verifier, so no JNI setup on Android
     /// and no aws-lc cross-compilation. Servers need a publicly trusted certificate.
+    // rustls 0.23.48 deprecates ring's provider only for having no post-quantum key exchange.
+    #[allow(deprecated)]
     fn tls_config() -> rustls::ClientConfig {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

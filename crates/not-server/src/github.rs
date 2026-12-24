@@ -825,6 +825,8 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 
 /// As the apps do (`not-core`'s sync client): rustls with ring and Mozilla's roots.
+// Deprecated in rustls 0.23.48 only for having no post-quantum key exchange.
+#[allow(deprecated)]
 fn tls_config() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
