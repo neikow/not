@@ -2106,9 +2106,15 @@ impl NotStore {
         Ok(self.store.export_json(date(&today)?)?)
     }
 
-    /// The whole workspace with its history, as one file for `restore_backup`.
+    /// The whole workspace with its history and the notes' images, as one file for
+    /// `restore_backup`. It can be large (all images, in memory): call it off the main thread.
     pub fn backup(&self) -> Result<Vec<u8>, NotError> {
         Ok(self.store.backup()?)
+    }
+
+    /// How many of the notes' images a `backup` made now leaves out, as they aren't on this device.
+    pub fn backup_images_missing(&self) -> Result<u32, NotError> {
+        Ok(self.store.backup_images_missing()?)
     }
 
     /// Merges a backup file in, like a sync: nothing on this device is lost or undone.

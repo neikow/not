@@ -105,6 +105,7 @@ private struct GeneralSettings: View {
     let model: AppModel
     @AppStorage(MenuBarPanel.visibleKey) private var showsMenuBarExtra = true
     @State private var imported: String?
+    @State private var saved: String?
 
     var body: some View {
         Form {
@@ -129,13 +130,14 @@ private struct GeneralSettings: View {
             Section {
                 HStack {
                     Button("Export as JSON…") { model.exportJSON() }
-                    Button("Save Backup…") { model.saveBackup() }
+                    Button("Save Backup…") { saved = model.saveBackup() }
                     Button("Restore Backup…") { model.restoreBackup() }
                 }
+                if let saved { Text(saved).foregroundStyle(.secondary) }
             } header: {
                 Text("Data")
             } footer: {
-                Text("JSON is readable anywhere. A backup holds everything with its history; restoring merges it in like a sync, so nothing here is lost.")
+                Text("JSON is readable anywhere, but leaves out pictures. A backup holds everything, pictures and history too; restoring merges it in like a sync, so nothing here is lost.")
                     .foregroundStyle(.secondary)
             }
         }

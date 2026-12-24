@@ -876,11 +876,23 @@ final class AppModel {
         do { try Data(json.utf8).write(to: url) } catch { errorMessage = error.localizedDescription }
     }
 
-    func saveBackup() {
+    /// Asks where, then writes everything, pictures too, as one file. Returns what to say about it
+    /// (pictures that aren't on this Mac are left out), or nil when nothing was saved.
+    func saveBackup() -> String? {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "not-backup-\(today).notbackup"
-        guard panel.runModal() == .OK, let url = panel.url, let bytes = run({ try store.backup() }) else { return }
-        do { try bytes.write(to: url) } catch { errorMessage = error.localizedDescription }
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bytes = run({ try store.backup() }),
+              let missing = run({ try store.backupImagesMissing() }) else { return nil }
+        do { try bytes.write(to: url) } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+        switch missing {
+        case 0: return "Backup saved"
+        case 1: return "Backup saved, without a picture that isn't on this Mac"
+        default: return "Backup saved, without \(missing) pictures that aren't on this Mac"
+        }
     }
 
     /// Merges a backup file in, like a sync.

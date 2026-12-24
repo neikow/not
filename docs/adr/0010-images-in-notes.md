@@ -28,4 +28,4 @@ sync forever, with no way to collect deleted pictures.
 - A note can show before its pictures arrive; the editors draw a placeholder until then.
 - Deleting a note leaves its blobs behind (no collection yet). Cheap for a single user; a sweep of
   unreferenced blobs can come later.
-- Backups (the Loro snapshot) don't include images yet.
+- Backups include images since [0037](0037-pictures-in-backups.md).

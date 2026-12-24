@@ -558,6 +558,32 @@ async fn live_sync_says_which_images_were_not_sent() {
 }
 
 #[tokio::test]
+async fn images_from_a_backup_go_to_a_new_server() {
+    let (old, new) = (Server::start().await, Server::start().await);
+    let mac_client = old.client("Mac").await;
+    let mac = Store::open_in_memory().unwrap();
+    let png = b"\x89PNG\r\n\x1a\nin a backup";
+    let id = mac.add_image(png).unwrap();
+    mac.create_note(None, &format!("Trip\n{}", not_core::markdown::image_markup(&id)))
+        .unwrap();
+    assert_eq!(mac_client.sync(&mac).await.unwrap().images_up, 1);
+    let backup = mac.backup().unwrap();
+    // An image that is already here keeps what is known of it: the server has it.
+    mac.restore_backup(&backup).unwrap();
+    assert_eq!(mac_client.sync(&mac).await.unwrap().images_up, 0);
+    assert_eq!(mac.image(&id).unwrap().as_deref(), Some(&png[..]));
+
+    let restored = Store::open_in_memory().unwrap();
+    restored.restore_backup(&backup).unwrap();
+    let report = new.client("Mac").await.sync(&restored).await.unwrap();
+    assert_eq!((report.images_up, report.image_error), (1, None));
+    let phone = Store::open_in_memory().unwrap();
+    let report = new.client("Phone").await.sync(&phone).await.unwrap();
+    assert_eq!(report.images_down, 1);
+    assert_eq!(phone.image(&id).unwrap().as_deref(), Some(&png[..]));
+}
+
+#[tokio::test]
 async fn compacting_the_log_keeps_every_device_whole() {
     let server = Server::start().await;
     let phone_client = server.client("Phone").await;
