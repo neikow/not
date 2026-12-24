@@ -73,6 +73,10 @@ Pull requests waiting for your review come in too, from every repository the app
 by name, not a team you're in, and not drafts. They are completed when you review, or when nobody waits for it
 anymore ([ADR 0042](adr/0042-reviews-as-tasks.md)).
 
+Issues assigned to you and reviews asked of you in public repositories without the app come in too. GitHub doesn't tell
+the server about changes there, so they take up to 15 minutes
+([ADR 0044](adr/0044-public-repositories-without-the-app.md)).
+
 **Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
 installed until you uninstall it at GitHub. Tasks from GitHub stay, as normal ones.
 

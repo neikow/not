@@ -87,7 +87,7 @@ fn connection(state: &AppState, github: &Github) -> rusqlite::Result<String> {
             r#"<p class="muted">The app isn't installed on any yet: <a href="{GUIDE}">how to install it</a>.</p>"#
         );
     } else {
-        html.push_str(r#"<p class="muted">Issues assigned to you and reviews asked of you come in from all of these. Choose where every open issue should. They are tagged #github.</p><ul class="cards">"#);
+        html.push_str(r#"<p class="muted">Issues assigned to you and reviews asked of you come in from all of these. Choose where every open issue should. They are tagged #github. Yours in public repositories without the app come in too, but take up to 15 minutes.</p><ul class="cards">"#);
         for repo in repos {
             let _ = write!(
                 html,
