@@ -45,8 +45,8 @@ pub use schedule::{Freq, Repeat, Schedule, due_label};
 pub use search::{HabitHit, SearchResults};
 pub use starter::STARTER_TAG;
 pub use store::{
-    ALL_TASKS, ARCHIVE_AFTER_MS, ChangeOrigin, INBOX, ListenerId, Outline, OutlineRow, SOMEDAY_VIEW, Snooze,
-    Store, TODAY, Task, TaskSort, UPCOMING, WORKSPACE,
+    ALL_TASKS, ARCHIVE_AFTER_MS, ChangeOrigin, INBOX, ListenerId, NewTask, Outline, OutlineRow, SOMEDAY_VIEW,
+    Snooze, Store, TODAY, Task, TaskSort, UPCOMING, WORKSPACE,
 };
 pub use sync::{Credentials, NextPull, Outgoing, Snapshot, SyncRound};
 #[cfg(feature = "net")]

@@ -5,7 +5,8 @@
 
 use not_core::date::Date;
 use not_core::{
-    ExerciseLog, INBOX, NoteSummary, OutlineRow, SetLine, Store, TODAY, Task, Workout, WorkoutSummary,
+    ExerciseLog, INBOX, NewTask, NoteSummary, OutlineRow, SetLine, Store, TODAY, Task, Workout,
+    WorkoutSummary,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
@@ -18,6 +19,8 @@ type Outcome = Result<Value, String>;
 
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 500;
+/// In one call, subtasks included.
+const MAX_NEW_TASKS: usize = 100;
 const PRIORITIES: [&str; 4] = ["none", "low", "medium", "high"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,20 +104,49 @@ const TOOLS: &[Tool] = &[
         description: "Adds a task. The title is kept as written: put dates, tags and priority in their own fields.",
         effect: Effect::Add,
         input: || {
-            let mut fields = task_fields();
+            let mut fields = new_task_fields();
             fields.extend(object(json!({
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Without #." },
-                "list": {
-                    "type": "string",
-                    "description": "The list it should show in, as in list_tasks: it gets that list's tags or day. Default: inbox. Not with parent_id.",
-                },
-                "parent_id": id("The task to add it under, as a subtask"),
                 "subtasks": { "type": "array", "items": { "type": "string" }, "description": "Titles of subtasks to add under it." },
                 "today": today_schema(),
             })));
             (Value::Object(fields), &["title"])
         },
         run: add_task,
+    },
+    Tool {
+        name: "add_tasks",
+        title: "Add several tasks",
+        description: "Adds tasks in one go, in the order given, with subtasks to any depth: for a plan or a list. If one can't be added, none is. Answers with all of them, a subtask after its parent with a greater depth.",
+        effect: Effect::Add,
+        input: || {
+            let mut fields = new_task_fields();
+            // In words: not every client follows a schema that contains itself.
+            fields.extend(object(json!({
+                "subtasks": {
+                    "type": "array",
+                    "items": { "type": "object" },
+                    "description": "Tasks to add under it, with these same fields (and subtasks of their own), but for list and parent_id.",
+                },
+            })));
+            (
+                json!({
+                    "tasks": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": format!("At most {MAX_NEW_TASKS}, subtasks included."),
+                        "items": {
+                            "type": "object",
+                            "properties": fields,
+                            "required": ["title"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "today": today_schema(),
+                }),
+                &["tasks"],
+            )
+        },
+        run: add_tasks,
     },
     Tool {
         name: "update_task",
@@ -468,6 +500,20 @@ fn task_fields() -> Map<String, Value> {
     }))
 }
 
+/// What a new task takes, but for its subtasks.
+fn new_task_fields() -> Map<String, Value> {
+    let mut fields = task_fields();
+    fields.extend(object(json!({
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Without #." },
+        "list": {
+            "type": "string",
+            "description": "The list it should show in, as in list_tasks: it gets that list's tags or day. Default: inbox. Not with parent_id.",
+        },
+        "parent_id": id("The task to add it under, as a subtask"),
+    })));
+    fields
+}
+
 // ---- arguments -----------------------------------------------------------------------------------
 
 fn read<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
@@ -815,6 +861,16 @@ impl Planned {
 
 #[derive(Deserialize)]
 struct AddTask {
+    #[serde(flatten)]
+    task: TaskToAdd,
+    #[serde(default)]
+    subtasks: Vec<String>,
+    today: Option<String>,
+}
+
+/// A task to add, without its subtasks: each tool takes those its own way.
+#[derive(Deserialize)]
+struct TaskToAdd {
     title: String,
     #[serde(default)]
     notes: String,
@@ -824,9 +880,55 @@ struct AddTask {
     tags: Vec<String>,
     list: Option<String>,
     parent_id: Option<String>,
-    #[serde(default)]
-    subtasks: Vec<String>,
-    today: Option<String>,
+}
+
+impl TaskToAdd {
+    /// What it goes into: a list's id or a task's.
+    fn target(&self, store: &Store, today: Date) -> Result<String, String> {
+        match (&self.parent_id, &self.list) {
+            (Some(_), Some(_)) => {
+                Err("Pass list or parent_id, not both: a subtask is in its parent's lists.".into())
+            }
+            (Some(parent), None) => Ok(store.task_by_id(parent).map_err(say)?.id),
+            (None, list) => {
+                let list = list.as_deref().unwrap_or(INBOX);
+                store.view_defaults(list, today).map_err(say)?;
+                Ok(list.to_owned())
+            }
+        }
+    }
+
+    fn into_new(self, store: &Store, today: Date) -> Result<NewTask, String> {
+        let title = one_line(&self.title);
+        if title.is_empty() {
+            return Err("A task needs a title.".into());
+        }
+        let blank = Task {
+            id: String::new(),
+            parent_id: None,
+            title: String::new(),
+            notes: String::new(),
+            completed_at: None,
+            start: None,
+            time: None,
+            deadline: None,
+            someday: false,
+            priority: 0,
+            repeat: None,
+            tags: Vec::new(),
+            link: None,
+        };
+        let was = Fields::of(&blank);
+        let schedule = form::schedule(store, &blank, &self.planned.typed_over(&was), &was, today)?;
+        Ok(NewTask {
+            title,
+            notes: self.notes,
+            schedule: schedule.unwrap_or_default(),
+            priority: self.planned.priority()?.unwrap_or(0),
+            tags: self.tags,
+            subtasks: Vec::new(),
+        })
+    }
 }
 
 /// `deny_unknown_fields` doesn't work with `flatten`, and a misspelt field that does nothing would
@@ -835,10 +937,11 @@ fn known(arguments: &Value, tool: &str) -> Result<(), String> {
     let Some(tool) = TOOLS.iter().find(|t| t.name == tool) else {
         return Ok(());
     };
-    let (properties, _) = (tool.input)();
-    let unknown = arguments
-        .as_object()
-        .and_then(|a| a.keys().find(|k| properties.get(k.as_str()).is_none()));
+    only(arguments, |field| (tool.input)().0.get(field).is_some())
+}
+
+fn only(arguments: &Value, takes: impl Fn(&str) -> bool) -> Result<(), String> {
+    let unknown = arguments.as_object().and_then(|a| a.keys().find(|k| !takes(k)));
     match unknown {
         Some(field) => Err(format!("Invalid arguments: unknown field `{field}`")),
         None => Ok(()),
@@ -849,56 +952,91 @@ fn add_task(store: &Store, arguments: Value, utc_today: Date) -> Outcome {
     known(&arguments, "add_task")?;
     let args: AddTask = read(arguments)?;
     let today = day(args.today.as_deref(), utc_today)?;
-    // Everything is checked before anything is written.
-    let target = match (&args.parent_id, &args.list) {
-        (Some(_), Some(_)) => {
-            return Err("Pass list or parent_id, not both: a subtask is in its parent's lists.".into());
-        }
-        (Some(parent), None) => store.task_by_id(parent).map_err(say)?.id,
-        (None, list) => {
-            let list = list.as_deref().unwrap_or(INBOX);
-            store.view_defaults(list, today).map_err(say)?;
-            list.to_owned()
-        }
-    };
+    let target = args.task.target(store, today)?;
+    let mut task = args.task.into_new(store, today)?;
     if args.subtasks.iter().any(|s| s.trim().is_empty()) {
         return Err("A subtask needs a title.".into());
     }
-    let blank = Task {
-        id: String::new(),
-        parent_id: None,
-        title: String::new(),
-        notes: String::new(),
-        completed_at: None,
-        start: None,
-        time: None,
-        deadline: None,
-        someday: false,
-        priority: 0,
-        repeat: None,
-        tags: Vec::new(),
-        link: None,
+    task.subtasks = args
+        .subtasks
+        .iter()
+        .map(|title| NewTask {
+            title: one_line(title),
+            ..NewTask::default()
+        })
+        .collect();
+    let ids = store.add_tasks(&[(target, task)], today).map_err(say)?;
+    whole_task(store, &ids[0])
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddTasks {
+    tasks: Vec<Value>,
+    today: Option<String>,
+}
+
+fn add_tasks(store: &Store, arguments: Value, utc_today: Date) -> Outcome {
+    let args: AddTasks = read(arguments)?;
+    let today = day(args.today.as_deref(), utc_today)?;
+    if args.tasks.is_empty() {
+        return Err("There are no tasks to add.".into());
+    }
+    let count: usize = args.tasks.iter().map(count_tasks).sum();
+    if count > MAX_NEW_TASKS {
+        return Err(format!(
+            "That's {count} tasks with their subtasks. Add at most {MAX_NEW_TASKS} in one call; none was added."
+        ));
+    }
+    let mut tasks = Vec::new();
+    for (i, value) in args.tasks.into_iter().enumerate() {
+        let (target, task) = planned_task(store, value, &format!("tasks[{i}]"), true, today)?;
+        tasks.push((target.unwrap_or_else(|| INBOX.to_owned()), task));
+    }
+    let mut rows = Vec::new();
+    for id in store.add_tasks(&tasks, today).map_err(say)? {
+        rows.push(task_row(&store.task_by_id(&id).map_err(say)?, 0));
+        let mut below = Vec::new();
+        form::subtask_rows(store, &id, 1, false, &mut below);
+        rows.extend(below.iter().map(|r| task_row(&r.task, r.depth)));
+    }
+    Ok(json!({ "today": today.to_string(), "tasks": rows }))
+}
+
+fn count_tasks(task: &Value) -> usize {
+    let below = task.get("subtasks").and_then(Value::as_array);
+    1 + below.map_or(0, |b| b.iter().map(count_tasks).sum())
+}
+
+/// The task `value` describes, with all below it, and what it goes into if it's a `top` one. Says
+/// which task is refused by its place in the arguments, `at`.
+fn planned_task(
+    store: &Store,
+    mut value: Value,
+    at: &str,
+    top: bool,
+    today: Date,
+) -> Result<(Option<String>, NewTask), String> {
+    let refused = |why: String| format!("{at}: {why} Nothing was added.");
+    let below = match value.as_object_mut().and_then(|v| v.remove("subtasks")) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(below)) => below,
+        Some(_) => return Err(refused("subtasks must be an array of tasks.".into())),
     };
-    let was = Fields::of(&blank);
-    let schedule = form::schedule(store, &blank, &args.planned.typed_over(&was), &was, today)?;
-    let priority = args.planned.priority()?.unwrap_or(0);
-    let id = store
-        .add_task_with(
-            &target,
-            &one_line(&args.title),
-            &schedule.unwrap_or_default(),
-            priority,
-            &args.tags,
-            today,
-        )
-        .map_err(say)?;
-    if !args.notes.trim().is_empty() {
-        store.set_notes(&id, &args.notes).map_err(say)?;
+    let fields = new_task_fields();
+    let placed = |field: &str| field == "list" || field == "parent_id";
+    only(&value, |f| fields.contains_key(f) && (top || !placed(f))).map_err(|e| refused(e + "."))?;
+    let task: TaskToAdd = read(value).map_err(|e| refused(e + "."))?;
+    let target = top
+        .then(|| task.target(store, today))
+        .transpose()
+        .map_err(refused)?;
+    let mut task = task.into_new(store, today).map_err(refused)?;
+    for (i, value) in below.into_iter().enumerate() {
+        let (_, subtask) = planned_task(store, value, &format!("{at}.subtasks[{i}]"), false, today)?;
+        task.subtasks.push(subtask);
     }
-    for title in &args.subtasks {
-        store.add_task(&id, &one_line(title), today).map_err(say)?;
-    }
-    whole_task(store, &id)
+    Ok((target, task))
 }
 
 fn one_line(text: &str) -> String {
