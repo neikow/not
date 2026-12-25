@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "server": {
+      "type": "service",
+      "command": "mkdir -p build && NOT_DB=build/dev.db NOT_ADDR=127.0.0.1:$PASEO_PORT NOT_PUBLIC_URL=${PASEO_HOSTNAMES:+https://dev-$PASEO_PORT.$PASEO_HOSTNAMES} cargo run -p not-server"
+    }
+  }
+}
