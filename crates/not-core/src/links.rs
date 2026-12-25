@@ -301,6 +301,7 @@ impl Store {
         let meta = self.tasks.get_meta(node)?;
         refuse_linked(&meta)?;
         self.transact_with_origin(ORIGIN, || {
+            crate::wanted::clear(&meta)?;
             meta.insert(LINK, issue.key())?;
             self.links.insert(&issue.key(), Seen::Kept(node).write())?;
             self.follow(issue)?;
@@ -332,6 +333,12 @@ impl Store {
     /// Makes all linked tasks normal ones, as GitHub is being disconnected. Should it be connected again,
     /// they are linked again. For the server.
     pub fn release_github(&self) -> Result<()> {
+        for wanted in self.wanted_issues() {
+            self.refuse_issue(
+                &wanted.task,
+                "GitHub was disconnected before the issue was opened.",
+            )?;
+        }
         self.transact_with_origin(ORIGIN, || {
             for (key, seen) in self.seen() {
                 let id = seen.task();

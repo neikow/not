@@ -213,18 +213,20 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
         // Under something that isn't a list or task (not possible through the public API).
         return remove(db, id);
     };
+    let (issue_waiting, issue_refused) = crate::wanted::columns(&meta);
     db.execute(
         "INSERT INTO task (id, parent_id, title, notes, completed_at, position,
                            start, time, deadline, someday, priority, repeat, tags,
-                           link, link_repo, link_url, repo)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                           link, link_repo, link_url, repo, issue_waiting, issue_refused)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
          ON CONFLICT (id) DO UPDATE SET
             parent_id = excluded.parent_id, title = excluded.title, notes = excluded.notes,
             completed_at = excluded.completed_at, position = excluded.position,
             start = excluded.start, time = excluded.time, deadline = excluded.deadline,
             someday = excluded.someday, priority = excluded.priority, repeat = excluded.repeat,
             tags = excluded.tags, link = excluded.link, link_repo = excluded.link_repo,
-            link_url = excluded.link_url, repo = excluded.repo",
+            link_url = excluded.link_url, repo = excluded.repo,
+            issue_waiting = excluded.issue_waiting, issue_refused = excluded.issue_refused",
         params![
             id.to_string(),
             parent_id.map(|p| p.to_string()),
@@ -243,6 +245,8 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
             meta_str(&meta, LINK_REPO),
             meta_str(&meta, LINK_URL),
             repo_of(&meta),
+            issue_waiting,
+            issue_refused,
         ],
     )?;
     Ok(())

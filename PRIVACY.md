@@ -55,6 +55,8 @@ server never contacts GitHub.
   can't read code.
 - It reads the titles and addresses of open issues that are assigned to you or in the repositories you choose. They
   become tasks, so they are kept and synced to your devices like your other tasks.
+- An issue you create from a task, or by adding a task with `@owner/repo`, is sent to GitHub with the text you
+  confirmed. In a public repository anyone can read it; not says so first.
 - Your GitHub name, the names of those repositories and the keys to your GitHub sign-in are kept on your server
   (encrypted when it is set up with a key). The names of the repositories are also synced to your devices, for smart
   lists that show one, and are in your backups. The keys aren't.

@@ -15,6 +15,7 @@ fn repo(id: i64, name: &str) -> Repo {
         id,
         name: name.into(),
         private: false,
+        installed: true,
     }
 }
 

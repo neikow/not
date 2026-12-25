@@ -1,8 +1,8 @@
 # 0048 — `@owner/repo` in smart lists and quick add
 
 Status: accepted (2026-12-25). Builds on [0014](0014-tags-and-smart-lists.md),
-[0039](0039-tasks-linked-to-github-issues.md) and [0045](0045-issues-from-tasks.md). Smart lists (#146) are
-built, quick add (#147) not yet.
+[0039](0039-tasks-linked-to-github-issues.md) and [0045](0045-issues-from-tasks.md). Smart lists (#146) and
+quick add (#147) are built.
 
 ## Context
 A smart list should be able to show one GitHub repository (#146), and a task typed with `@owner/repo` should become an
@@ -12,10 +12,11 @@ repository before it has an issue. Publishing can't be undone, and quick add is 
 ## Decision
 
 ### Repositories on the device
-- **The server writes the repositories to the workspace doc**: a root map `repos`, GitHub's id → `{name, private}`. It
-  updates them at each check, so autocomplete works offline and on every device.
+- **The server writes the repositories to the workspace doc**: a root map `repos`, GitHub's id → `{name, private,
+  installed}`. It updates them at each check, so autocomplete works offline and on every device.
 - **Those the app is installed on, plus those a task is in** (public ones without the app, or any after GitHub is
-  disconnected; a task in the trash counts). A list can show both; only the first kind can get new issues. Choosing "All open issues" on the GitHub page doesn't matter here.
+  disconnected; a task in the trash counts). A list can show both; only the first kind, marked `installed`, can get new
+  issues. Choosing "All open issues" on the GitHub page doesn't matter here.
 - **In quick add, `@owner/repo` counts only when it's a known repository**; anything else stays text. Times never have a slash
   (`@ 7`, `@18:30`), so they keep working.
 
@@ -52,11 +53,23 @@ repository before it has an issue. Publishing can't be undone, and quick add is 
 - **Exactly the confirmed title is sent.** `issue_wanted` holds it, with whether the repository was private. Notes or a new
   title added before the sync aren't published. If the repository has become public since, nothing is sent and the
   task asks again.
+- **What was shown is handed back to be added.** The core says what adding the text would do (repository, title, and
+  whether an issue is opened); the apps show it, and give it back with the confirmed press. If it would do something else
+  by then, nothing is added and it's shown again. So no app can publish what it didn't show.
+- **The list's repository is taken off with its chip**, which counts as taking back `@owner/repo`.
 - **Offline, the task is kept and the issue opened when the server hears of it.** Until then the row says "Issue waiting".
   The server opens it the way ADR 0045 does, so a lost answer doesn't open a second one.
-- **When GitHub refuses, the task stays** and says why, with Create GitHub issue to try again.
+- **When GitHub refuses, the task stays** and says why, with Create GitHub issue to try again. The row says "No issue
+  opened". Moving the task to another repository clears that.
+- **When GitHub can't be reached, or the sign-in ended, it keeps waiting** and is tried again at the next check.
+- **Before opening an issue confirmed as private, the server asks GitHub again** whether the repository still is: what it
+  knows is as old as the last check.
+- **A task done, deleted, undone or moved to another repository before that isn't published.** Disconnecting
+  GitHub ends every wait, and the tasks say so.
 - **Only the owner's quick add on Android, the Mac and the web opens issues.** Tasks from AI agents, shared lists,
-  pasted lines, widgets' one-tap adds and notes' checklists get the repository but no issue: nobody confirmed.
+  pasted lines, widgets' one-tap adds and notes' checklists get the repository but no issue: nobody confirmed. For
+  guests of a shared list, a typed `@owner/repo` stays text: taken out of the title, it would tell them which private
+  repositories there are.
 - **A subtask can become an issue** the same way, and stays a subtask. **A repeating task can't**, as before: it gets the
   repository, and quick add says that no issue will be opened.
 

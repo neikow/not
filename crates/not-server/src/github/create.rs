@@ -2,6 +2,7 @@
 //! answer is lost, that tells whether the issue is there, so that trying again doesn't open a second one.
 
 use axum::Json;
+use not_core::WantedIssue;
 use not_protocol::{CreateIssue, CreatedIssue, GithubRepoInfo, GithubStatus};
 
 use super::*;
@@ -21,6 +22,20 @@ pub(crate) const SCHEMA: &str = "
         at      INTEGER NOT NULL
     );
 ";
+
+/// Why no issue was opened, for the user.
+enum NotOpened {
+    /// It may work another time.
+    Later(String),
+    Refused(String),
+}
+
+/// Most are for what was asked, not for the moment.
+impl From<&str> for NotOpened {
+    fn from(why: &str) -> Self {
+        Self::Refused(why.to_owned())
+    }
+}
 
 pub(super) struct Sent {
     task: String,
@@ -170,21 +185,69 @@ impl AppState {
     pub(crate) async fn create_issue(&self, request: CreateIssue) -> Result<CreatedIssue, String> {
         let state = self.clone();
         // On its own, so that a device that hangs up doesn't stop it halfway.
-        tokio::spawn(async move { state.create_issue_now(request).await })
+        tokio::spawn(async move { state.create_issue_now(request, None).await })
             .await
             .unwrap_or_else(|_| Err("Something went wrong on the server.".into()))
+            .map_err(|e| match e {
+                NotOpened::Later(why) | NotOpened::Refused(why) => why,
+            })
     }
 
-    async fn create_issue_now(&self, request: CreateIssue) -> Result<CreatedIssue, String> {
+    /// Opens the issues asked for in quick add (ADR 0048). Those GitHub can't be asked for now wait for the
+    /// next check, which sets `again`.
+    pub(super) async fn open_wanted(&self, again: bool) {
+        let (Some(github), Some(store)) = (&self.github, self.replica(true)) else {
+            return;
+        };
+        if again {
+            github.waiting.lock().unwrap().clear();
+        }
+        for wanted in store.wanted_issues() {
+            if github.waiting.lock().unwrap().contains(&wanted.task) {
+                continue;
+            }
+            let request = CreateIssue {
+                task_id: wanted.task.clone(),
+                repo_id: wanted.repo,
+                title: wanted.title.clone(),
+                body: String::new(),
+            };
+            let why = match self.create_issue_now(request, Some(&wanted)).await {
+                Ok(_) => continue,
+                Err(NotOpened::Later(why)) => {
+                    tracing::warn!(%why, "an issue asked for in quick add waits");
+                    github.waiting.lock().unwrap().insert(wanted.task);
+                    continue;
+                }
+                Err(NotOpened::Refused(why)) => why,
+            };
+            // Unless it was changed meanwhile.
+            if store.wanted_issues().contains(&wanted)
+                && let Err(e) = store.refuse_issue(&wanted.task, &why)
+            {
+                tracing::error!(error = %e, "couldn't say why no issue was opened");
+            }
+            self.publish_replica();
+        }
+    }
+
+    /// `wanted` when it was asked for in quick add: then it's only opened if that still stands.
+    async fn create_issue_now(
+        &self,
+        request: CreateIssue,
+        wanted: Option<&WantedIssue>,
+    ) -> Result<CreatedIssue, NotOpened> {
         let storage = |e: rusqlite::Error| {
             tracing::error!(error = %e, "storage error");
-            "Something went wrong on the server.".to_owned()
+            NotOpened::Later("Something went wrong on the server.".to_owned())
         };
         let Some(github) = &self.github else {
-            return Err("GitHub isn't connected on the server.".into());
+            return Err(NotOpened::Later("GitHub isn't connected on the server.".into()));
         };
         let _turn = github.turn.lock().await;
-        let store = self.replica(true).ok_or("The server isn't ready. Try again.")?;
+        let store = self
+            .replica(true)
+            .ok_or_else(|| NotOpened::Later("The server isn't ready. Try again.".into()))?;
         let task = store
             .task_by_id(&request.task_id)
             .map_err(|_| "The server doesn't have this task yet. Sync, then try again.")?;
@@ -195,7 +258,13 @@ impl AppState {
                 url: link.url,
             });
         }
-        store.can_link(&request.task_id).map_err(|e| e.to_string())?;
+        // Undone, or changed, while this waited for its turn.
+        if wanted.is_some_and(|w| !store.wanted_issues().contains(w)) {
+            return Err("The task changed before the issue was opened.".into());
+        }
+        store
+            .can_link(&request.task_id)
+            .map_err(|e| NotOpened::Refused(e.to_string()))?;
         if request.title.trim().is_empty() {
             return Err("An issue needs a title.".into());
         }
@@ -217,12 +286,15 @@ impl AppState {
         };
         let (me, login): (i64, String) = account(&self.db.lock().unwrap())
             .map_err(storage)?
-            .ok_or("GitHub isn't connected on the server.")?;
+            .ok_or_else(|| NotOpened::Later("GitHub isn't connected on the server.".into()))?;
         let refused = |e: GithubError| match e {
-            GithubError::SignedOut => {
-                "GitHub no longer accepts the sign-in. Sign in again on the server's GitHub page.".to_owned()
+            GithubError::SignedOut => NotOpened::Later(
+                "GitHub no longer accepts the sign-in. Sign in again on the server's GitHub page.".to_owned(),
+            ),
+            GithubError::Answer(s) if s.is_client_error() && s != StatusCode::TOO_MANY_REQUESTS => {
+                NotOpened::Refused(format!("No issue was opened: GitHub answered {}.", s.as_u16()))
             }
-            e => format!("No issue was opened: {e}."),
+            e => NotOpened::Later(format!("No issue was opened: {e}.")),
         };
         let mut token = self.github_token(github, false).await.map_err(refused)?;
 
@@ -231,12 +303,27 @@ impl AppState {
             && let Some(repo) = repo(sent.repo_id)
         {
             let found = github.find_sent(&token, &login, &repo, &sent, &store).await;
-            let found =
-                found.map_err(|e| format!("Couldn't tell whether the last try opened an issue: {e}."))?;
+            let found = found.map_err(|e| {
+                NotOpened::Later(format!(
+                    "Couldn't tell whether the last try opened an issue: {e}."
+                ))
+            })?;
             if let Some(issue) = found {
                 let created = named(&repo, &issue);
                 self.link_opened(&store, &sent, me, &repo, issue);
                 return Ok(created);
+            }
+        }
+
+        if wanted.is_some_and(|w| w.private) {
+            // As of the last check it may have been private still.
+            let path = format!("/repos/{}", target.full_name);
+            let now: Repository = github.get(Some(token.as_str()), &path).await.map_err(refused)?;
+            if !now.private {
+                return Err(NotOpened::Refused(format!(
+                    "{} has become public, so nothing was published.",
+                    now.full_name
+                )));
             }
         }
 
@@ -267,22 +354,22 @@ impl AppState {
                 Ok(created)
             }
             // GitHub may have opened it all the same: what was sent stays, for the next try or check.
-            Err(e @ (GithubError::Net(_) | GithubError::Answer(_))) if unclear(&e) => Err(format!(
-                "{e}, so the issue may be there or not. Trying again won't open a second one."
+            Err(e @ (GithubError::Net(_) | GithubError::Answer(_))) if unclear(&e) => Err(NotOpened::Later(
+                format!("{e}, so the issue may be there or not. Trying again won't open a second one."),
             )),
             Err(e) => {
                 self.forget_sent(&sent.task).map_err(storage)?;
                 Err(match e {
-                    GithubError::Answer(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND) => format!(
-                        "GitHub doesn't let the app write issues in {}. No issue was opened.",
-                        target.full_name
-                    ),
-                    GithubError::Answer(StatusCode::GONE) => {
-                        format!(
-                            "Issues are turned off in {}. No issue was opened.",
+                    GithubError::Answer(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND) => {
+                        NotOpened::Refused(format!(
+                            "GitHub doesn't let the app write issues in {}. No issue was opened.",
                             target.full_name
-                        )
+                        ))
                     }
+                    GithubError::Answer(StatusCode::GONE) => NotOpened::Refused(format!(
+                        "Issues are turned off in {}. No issue was opened.",
+                        target.full_name
+                    )),
                     e => refused(e),
                 })
             }

@@ -118,6 +118,8 @@ pub(crate) struct Github {
     turn: tokio::sync::Mutex<()>,
     sign_ins: Mutex<HashMap<String, SignIn>>,
     last_check: Mutex<Option<LastCheck>>,
+    /// Tasks whose issue couldn't be opened since the last check: not tried again at every sync.
+    waiting: Mutex<HashSet<String>>,
     /// As of the last check, to put right what an app that doesn't know about links changes.
     issues: Mutex<Vec<GithubIssue>>,
     /// Only used by who holds the turn.
@@ -353,6 +355,7 @@ impl Github {
             turn: tokio::sync::Mutex::default(),
             sign_ins: Mutex::default(),
             last_check: Mutex::default(),
+            waiting: Mutex::default(),
             issues: Mutex::default(),
             public: tokio::sync::Mutex::default(),
         }
@@ -709,6 +712,7 @@ impl AppState {
                 public_at = Instant::now() + CHECK_EVERY;
             }
             self.check(public).await;
+            self.open_wanted(true).await;
             let next = Instant::now() + if again { CHECK_AGAIN } else { CHECK_EVERY };
             again = false;
             loop {
@@ -723,8 +727,11 @@ impl AppState {
                     }
                     // Missed ones don't matter: it looks at all of them.
                     _ = pokes.recv() => {
-                        let _turn = github.turn.lock().await;
-                        self.follow_issues(&github);
+                        {
+                            let _turn = github.turn.lock().await;
+                            self.follow_issues(&github);
+                        }
+                        self.open_wanted(false).await;
                     }
                 }
             }
@@ -768,6 +775,7 @@ impl AppState {
     /// Reads from GitHub what may have changed. Does nothing while nobody is signed in to it.
     pub async fn check_github(&self) {
         self.check(true).await;
+        self.open_wanted(true).await;
     }
 
     /// Also in public repositories without the app when `public`.
@@ -857,6 +865,7 @@ impl AppState {
                 id: r.id,
                 name: r.name.clone(),
                 private: r.private,
+                installed: true,
             })
             .collect();
         if let Err(e) = store.follow_repos(&installed) {

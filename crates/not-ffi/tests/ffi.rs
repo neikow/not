@@ -57,6 +57,7 @@ fn quick_add_fields_cross_as_strings_and_survive_reopening() {
                 TODAY.into(),
                 None,
                 vec![],
+                None,
             )
             .unwrap();
         let t = store.task_by_id(id.clone()).unwrap();
@@ -353,7 +354,14 @@ fn an_empty_list_offers_what_comes_later_and_what_new_tasks_get() {
     let store = NotStore::new(db.path()).unwrap();
     let add = |input: &str| {
         store
-            .quick_add(not_ffi::inbox_id(), input.into(), TODAY.into(), None, vec![])
+            .quick_add(
+                not_ffi::inbox_id(),
+                input.into(),
+                TODAY.into(),
+                None,
+                vec![],
+                None,
+            )
             .unwrap()
     };
     add("Plan trip fri #work");
@@ -644,4 +652,48 @@ fn repositories_cross_by_name() {
         "unknown"
     );
     store.set_repo(id, None).unwrap();
+}
+
+#[test]
+fn a_repository_typed_in_quick_add_is_shown_then_confirmed() {
+    let db = TempDb::new("quick-add-repo");
+    let core = not_core::Store::open(db.path()).unwrap();
+    core.follow_repos(&[not_core::Repo {
+        id: 1,
+        name: "acme/app".into(),
+        private: false,
+        installed: true,
+    }])
+    .unwrap();
+    drop(core);
+    let store = NotStore::new(db.path()).unwrap();
+    let input = "Crash @acme/app";
+    let ask = |input: &str| {
+        store
+            .quick_add_repo(not_ffi::inbox_id(), input.into(), TODAY.into(), vec![])
+            .unwrap()
+    };
+    let shown = ask(input).unwrap();
+    assert!(shown.public && shown.typed && shown.no_issue.is_none());
+    assert_eq!(
+        (shown.title.as_str(), shown.note.as_str()),
+        ("Crash", "Public: anyone can read this")
+    );
+    let repeats = ask("Crash daily @acme/app").unwrap();
+    assert_eq!(repeats.no_issue, Some(not_ffi::NoIssue::Repeats));
+
+    let add = |input: &str, confirmed| {
+        store.quick_add(
+            not_ffi::inbox_id(),
+            input.into(),
+            TODAY.into(),
+            None,
+            vec![],
+            confirmed,
+        )
+    };
+    assert!(add("Another @acme/app", Some(shown.clone())).is_err());
+    let id = add(input, Some(shown)).unwrap();
+    let issue = store.task_by_id(id).unwrap().issue.unwrap();
+    assert_eq!((issue.label.as_str(), issue.why), ("Issue waiting", None));
 }
