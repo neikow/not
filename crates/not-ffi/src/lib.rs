@@ -669,6 +669,19 @@ pub struct GithubSettings {
     /// What went wrong at that check.
     pub problem: Option<String>,
     pub repos: Vec<GithubRepoChoice>,
+    /// The personal access token for private repositories without the app, if there is one.
+    pub token: Option<GithubTokenInfo>,
+}
+
+/// About the token (ADR 0049); it stays on the server.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GithubTokenInfo {
+    /// Reaches every repository of the owner's, code included; else only what it was made for.
+    pub classic: bool,
+    /// GitHub no longer accepts it: expired, or deleted there.
+    pub refused: bool,
+    /// What went wrong at the last check, when it's something else.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -699,6 +712,11 @@ impl From<not_core::GithubSettings> for GithubSettings {
                     all_issues: r.all_issues,
                 })
                 .collect(),
+            token: s.token.map(|t| GithubTokenInfo {
+                classic: t.classic,
+                refused: t.refused,
+                problem: t.problem,
+            }),
         }
     }
 }
@@ -2584,6 +2602,21 @@ impl NotStore {
         let client = SyncClient::from_credentials(&self.paired()?);
         self.on_runtime(async move { client.choose_github_repo(id, all_issues).await })
             .await
+    }
+
+    /// Gives the server a personal access token, for private repositories without the app. It isn't kept
+    /// on this device.
+    pub async fn set_github_token(&self, token: String) -> Result<GithubSettings, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let settings = self.on_runtime(async move { client.set_github_token(&token).await });
+        Ok(settings.await?.into())
+    }
+
+    /// Has the server forget the token. GitHub accepts it until it's deleted there.
+    pub async fn remove_github_token(&self) -> Result<GithubSettings, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let settings = self.on_runtime(async move { client.remove_github_token().await });
+        Ok(settings.await?.into())
     }
 
     /// What `issue_from_task` would publish, to show first.

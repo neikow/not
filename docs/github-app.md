@@ -86,6 +86,25 @@ sent. The issue is opened under your name and assigned to you, and the task foll
 **Disconnect GitHub** forgets your sign-in on the server and takes the app's access back; the app stays
 installed until you uninstall it at GitHub. Tasks from GitHub stay, as normal ones.
 
+## 5. Private repositories without the app
+
+Where you can't install the app, such as in an organization, there are two ways:
+
+- **Make the app [public](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private)**,
+  so that the organization's owners can install it. Everything above then works there too.
+- **Give the server a personal access token**, on its GitHub page or in **Settings → GitHub** on Android. It brings in the
+  issues assigned to you and the reviews asked of you, within 15 minutes. Those repositories don't get "All open
+  issues", and no issues can be opened there ([ADR 0049](adr/0049-a-token-for-other-private-repositories.md)).
+
+Prefer a [fine-grained token](https://github.com/settings/personal-access-tokens/new?name=not&issues=read&pull_requests=read):
+choose the organization as the resource owner, pick the repositories, and leave the permissions at Issues and Pull requests,
+read-only. It covers one owner, and the organization may have to approve it: until then it finds nothing.
+
+A [classic token](https://github.com/settings/tokens) with the `repo` scope covers every repository you can access, but can
+also change their code. Use it only if a fine-grained one isn't allowed, or you need several organizations.
+
+When the token expires, the GitHub page says so and asks for a new one. Removing it there doesn't delete it at GitHub.
+
 ## More
 
 GitHub's own pages: [registering an app](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app),

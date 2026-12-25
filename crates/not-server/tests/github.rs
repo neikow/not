@@ -54,6 +54,12 @@ struct Hub {
     /// Whether the owner can be assigned what they open.
     cant_assign: bool,
     revoked: Vec<String>,
+    /// Private ones without the app, for a personal access token only.
+    private: Vec<(i64, String, bool)>,
+    /// The personal access token it accepts, whose it is, and the scopes of a classic one.
+    pat: (&'static str, (i64, &'static str), Option<&'static str>),
+    /// What everything but `/user` answers to that token.
+    pat_answers: Option<StatusCode>,
 }
 
 #[derive(Clone)]
@@ -96,7 +102,11 @@ type Shared = Arc<Mutex<Hub>>;
 
 impl Hub {
     fn all_repos(&self) -> impl Iterator<Item = &(i64, String, bool)> {
-        self.repos.iter().flatten().chain(&self.public)
+        self.repos
+            .iter()
+            .flatten()
+            .chain(&self.public)
+            .chain(&self.private)
     }
 
     fn mint(&mut self) -> Json<Value> {
@@ -134,6 +144,10 @@ impl Hub {
     /// The repository `name`, if who asks can read it. Without signing in, that's any public one; the
     /// app's token is only for those with the app.
     fn readable(&mut self, headers: &HeaderMap, name: &str) -> Result<i64, StatusCode> {
+        if self.by_pat(headers)? {
+            let found = self.public.iter().chain(&self.private).find(|r| r.1 == name);
+            return Ok(found.ok_or(StatusCode::NOT_FOUND)?.0);
+        }
         let signed_in = headers.contains_key(header::AUTHORIZATION);
         if signed_in {
             self.accepts(headers)?;
@@ -146,6 +160,15 @@ impl Hub {
         let public = self.public.iter().filter(|_| !signed_in);
         let found = with_app.chain(public).find(|r| r.1 == name);
         Ok(found.ok_or(StatusCode::NOT_FOUND)?.0)
+    }
+
+    /// Whether the personal access token asks.
+    fn by_pat(&self, headers: &HeaderMap) -> Result<bool, StatusCode> {
+        let sent = headers.get(header::AUTHORIZATION).map(|v| v.to_str().unwrap());
+        if sent != Some(&format!("Bearer {}", self.pat.0)) {
+            return Ok(false);
+        }
+        self.pat_answers.map_or(Ok(true), Err)
     }
 
     fn accepts(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
@@ -190,10 +213,20 @@ fn page_of<T: Clone>(all: &[T], q: &HashMap<String, String>) -> Vec<T> {
     all.iter().skip(size * (page - 1)).take(size).cloned().collect()
 }
 
-async fn user(State(hub): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+async fn user(State(hub): State<Shared>, headers: HeaderMap) -> Result<Response, StatusCode> {
     let hub = hub.lock().unwrap();
+    if headers[header::AUTHORIZATION] == format!("Bearer {}", hub.pat.0) {
+        let (_, (id, login), scopes) = hub.pat;
+        let mut answer = Json(json!({ "id": id, "login": login })).into_response();
+        if let Some(scopes) = scopes {
+            answer
+                .headers_mut()
+                .insert("x-oauth-scopes", scopes.parse().unwrap());
+        }
+        return Ok(answer);
+    }
     hub.accepts(&headers)?;
-    Ok(Json(json!({ "id": hub.user.0, "login": hub.user.1 })))
+    Ok(Json(json!({ "id": hub.user.0, "login": hub.user.1 })).into_response())
 }
 
 async fn installations(
@@ -235,8 +268,11 @@ async fn assigned(
     Query(q): Query<HashMap<String, String>>,
 ) -> Answer {
     let hub = hub.lock().unwrap();
-    hub.accepts(&headers)?;
     assert_eq!((q["filter"].as_str(), q["state"].as_str()), ("assigned", "open"));
+    if hub.by_pat(&headers)? {
+        return Ok(Json(page_of(&hub.open_issues(|i| i.mine), &q).into()));
+    }
+    hub.accepts(&headers)?;
     let with_app = |i: &Issue| hub.repos.iter().flatten().any(|r| r.0 == i.repo);
     Ok(Json(
         page_of(&hub.open_issues(|i| i.mine && with_app(i)), &q).into(),
@@ -315,18 +351,27 @@ async fn search(
 ) -> Answer {
     let hub = hub.lock().unwrap();
     let signed_in = headers.contains_key(header::AUTHORIZATION);
-    if signed_in {
+    let by_pat = hub.by_pat(&headers)?;
+    if by_pat {
+        assert_eq!(
+            q["q"],
+            "is:pull-request is:open draft:false user-review-requested:@me is:private"
+        );
+    } else if signed_in {
         hub.accepts(&headers)?;
     } else if hub.limited {
         return Err(StatusCode::FORBIDDEN);
     }
     let reviews = match (q["q"].as_str(), signed_in) {
+        _ if by_pat => true,
         ("is:pull-request is:open draft:false user-review-requested:@me", true)
         | ("is:pull-request is:open draft:false user-review-requested:octocat", false) => true,
         ("is:issue is:open assignee:octocat", false) => false,
         other => panic!("{other:?}"),
     };
-    let repos: Vec<_> = if signed_in {
+    let repos: Vec<_> = if by_pat {
+        hub.all_repos().filter(|r| r.2).collect()
+    } else if signed_in {
         hub.repos.iter().flatten().collect()
     } else {
         hub.public.iter().collect()
@@ -445,6 +490,9 @@ async fn start() -> (AppState, Shared) {
         opening: None,
         cant_assign: false,
         revoked: Vec::new(),
+        private: Vec::new(),
+        pat: ("", (7, "octocat"), None),
+        pat_answers: None,
     }));
     let router = Router::new()
         .route("/login/oauth/access_token", on_post(token))
@@ -1788,4 +1836,200 @@ async fn devices_get_the_repositories_for_their_lists() {
     assert_eq!(phone.task("mine").await.link, None);
     assert_eq!(names(), ["octocat/first"], "only what tasks are in");
     assert_eq!(phone.store.count_query("@octocat/first", today).unwrap(), 2);
+}
+
+const PAT: &str = "github_pat_11AAA_secret";
+
+/// A connected server with private `acme/secret`, where the app isn't, and a phone.
+async fn beside_a_private_repository() -> (AppState, Shared, Phone, String) {
+    let (state, hub) = start().await;
+    {
+        let mut hub = hub.lock().unwrap();
+        hub.private = vec![(5, "acme/secret".into(), true)];
+        hub.public = vec![repo(9, "rust-lang/rust")];
+        hub.issues = vec![
+            issue(1, 1, "with the app", true),
+            issue(5, 2, "assigned", true),
+            issue(5, 3, "someone's", false),
+            review(5, 4, "to review"),
+            issue(9, 6, "public", true),
+        ];
+        hub.pat.0 = PAT;
+    }
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    (state, hub, phone, cookie)
+}
+
+async fn sorted_titles(phone: &Phone) -> Vec<String> {
+    let mut titles = phone.titles().await;
+    titles.sort();
+    titles
+}
+
+#[tokio::test]
+async fn a_token_brings_in_private_repositories_without_the_app() {
+    let (state, hub, phone, _) = beside_a_private_repository().await;
+    assert_eq!(sorted_titles(&phone).await, ["public", "with the app"]);
+    let settings = phone.client.set_github_token(&format!(" {PAT}\n")).await.unwrap();
+    let token = settings.token.unwrap();
+    assert!(!token.classic && !token.refused && token.problem.is_none());
+    let all = ["assigned", "public", "to review", "with the app"];
+    assert_eq!(sorted_titles(&phone).await, all);
+    assert_eq!(phone.task("assigned").await.tags, ["github", "issue", "secret"]);
+    // Not one to choose, or to open issues in: the token is only for reading.
+    assert_eq!(names(&state), ["octocat/one", "octocat/two"]);
+
+    // What becomes of them is followed.
+    change(&hub, 2, |i| i.open = false);
+    change(&hub, 4, |i| i.reviewers.clear());
+    state.check_github().await;
+    assert!(phone.task("assigned").await.completed_at.is_some());
+    assert!(phone.task("to review").await.completed_at.is_some());
+    change(&hub, 2, |i| i.open = true);
+    state.check_github().await;
+    assert_eq!(phone.task("assigned").await.completed_at, None);
+
+    // Installing the app there, or making it public, keeps the same tasks.
+    let moved = hub.lock().unwrap().private.remove(0);
+    hub.lock().unwrap().public.push((moved.0, moved.1.clone(), false));
+    state.check_github().await;
+    hub.lock().unwrap().public.pop();
+    hub.lock().unwrap().repos[0].push(moved);
+    state.check_github().await;
+    assert_eq!(phone.titles().await.len(), all.len());
+    assert_eq!(phone.task("assigned").await.completed_at, None);
+}
+
+#[tokio::test]
+async fn only_a_token_of_the_owner_that_reads_private_repositories_is_taken() {
+    let (state, hub, phone, cookie) = beside_a_private_repository().await;
+    let classic = "ghp_secret";
+    for (sent, pat, why) in [
+        (
+            "access-1",
+            (PAT, (7, "octocat"), None),
+            "isn't a personal access token",
+        ),
+        (
+            "github_pat_a b",
+            (PAT, (7, "octocat"), None),
+            "isn't a personal access token",
+        ),
+        (
+            "github_pat_old",
+            (PAT, (7, "octocat"), None),
+            "doesn't accept this token",
+        ),
+        (
+            PAT,
+            (PAT, (8, "hubot"), None),
+            "This token is hubot's, not octocat's",
+        ),
+        (
+            classic,
+            (classic, (7, "octocat"), Some("read:user, public_repo")),
+            "needs the repo scope",
+        ),
+    ] {
+        hub.lock().unwrap().pat = pat;
+        let refused = phone.client.set_github_token(sent).await.unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert_eq!(phone.client.github_settings().await.unwrap().token, None);
+    }
+    hub.lock().unwrap().pat = (classic, (7, "octocat"), Some("read:user, repo"));
+    let token = phone.client.set_github_token(classic).await.unwrap().token;
+    assert!(token.unwrap().classic);
+    assert!(phone.titles().await.contains(&"assigned".to_owned()));
+
+    // One that isn't taken leaves the one before.
+    phone.client.set_github_token("github_pat_old").await.unwrap_err();
+    assert!(
+        phone
+            .client
+            .github_settings()
+            .await
+            .unwrap()
+            .token
+            .unwrap()
+            .classic
+    );
+
+    // It goes with the account.
+    post(&state, "/github/disconnect", "", &cookie).await;
+    let refused = phone.client.set_github_token(classic).await.unwrap_err();
+    assert!(refused.to_string().contains("Connect GitHub first"), "{refused}");
+    connect(&state, &hub, &cookie).await;
+    assert_eq!(phone.client.github_settings().await.unwrap().token, None);
+    phone.client.set_github_token(classic).await.unwrap();
+    hub.lock().unwrap().user = (8, "hubot");
+    connect(&state, &hub, &cookie).await;
+    assert_eq!(phone.client.github_settings().await.unwrap().token, None);
+}
+
+#[tokio::test]
+async fn a_token_that_stops_working_says_so_and_changes_no_task() {
+    let (state, hub, phone, _) = beside_a_private_repository().await;
+    phone.client.set_github_token(PAT).await.unwrap();
+    let all = sorted_titles(&phone).await;
+
+    // Trouble that may pass: the rest still follows.
+    hub.lock().unwrap().pat_answers = Some(StatusCode::FORBIDDEN);
+    change(&hub, 1, |i| i.title = "with the app 2".into());
+    let settings = phone.client.check_github().await.unwrap();
+    assert_eq!(settings.problem, None);
+    let token = settings.token.unwrap();
+    assert_eq!(token.problem.as_deref(), Some("GitHub answered 403"));
+    assert!(!token.refused);
+    assert!(phone.titles().await.contains(&"with the app 2".to_owned()));
+    hub.lock().unwrap().pat_answers = None;
+    let token = phone.client.check_github().await.unwrap().token.unwrap();
+    assert_eq!(token.problem, None);
+
+    // Expired.
+    hub.lock().unwrap().pat_answers = Some(StatusCode::UNAUTHORIZED);
+    change(&hub, 2, |i| i.open = false);
+    let settings = phone.client.check_github().await.unwrap();
+    assert!(!settings.signed_out && settings.problem.is_none());
+    assert!(settings.token.unwrap().refused);
+    assert_eq!(phone.titles().await.len(), all.len());
+    assert_eq!(phone.task("assigned").await.completed_at, None);
+
+    // Replaced, then removed: its tasks stay, and nobody follows them.
+    hub.lock().unwrap().pat_answers = None;
+    let token = phone.client.set_github_token(PAT).await.unwrap().token;
+    assert!(!token.unwrap().refused);
+    assert!(phone.task("assigned").await.completed_at.is_some());
+    assert_eq!(phone.client.remove_github_token().await.unwrap().token, None);
+    change(&hub, 2, |i| i.open = true);
+    state.check_github().await;
+    assert!(phone.task("assigned").await.completed_at.is_some());
+    assert_eq!(phone.titles().await.len(), all.len());
+}
+
+#[tokio::test]
+async fn the_web_page_takes_and_removes_a_token_without_showing_it() {
+    let (state, hub, _phone, cookie) = beside_a_private_repository().await;
+    for path in ["/github/token", "/github/token/remove"] {
+        assert_eq!(post(&state, path, "token=x", "").await.1, "/login");
+    }
+    let (status, _, html) = post(&state, "/github/token", "token=%3Cb%3E", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains("isn't a personal access token") || html.contains("isn&#39;t a personal access token")
+    );
+    assert!(!html.contains("<b>"));
+    let (_, to, _) = post(&state, "/github/token", &format!("token={PAT}"), &cookie).await;
+    assert_eq!(to, "/github#token");
+    let page = || get(&state, "/github", &cookie);
+    let (_, _, html) = page().await;
+    assert!(html.contains("You gave a fine-grained token") && html.contains("Replace token"));
+    assert!(!html.contains(PAT));
+    hub.lock().unwrap().pat_answers = Some(StatusCode::UNAUTHORIZED);
+    state.check_github().await;
+    assert!(page().await.2.contains("no longer accepts it"));
+    let (_, to, _) = post(&state, "/github/token/remove", "", &cookie).await;
+    assert_eq!(to, "/github?said=token-gone");
+    assert!(!page().await.2.contains("Remove token"));
 }

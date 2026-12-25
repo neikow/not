@@ -60,9 +60,12 @@ server never contacts GitHub.
 - Your GitHub name, the names of those repositories and the keys to your GitHub sign-in are kept on your server
   (encrypted when it is set up with a key). The names of the repositories are also synced to your devices, for smart
   lists that show one, and are in your backups. The keys aren't.
+- You can also give your server a personal access token, for private repositories without the app. The server only
+  reads issues and pull requests with it, but the token itself may allow more: a classic one can change your code. It is
+  kept like the sign-in, and never sent to your devices.
 - GitHub sees your server's address and what it asks for, under GitHub's own privacy policy. The developer of not
   receives none of it.
-- Disconnect GitHub in the server's web pages to delete the sign-in and the list from the server and take the access back. The tasks stay, as normal ones, with the names of the repositories they are in.
+- Disconnect GitHub in the server's web pages to delete the sign-in and the list from the server and take the access back. The tasks stay, as normal ones, with the names of the repositories they are in. That deletes a personal access token from the server too, but only you can delete it at GitHub.
 
 ## Permissions
 

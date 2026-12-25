@@ -221,6 +221,26 @@ pub struct GithubSettings {
     pub problem: Option<String>,
     /// Where the app is installed, by name.
     pub repos: Vec<GithubRepoChoice>,
+    /// The owner's personal access token, if they gave one. Servers from before it don't say.
+    #[serde(default)]
+    pub token: Option<GithubTokenInfo>,
+}
+
+/// About the token that reads private repositories without the app; never the token itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubTokenInfo {
+    /// Reaches every repository of the owner's, code included; else only what it was made for.
+    pub classic: bool,
+    /// GitHub no longer accepts it: expired, or deleted there.
+    pub refused: bool,
+    /// What went wrong at the last check, when it's something else.
+    pub problem: Option<String>,
+}
+
+/// `PUT /github/token`, answered with [`GithubSettings`]. No `Debug`, so that it isn't logged by accident.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SetGithubToken {
+    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

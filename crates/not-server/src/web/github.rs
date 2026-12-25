@@ -1,6 +1,7 @@
 //! Connecting GitHub, in the owner's pages (ADR 0038).
 
 use super::*;
+use crate::github::token::TokenState;
 use crate::github::{Github, LastCheck, StartedIn};
 
 pub fn routes() -> Router<AppState> {
@@ -11,9 +12,14 @@ pub fn routes() -> Router<AppState> {
         .route("/github/check", post(check))
         .route("/github/disconnect", post(disconnect))
         .route("/github/repos/{id}", post(pick))
+        .route("/github/token", post(set_token))
+        .route("/github/token/remove", post(remove_token))
 }
 
 const GUIDE: &str = "https://github.com/neikow/not/blob/main/docs/github-app.md";
+/// GitHub's form with only what's needed filled in.
+const NEW_TOKEN: &str =
+    "https://github.com/settings/personal-access-tokens/new?name=not&amp;issues=read&amp;pull_requests=read";
 
 #[derive(Deserialize)]
 struct Said {
@@ -30,27 +36,41 @@ async fn github_page(State(state): State<AppState>, headers: HeaderMap, Query(q)
     let said = match q.said.as_deref() {
         Some("installed") => r#"<p role="status">The app is installed. Connect to finish.</p>"#,
         Some("failed") => r#"<p class="error" role="alert">Signing in to GitHub didn't work. Try again.</p>"#,
+        Some("token-gone") => {
+            r#"<p role="status">Token removed here. GitHub accepts it until you delete it there, under Settings, Developer settings.</p>"#
+        }
         Some("gone") => r#"<p role="status">Disconnected. Its tasks are normal ones now.</p>"#,
         Some("kept") => {
             r#"<p role="status">Disconnected here, but GitHub didn't confirm. To be sure, revoke the app in GitHub's settings, under Applications.</p>"#
         }
         _ => "",
     };
+    show(&state, &headers, &store, said, None)
+}
+
+/// `refused`: why a token just given wasn't taken.
+fn show(
+    state: &AppState,
+    headers: &HeaderMap,
+    store: &not_core::Store,
+    said: &str,
+    refused: Option<&str>,
+) -> Response {
     let content = match &state.github {
         None => format!(
             r#"<p class="muted">Bring in GitHub issues and review requests as tasks. This server isn't set up for it yet: <a href="{GUIDE}">how to register the app</a>.</p>"#
         ),
-        Some(github) => match connection(&state, github) {
+        Some(github) => match connection(state, github, refused) {
             Ok(html) => html,
             Err(e) => return server_error(e),
         },
     };
     let body = format!(r#"<main><div class="top"><h1>GitHub</h1></div>{said}{content}</main>"#);
-    let today = today_at(utc_offset_min(&headers));
-    owner_page(&store, today, &Place::default(), "GitHub", &body).into_response()
+    let today = today_at(utc_offset_min(headers));
+    owner_page(store, today, &Place::default(), "GitHub", &body).into_response()
 }
 
-fn connection(state: &AppState, github: &Github) -> rusqlite::Result<String> {
+fn connection(state: &AppState, github: &Github, refused: Option<&str>) -> rusqlite::Result<String> {
     let Some(account) = state.github_account()? else {
         return Ok(format!(
             r#"<p class="muted">Sign in to GitHub, so this server knows whose issues and review requests to bring in.</p>
@@ -101,10 +121,57 @@ fn connection(state: &AppState, github: &Github) -> rusqlite::Result<String> {
         }
         html.push_str("</ul>");
     }
+    html.push_str(&token_section(state.github_token_state()?.as_ref(), refused));
     html.push_str(
         r#"<form method="post" action="/github/disconnect"><button class="quiet danger">Disconnect GitHub</button></form>"#,
     );
     Ok(html)
+}
+
+fn token_section(token: Option<&TokenState>, refused: Option<&str>) -> String {
+    let mut html = String::from(r#"<h2 id="token">Private repositories without the app</h2>"#);
+    match token {
+        None => {
+            let _ = write!(
+                html,
+                r#"<p class="muted">Where you can't install the app, such as in an organization, a personal access token can bring in the issues assigned to you and reviews asked of you. It stays on this server.</p>
+<p class="muted">Best is a <a href="{NEW_TOKEN}">fine-grained token</a>: it only reads issues and pull requests, in the repositories you pick, of one owner. If the organization doesn't allow those, a <a href="https://github.com/settings/tokens">classic token</a> with the repo scope works, but it can read and change everything in every repository you can access, code included.</p>"#
+            );
+        }
+        Some(token) => {
+            html.push_str(if token.classic {
+                r#"<p class="muted">You gave a classic token. It can read and change everything in every repository you can access, code included. This server only reads issues and pull requests with it.</p>"#
+            } else {
+                r#"<p class="muted">You gave a fine-grained token. It reaches only the repositories you picked for it at GitHub, and the public ones.</p>"#
+            });
+            if token.refused {
+                html.push_str(r#"<p class="error" role="alert">GitHub no longer accepts it: it expired or was deleted. Nothing comes in from these repositories until you replace it.</p>"#);
+            } else if let Some(problem) = &token.problem {
+                let _ = write!(
+                    html,
+                    r#"<p class="error" role="alert">Last try: {}.</p>"#,
+                    esc(problem)
+                );
+            }
+        }
+    }
+    if let Some(why) = refused {
+        let _ = write!(html, r#"<p class="error" role="alert">{}</p>"#, esc(why));
+    }
+    let _ = write!(
+        html,
+        r#"<form method="post" action="/github/token#token" class="stack"><label>{}<input type="password" name="token" required autocomplete="off" placeholder="github_pat_…"></label><button class="quiet">{}</button></form>"#,
+        if token.is_some() { "New token" } else { "Token" },
+        if token.is_some() {
+            "Replace token"
+        } else {
+            "Add token"
+        },
+    );
+    if token.is_some() {
+        html.push_str(r#"<form method="post" action="/github/token/remove"><button class="quiet danger">Remove token</button></form>"#);
+    }
+    html
 }
 
 fn ago(at: i64) -> String {
@@ -267,6 +334,42 @@ async fn pick(
             Redirect::to("/github").into_response()
         }
         Ok(false) => not_found(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// No `Debug`: it holds the token.
+#[derive(Deserialize)]
+struct NewToken {
+    token: String,
+}
+
+async fn set_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<NewToken>,
+) -> Response {
+    let github = match owner(&state, &headers) {
+        Ok((github, _)) => github,
+        Err(response) => return response,
+    };
+    if let Err(why) = state.set_github_token(github, &form.token).await {
+        return match state.replica(true) {
+            Some(store) => show(&state, &headers, &store, "", Some(&why)),
+            None => unavailable(),
+        };
+    }
+    state.check_github().await;
+    Redirect::to("/github#token").into_response()
+}
+
+async fn remove_token(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let github = match owner(&state, &headers) {
+        Ok((github, _)) => github,
+        Err(response) => return response,
+    };
+    match state.remove_github_token(github).await {
+        Ok(()) => Redirect::to("/github?said=token-gone").into_response(),
         Err(e) => server_error(e),
     }
 }
