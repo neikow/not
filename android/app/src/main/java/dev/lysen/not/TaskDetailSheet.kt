@@ -313,6 +313,7 @@ private fun SubtaskRow(
                 // One line, however many it wraps to: Enter is done.
                 { if (it.length == draft.length + 1 && it.count { c -> c == '\n' } == 1) onRenamed() else onDraft(it.replace('\n', ' ')) },
                 "Subtask",
+                style = Not.type.taskTitle,
                 singleLine = false,
                 imeAction = ImeAction.Done,
                 onDone = onRenamed,
@@ -325,7 +326,7 @@ private fun SubtaskRow(
             Box(Modifier.weight(1f)) {
                 Text(
                     subtask.title,
-                    style = Not.type.body,
+                    style = Not.type.taskTitle,
                     color = if (done) colors.inkFaint else colors.ink,
                     textDecoration = if (done) TextDecoration.LineThrough else null,
                     modifier = Modifier

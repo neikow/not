@@ -609,7 +609,7 @@ private fun TaskRow(
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(
                     row.task.title,
-                    style = Not.type.body,
+                    style = Not.type.taskTitle,
                     color = if (row.done) colors.inkFaint else colors.ink,
                     textDecoration = if (row.done) TextDecoration.LineThrough else null,
                 )
