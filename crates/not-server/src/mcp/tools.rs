@@ -919,6 +919,7 @@ impl TaskToAdd {
             tags: Vec::new(),
             link: None,
             repo: None,
+            issue: None,
         };
         let was = Fields::of(&blank);
         let schedule = form::schedule(store, &blank, &self.planned.typed_over(&was), &was, today)?;

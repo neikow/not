@@ -9,7 +9,7 @@ struct MenuBarPanel: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var draft = ""
+    @State private var draft = TaskDraft()
     @State private var listHeight: CGFloat = 0
     @FocusState private var fieldFocused: Bool
 
@@ -48,16 +48,34 @@ struct MenuBarPanel: View {
     }
 
     private var addField: some View {
-        TextField("Add to \(listTitle)", text: $draft)
-            .textFieldStyle(.plain)
+        let repo = model.quickAddRepo(draft, to: model.panelListID)
+        let publishing = draft.isPublishing(repo)
+        return HStack(spacing: 8) {
+            TextField("Add to \(listTitle)", text: $draft.text)
+                .textFieldStyle(.plain)
+            if publishing { PublishButton { model.submit(&draft, to: model.panelListID) } }
+        }
+            .frame(height: 18)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
             .focused($fieldFocused)
-            .onSubmit {
-                model.quickAdd(draft, to: model.panelListID)
-                draft = ""
+            .onSubmit { model.submit(&draft, to: model.panelListID) }
+            .onChange(of: repo) { _, repo in draft.reconsider(repo) }
+            // Over the list, so nothing moves.
+            .overlay(alignment: .bottomLeading) {
+                if publishing, let repo {
+                    PublicNote(note: repo.note)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: .capsule)
+                        .fixedSize()
+                        .offset(y: 32)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.16), value: publishing)
+            .zIndex(1)
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
     }

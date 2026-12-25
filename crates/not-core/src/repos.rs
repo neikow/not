@@ -1,6 +1,6 @@
 //! The user's GitHub repositories, for `@owner/repo` in smart lists (ADR 0048). The server writes them to
 //! the root map `repos`, so that every device has them offline: GitHub's id, which outlives a rename, →
-//! `{name, private}`. A task without an issue can have one too ([`REPO`]).
+//! `{name, private, installed}`. A task without an issue can have one too ([`REPO`]).
 
 use std::collections::HashMap;
 
@@ -11,13 +11,14 @@ use crate::filter::rename_repo_in;
 use crate::links::{self, LINK, LINK_REPO, ORIGIN};
 use crate::projection::{KIND_TASK, meta_i64, meta_str};
 use crate::store::Store;
-use crate::{Error, Result};
+use crate::{Error, Result, wanted};
 
 /// On a task: GitHub's id of its repository. A linked task's link says it instead.
 pub(crate) const REPO: &str = "repo";
 
 const NAME: &str = "name";
 const PRIVATE: &str = "private";
+const INSTALLED: &str = "installed";
 
 /// A repository a list can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,8 @@ pub struct Repo {
     /// `owner/name`.
     pub name: String,
     pub private: bool,
+    /// The GitHub App is on it, so issues can be opened there.
+    pub installed: bool,
 }
 
 /// A repository that finishes what is being typed in a filter.
@@ -64,6 +67,7 @@ fn read(repos: &LoroMap) -> Vec<Repo> {
                 id,
                 name: name.to_string(),
                 private: matches!(v.get(PRIVATE), Some(LoroValue::Bool(true))),
+                installed: matches!(v.get(INSTALLED), Some(LoroValue::Bool(true))),
             });
         }
     });
@@ -103,9 +107,13 @@ impl Store {
         let repo = name
             .map(|n| self.repo_id(n).ok_or_else(|| Error::NotFound(n.to_owned())))
             .transpose()?;
-        self.write(|_| match repo {
-            Some(repo) => Ok(meta.insert(REPO, repo)?),
-            None => Ok(meta.delete(REPO)?),
+        self.write(|_| {
+            // Confirmed for the one it was in.
+            wanted::clear(&meta)?;
+            match repo {
+                Some(repo) => Ok(meta.insert(REPO, repo)?),
+                None => Ok(meta.delete(REPO)?),
+            }
         })
     }
 
@@ -149,11 +157,18 @@ impl Store {
                         id,
                         name: better.or(name).or_else(|| known.map(|r| r.name.clone()))?,
                         private: known.is_some_and(|r| r.private),
+                        installed: false,
                     },
                 ))
             })
             .collect();
-        now.extend(installed.iter().map(|r| (r.id, r.clone())));
+        now.extend(installed.iter().map(|r| {
+            let on = Repo {
+                installed: true,
+                ..r.clone()
+            };
+            (r.id, on)
+        }));
         if now == known {
             return Ok(());
         }
@@ -169,6 +184,7 @@ impl Store {
                 let value = HashMap::from([
                     (NAME.to_owned(), LoroValue::from(repo.name.as_str())),
                     (PRIVATE.to_owned(), LoroValue::from(repo.private)),
+                    (INSTALLED.to_owned(), LoroValue::from(repo.installed)),
                 ]);
                 self.repos.insert(&repo.id.to_string(), LoroValue::from(value))?;
                 if let Some(was) = was.filter(|was| was.name != repo.name) {

@@ -2240,6 +2240,7 @@ async fn a_list_and_a_task_have_a_repository_in_the_browser() {
         id,
         name: name.into(),
         private: false,
+        installed: true,
     };
     phone
         .follow_repos(&[repo(1, "acme/app"), repo(2, "acme/<b>site")])

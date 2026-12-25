@@ -28,6 +28,7 @@ crates/
     src/trash.rs       Deleted items: list, restore, delete for good, 30-day purge
     src/links.rs       Tasks linked to GitHub issues (ADR 0039)
     src/repos.rs       GitHub repositories, for `@owner/repo` in smart lists (ADR 0048)
+    src/wanted.rs      Issues opened from quick add with `@owner/repo` (ADR 0048)
     src/export.rs      JSON export, backup/restore
     src/sync.rs        SyncClient, LiveSync (push/pull/WebSocket)
     tests/             Integration tests, one file per area; tests/common = in-memory server log;

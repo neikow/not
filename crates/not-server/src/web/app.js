@@ -3,7 +3,7 @@
 (() => {
   const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
   const wait = ms => new Promise(done => setTimeout(done, ms));
-  let queue = Promise.resolve(), pending = 0, leaving = false;
+  let queue = Promise.resolve(), pending = 0, leaving = false, askedAt = 0;
 
   const toast = text => {
     $$(".toast.note-it").forEach(t => t.remove());
@@ -65,7 +65,10 @@
       if (form) {
         const named = $$("form", part).filter(f => f.getAttribute("action") === form)
           .flatMap(f => [...f.elements]).filter(el => el.name === focus.name && el.type !== "hidden");
-        (named.find(el => el.value === focus.value) || named[0])?.focus({ preventScroll: true });
+        const to = named.find(el => el.value === focus.value) || named[0];
+        to?.focus({ preventScroll: true });
+        // A new field starts with the cursor before what's in it.
+        if (to?.name === "text") to.setSelectionRange(to.value.length, to.value.length);
       }
     }
     chips();
@@ -88,7 +91,11 @@
     const input = $("input[name=text]", form), text = input?.value;
     const check = $(".check", form) || (form.id ? $(`.check[form="${form.id}"]`) : null);
     const was = check?.classList.contains("on"), look = check?.className, part = check?.style.getPropertyValue("--p");
-    if (input) { if (!text.trim()) return; input.value = ""; }
+    // Not the second half of a double click, nor a held key.
+    if ($("[name=confirm]", form) && Date.now() - askedAt < 400) return;
+    // A repository may have to be confirmed first, so that text stays until it's known.
+    const hold = input && (/(^|\s)@\S+\/\S/.test(text) || !!$("[name=in_repo]:checked", form));
+    if (input) { if (!text.trim() || input.readOnly) return; if (hold) input.readOnly = true; else input.value = ""; }
     if (check?.dataset.next) {
       // A habit: one step further, which isn't always done.
       const to = +check.dataset.next;
@@ -102,10 +109,11 @@
         // Long enough to see the tick land before its row goes.
         const [page] = await Promise.all([load(form.action, { method: "POST", body }), wait(check ? 320 : 0)]);
         // With more on the way, the last answer has it all.
+        if (hold && page) { input.readOnly = false; if (!new URL(page.url).searchParams.has("ask")) input.value = ""; else askedAt = Date.now(); }
         if (page && --pending === 0) { history.replaceState(null, "", page.url); swap(page.html, page.url); }
       } catch {
         pending = Math.max(0, pending - 1);
-        if (input && !input.value) input.value = text;
+        if (input) { input.readOnly = false; input.value ||= text; }
         if (check) { check.className = look; check.style.setProperty("--p", part); check.closest("li")?.classList.remove("leaving"); }
         toast("Couldn't save that. Check your connection and try again.");
       }
@@ -149,7 +157,28 @@
       }));
     } catch { /* Saving says what's wrong. */ }
   };
+  // What was to be published changed: it takes two presses again.
+  const unask = form => {
+    if (!$("[name=confirm]", form)) return;
+    $$("[name=confirm],.public", form).forEach(el => el.remove());
+    const button = $("button", form);
+    button.className = "";
+    button.setAttribute("aria-label", "Add");
+    button.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+    const url = new URL(location.href);
+    ["ask", "off"].forEach(k => url.searchParams.delete(k));
+    history.replaceState(null, "", url);
+  };
+  // Offers the repositories that finish an `@` at the end.
+  const offer = input => {
+    const list = input.list, at = /(^|\s)@\S*$/.exec(input.value);
+    if (!list?.dataset.repos) return;
+    const before = at ? input.value.slice(0, at.index + at[1].length) : "";
+    list.replaceChildren(...(at ? list.dataset.repos.split(" ") : []).map(r => Object.assign(document.createElement("option"), { value: `${before}@${r} ` })));
+  };
   addEventListener("input", e => {
+    const add = e.target.closest?.(".add");
+    if (add) { unask(add); if (e.target.name === "text") offer(e.target); return; }
     if (!e.target.form?.matches(".edit")) return;
     const { name, value, checked } = e.target;
     if (name === "someday" && checked) field("start").value = field("time").value = "";

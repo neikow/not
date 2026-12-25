@@ -21,6 +21,7 @@ use crate::projection::{
 use crate::repos::{self, REPO};
 use crate::schedule::{Repeat, Schedule};
 use crate::sync::SyncRound;
+use crate::wanted::IssueWait;
 use crate::{Error, Result, habits, notes, storage, sync, workouts};
 
 pub const WORKSPACE: &str = "workspace";
@@ -139,6 +140,8 @@ pub struct Task {
     pub link: Option<TaskLink>,
     /// `owner/name` of its GitHub repository: the link's, else its own (see [`Store::set_repo`]).
     pub repo: Option<String>,
+    /// The issue asked for when it was added, until it follows that.
+    pub issue: Option<IssueWait>,
 }
 
 /// A task to add, with its subtasks (see [`Store::add_tasks`]).
@@ -455,6 +458,16 @@ impl Store {
     /// Adds tasks with their subtasks, each to its target as [`Store::add_task_with`] does, but in the
     /// order given. All or none, in one undo step. Returns their ids (not the subtasks') in that order.
     pub fn add_tasks(&self, tasks: &[(String, NewTask)], today: Date) -> Result<Vec<String>> {
+        self.add_tasks_and(tasks, today, |_| Ok(()))
+    }
+
+    /// [`Store::add_tasks`], with `more` for the new tasks (not their subtasks) in the same undo step.
+    pub(crate) fn add_tasks_and(
+        &self,
+        tasks: &[(String, NewTask)],
+        today: Date,
+        more: impl FnOnce(&[LoroMap]) -> Result<()>,
+    ) -> Result<Vec<String>> {
         let mut ready = Vec::new();
         for (target, task) in tasks {
             let (parent, defaults) = self.target(target, today)?;
@@ -476,7 +489,7 @@ impl Store {
         self.write(|tree| {
             // New top-level tasks go first: each after the one before it, or they'd end up reversed.
             let mut last_top: Option<TreeID> = None;
-            let mut ids = Vec::new();
+            let (mut ids, mut metas) = (Vec::new(), Vec::new());
             for (parent, task) in &ready {
                 let id = create_task_node(tree, *parent)?;
                 if matches!(parent, TreeParentId::Root)
@@ -485,8 +498,10 @@ impl Store {
                     tree.mov_after(id, prev)?;
                 }
                 task.fill(self, tree, id)?;
+                metas.push(tree.get_meta(id)?);
                 ids.push(id.to_string());
             }
+            more(&metas)?;
             Ok(ids)
         })
     }
@@ -517,7 +532,7 @@ impl Store {
                 while levels.last().is_some_and(|&(indent, _)| indent >= line.indent) {
                     levels.pop();
                 }
-                let parsed = parse::parse_task_at(&line.text, today, minute, &[]);
+                let parsed = self.parse_known(&line.text, today, minute, &[]);
                 let title = if parsed.title.is_empty() {
                     line.text.clone()
                 } else {
@@ -552,7 +567,8 @@ impl Store {
                 };
                 let meta = tree.get_meta(id)?;
                 fill_task(&meta, &clean_title(&title)?, &schedule, priority, &tags)?;
-                if let Some(repo) = repo.filter(|_| levels.is_empty()) {
+                let typed = parsed.repo.as_deref().and_then(|name| self.repo_id(name));
+                if let Some(repo) = typed.or(repo.filter(|_| levels.is_empty())) {
                     meta.insert(REPO, repo)?;
                 }
                 if line.done {
@@ -579,26 +595,12 @@ impl Store {
         minute: Option<u32>,
         dismissed: &[String],
     ) -> Result<String> {
-        let parsed = parse::parse_task_at(input, today, minute, dismissed);
-        // A title made only of tokens ("tomorrow") keeps its words rather than being refused.
-        let title = if parsed.title.is_empty() {
-            input
-        } else {
-            &parsed.title
-        };
-        self.add_task_with(
-            target,
-            title,
-            &parsed.schedule,
-            parsed.priority,
-            &parsed.tags,
-            today,
-        )
+        self.quick_add_confirmed(target, input, today, minute, dismissed, None)
     }
 
     /// [`parse::parse_task`].
     pub fn parse_task(&self, input: &str, today: Date, dismissed: &[String]) -> ParsedTask {
-        parse::parse_task(input, today, dismissed)
+        self.parse_known(input, today, None, dismissed)
     }
 
     /// Sets when the task starts, its time, deadline, Someday and repeat. A time needs a start
@@ -1200,7 +1202,8 @@ pub(crate) const SERVER_VV_KEY: &str = "server_vv:workspace";
 
 pub(crate) const TASK_COLUMNS: &str = "t.id, t.parent_id, t.title, t.notes, t.completed_at, t.start, t.time, \
      t.deadline, t.someday, t.priority, t.repeat, t.tags, t.link, t.link_repo, t.link_url, \
-     coalesce((SELECT r.name FROM repo r WHERE r.id = t.repo), iif(t.link IS NULL, NULL, t.link_repo))";
+     coalesce((SELECT r.name FROM repo r WHERE r.id = t.repo), iif(t.link IS NULL, NULL, t.link_repo)), \
+     t.issue_waiting, t.issue_refused";
 
 pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let tags: String = r.get(11)?;
@@ -1230,6 +1233,10 @@ pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
             .transpose()?
             .flatten(),
         repo: r.get(15)?,
+        issue: match (r.get(16)?, r.get::<_, Option<String>>(17)?) {
+            (true, _) => Some(IssueWait::Waiting),
+            (false, why) => why.map(IssueWait::Refused),
+        },
     })
 }
 

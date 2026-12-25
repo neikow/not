@@ -18,6 +18,7 @@ import dev.lysen.not.core.NotException
 import dev.lysen.not.core.Outline
 import dev.lysen.not.core.NewAgent
 import dev.lysen.not.core.PairingCode
+import dev.lysen.not.core.RepoAsk
 import dev.lysen.not.core.RepoCompletion
 import dev.lysen.not.core.SyncInfo
 import dev.lysen.not.core.SyncState
@@ -224,17 +225,18 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Adds what was typed in the composer to the shown view (which gives it its tags, Today's date…),
-     * dates and tags parsed out. Pasted lines make a task each.
+     * dates and tags parsed out, and opens an issue in the [repo] shown with it. Pasted lines make a task
+     * each. Returns whether it was added.
      */
-    fun quickAdd(text: String, dismissed: List<String> = emptyList()) {
-        if (text.isBlank()) return
+    fun quickAdd(text: String, dismissed: List<String> = emptyList(), repo: RepoAsk? = null): Boolean {
+        if (text.isBlank()) return false
         val view = _state.value.selectedViewId
         if (text.trim().contains('\n')) {
-            val ids = run { store.quickAddLines(view, text, today(), nowMinute()) } ?: return
+            val ids = run { store.quickAddLines(view, text, today(), nowMinute()) } ?: return false
             if (ids.size > 1) _undoables.trySend(Undoable("${ids.size} tasks added"))
-            return
+            return true
         }
-        run { store.quickAdd(view, text, today(), nowMinute(), dismissed) }
+        return run { store.quickAdd(view, text, today(), nowMinute(), dismissed, repo) } != null
     }
 
     /** Completing confirms with Undo, so a stray tap or swipe costs nothing. */

@@ -337,6 +337,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
             if (state.openTask == null) ToastHost(toasts, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
             if (composing) {
                 TaskComposer(
+                    state.selectedViewId,
                     when {
                         state.isToday -> "New task for today"
                         state.isUpcoming -> "New task — say when, like “fri”"
@@ -344,7 +345,7 @@ fun TasksScreen(viewModel: TasksViewModel, onOpenSettings: () -> Unit, onOpenHab
                         state.isInbox || state.isAllTasks -> "New task — try “call mum fri 6pm #home”"
                         else -> "New task in $title"
                     },
-                    onAdd = { viewModel.quickAdd(it.text, it.dismissed) },
+                    onAdd = { viewModel.quickAdd(it.text, it.dismissed, it.repo) },
                     onPaste = { viewModel.quickAdd(it) },
                     onClose = { composing = false },
                 )
@@ -747,7 +748,7 @@ fun TaskMeta(task: TaskItem, done: Boolean, hideTag: String? = null, subtasks: P
     val pill = task.link?.let { link -> link.pill?.takeIf { link.tag != hideTag } }
     val tags = task.tags.filter { it != hideTag && (pill == null || it != task.link?.tag) }
     val (total, finished) = subtasks
-    if (task.start == null && task.deadline == null && !task.someday && tags.isEmpty() && total == 0u && pill == null) return
+    if (task.start == null && task.deadline == null && !task.someday && tags.isEmpty() && total == 0u && pill == null && task.issue == null) return
     val faint = colors.inkFaint
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val parts = mutableListOf<@Composable () -> Unit>()
@@ -776,6 +777,7 @@ fun TaskMeta(task: TaskItem, done: Boolean, hideTag: String? = null, subtasks: P
                 if (task.repeat != null && task.start == null) Icon(R.drawable.ic_repeat, "Repeats", tint = tint, size = 13.dp)
             }
         }
+        task.issue?.let { parts += { Text(it.label, style = Not.type.caption, color = faint, maxLines = 1) } }
         if (total > 0u) parts += { Text("$finished/$total", style = Not.type.caption, color = faint, maxLines = 1) }
         if (tags.isNotEmpty()) parts += { Text(tags.joinToString(" ") { "#$it" }, style = Not.type.caption, color = faint, maxLines = 1) }
         if (pill != null) Pill(pill, if (done) faint else colors.inkMuted)

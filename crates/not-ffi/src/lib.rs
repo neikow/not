@@ -226,6 +226,8 @@ pub enum TokenKind {
     Someday,
     Priority,
     Tag,
+    /// `@owner/repo`.
+    Repo,
 }
 
 /// A recognised piece of quick-add input. Offsets are UTF-16 code units.
@@ -249,6 +251,8 @@ pub struct ParsedTask {
     pub repeat: Option<String>,
     pub priority: u8,
     pub tags: Vec<String>,
+    /// `owner/name` of the GitHub repository typed, as it is known.
+    pub repo: Option<String>,
     pub tokens: Vec<ParsedToken>,
 }
 
@@ -572,6 +576,45 @@ pub struct TaskItem {
     /// `owner/name` of its GitHub repository: the link's, else its own (see `set_repo`).
     #[uniffi(default = None)]
     pub repo: Option<String>,
+    /// The issue asked for when it was added, until it follows that.
+    #[uniffi(default = None)]
+    pub issue: Option<IssueNote>,
+}
+
+/// How the issue asked for in quick add is doing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IssueNote {
+    /// "Issue waiting" or "No issue opened".
+    pub label: String,
+    /// Why none was opened.
+    pub why: Option<String>,
+}
+
+/// The repository a quick-added task would be in, and whether that opens an issue. Handed back to
+/// `quick_add` as it was shown.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RepoAsk {
+    /// `owner/name`.
+    pub repo: String,
+    /// Typed, rather than the list's: the list's has no token to show or dismiss.
+    pub typed: bool,
+    /// The issue's, exactly.
+    pub title: String,
+    /// An issue is opened in a repository anyone can read: to be said and confirmed first.
+    pub public: bool,
+    /// Why no issue is opened; none when one is.
+    pub no_issue: Option<NoIssue>,
+    /// To show before adding; empty when there's nothing to say.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NoIssue {
+    /// There is none yet.
+    Title,
+    Repeats,
+    /// The GitHub app isn't on the repository.
+    NoApp,
 }
 
 /// A repository that finishes what is being typed in a filter.
@@ -1285,7 +1328,8 @@ impl NotStore {
     /// Adds a task from quick-add input ("Buy milk tomorrow 9am #groceries !1 by fri") to
     /// `target` as `add_task` does; typed tags add to the view's. Texts in `dismissed` (from
     /// `ParsedToken.text`) stay in the title. `minute` (minutes after midnight, now) lets "in 2
-    /// hours" work.
+    /// hours" work. Only with `confirmed` (see `quick_add_repo`) it asks for a GitHub issue.
+    #[uniffi::method(default(confirmed = None))]
     pub fn quick_add(
         &self,
         target: String,
@@ -1293,10 +1337,32 @@ impl NotStore {
         today: String,
         minute: Option<u32>,
         dismissed: Vec<String>,
+        confirmed: Option<RepoAsk>,
     ) -> Result<String, NotError> {
-        Ok(self
+        let confirmed = confirmed.map(not_core::RepoAsk::from);
+        Ok(self.store.quick_add_confirmed(
+            &target,
+            &input,
+            date(&today)?,
+            minute,
+            &dismissed,
+            confirmed.as_ref(),
+        )?)
+    }
+
+    /// What `quick_add` would do about GitHub, to show and then hand back to it. None without a
+    /// repository. The list's own is left out with `@owner/repo` in `dismissed`.
+    pub fn quick_add_repo(
+        &self,
+        target: String,
+        input: String,
+        today: String,
+        dismissed: Vec<String>,
+    ) -> Result<Option<RepoAsk>, NotError> {
+        let ask = self
             .store
-            .quick_add_at(&target, &input, date(&today)?, minute, &dismissed)?)
+            .quick_add_repo(&target, &input, date(&today)?, &dismissed)?;
+        Ok(ask.map(RepoAsk::from))
     }
 
     /// A task per line of pasted `text` (list markers dropped, indented lines as subtasks, `[x]`
@@ -1321,7 +1387,7 @@ impl NotStore {
         minute: Option<u32>,
         dismissed: Vec<String>,
     ) -> Result<ParsedTask, NotError> {
-        let p = not_core::parse_task_at(&input, date(&today)?, minute, &dismissed);
+        let p = self.store.parse_known(&input, date(&today)?, minute, &dismissed);
         Ok(ParsedTask {
             title: p.title,
             start: p.schedule.start.map(|d| d.to_string()),
@@ -1329,6 +1395,7 @@ impl NotStore {
             deadline: p.schedule.deadline.map(|d| d.to_string()),
             someday: p.schedule.someday,
             repeat: p.schedule.repeat.map(|r| r.to_rrule()),
+            repo: p.repo,
             priority: p.priority,
             tags: p.tags,
             tokens: p
@@ -1345,6 +1412,7 @@ impl NotStore {
                         not_core::TokenKind::Someday => TokenKind::Someday,
                         not_core::TokenKind::Priority => TokenKind::Priority,
                         not_core::TokenKind::Tag => TokenKind::Tag,
+                        not_core::TokenKind::Repo => TokenKind::Repo,
                     },
                     text: t.text,
                 })
@@ -2590,6 +2658,57 @@ impl NotStore {
     }
 }
 
+impl From<not_core::RepoAsk> for RepoAsk {
+    fn from(a: not_core::RepoAsk) -> Self {
+        Self {
+            repo: a.repo,
+            typed: a.typed,
+            title: a.title,
+            public: a.issue == not_core::IssueAsk::Public,
+            note: a.issue.note().to_owned(),
+            no_issue: match a.issue {
+                not_core::IssueAsk::No(why) => Some(why.into()),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl From<not_core::NoIssue> for NoIssue {
+    fn from(why: not_core::NoIssue) -> Self {
+        match why {
+            not_core::NoIssue::Title => Self::Title,
+            not_core::NoIssue::Repeats => Self::Repeats,
+            not_core::NoIssue::NoApp => Self::NoApp,
+        }
+    }
+}
+
+impl From<NoIssue> for not_core::NoIssue {
+    fn from(why: NoIssue) -> Self {
+        match why {
+            NoIssue::Title => Self::Title,
+            NoIssue::Repeats => Self::Repeats,
+            NoIssue::NoApp => Self::NoApp,
+        }
+    }
+}
+
+impl From<RepoAsk> for not_core::RepoAsk {
+    fn from(a: RepoAsk) -> Self {
+        Self {
+            repo: a.repo,
+            typed: a.typed,
+            title: a.title,
+            issue: match (a.no_issue, a.public) {
+                (Some(why), _) => not_core::IssueAsk::No(why.into()),
+                (None, true) => not_core::IssueAsk::Public,
+                (None, false) => not_core::IssueAsk::Private,
+            },
+        }
+    }
+}
+
 impl From<not_core::Task> for TaskItem {
     fn from(t: not_core::Task) -> Self {
         Self {
@@ -2613,6 +2732,13 @@ impl From<not_core::Task> for TaskItem {
             }),
             tags: t.tags,
             repo: t.repo,
+            issue: t.issue.map(|i| IssueNote {
+                label: i.label().to_owned(),
+                why: match i {
+                    not_core::IssueWait::Waiting => None,
+                    not_core::IssueWait::Refused(why) => Some(why),
+                },
+            }),
         }
     }
 }

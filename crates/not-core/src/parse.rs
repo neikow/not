@@ -18,6 +18,8 @@ pub struct ParsedTask {
     pub priority: u8,
     /// Normalised (see [`normalize_tag`]), in the order typed, without repeats.
     pub tags: Vec<String>,
+    /// `owner/name` of the GitHub repository typed, as it is known.
+    pub repo: Option<String>,
     pub tokens: Vec<Token>,
 }
 
@@ -31,6 +33,8 @@ pub enum TokenKind {
     Someday,
     Priority,
     Tag,
+    /// `@owner/repo`.
+    Repo,
 }
 
 /// A recognised piece of the input. Offsets are UTF-16 code units, like the apps' text APIs.
@@ -67,6 +71,17 @@ pub fn parse_task(input: &str, today: Date, dismissed: &[String]) -> ParsedTask 
 
 /// [`parse_task`] knowing the time of day (minutes after midnight), which "in 2 hours" needs.
 pub fn parse_task_at(input: &str, today: Date, minute: Option<u32>, dismissed: &[String]) -> ParsedTask {
+    parse_task_in(input, today, minute, dismissed, &[])
+}
+
+/// [`parse_task_at`] knowing the GitHub repositories: `@owner/repo` counts only for one of `repos`.
+pub(crate) fn parse_task_in(
+    input: &str,
+    today: Date,
+    minute: Option<u32>,
+    dismissed: &[String],
+    repos: &[String],
+) -> ParsedTask {
     let words = split_words(input);
     let mut found: Vec<(usize, usize, TokenKind)> = Vec::new(); // word ranges
     let mut date = None;
@@ -76,6 +91,7 @@ pub fn parse_task_at(input: &str, today: Date, minute: Option<u32>, dismissed: &
     let mut someday = false;
     let mut priority = 0;
     let mut tags: Vec<String> = Vec::new();
+    let mut repo = None;
     // The day a time like "in 2 hours" or "tonight" falls on, when no date says otherwise.
     let mut moment_date: Option<Date> = None;
 
@@ -91,6 +107,11 @@ pub fn parse_task_at(input: &str, today: Date, minute: Option<u32>, dismissed: &
             }
             if let Some(t) = tag_word(&words[i].raw) {
                 return Some((1, TokenKind::Tag)).inspect(|_| tag = Some(t));
+            }
+            if !has(TokenKind::Repo)
+                && let Some(name) = repo_word(&words[i].raw, repos)
+            {
+                return Some((1, TokenKind::Repo)).inspect(|_| repo = Some(name));
             }
             if !has(TokenKind::Repeat)
                 && let Some((n, r)) = repeat_at(&words, i)
@@ -151,6 +172,7 @@ pub fn parse_task_at(input: &str, today: Date, minute: Option<u32>, dismissed: &
                 match kind {
                     TokenKind::Priority => priority = 0,
                     TokenKind::Tag => {}
+                    TokenKind::Repo => repo = None,
                     TokenKind::Repeat => repeat = None,
                     TokenKind::Date => date = None,
                     TokenKind::Deadline => deadline = None,
@@ -210,6 +232,7 @@ pub fn parse_task_at(input: &str, today: Date, minute: Option<u32>, dismissed: &
         },
         priority,
         tags,
+        repo,
         tokens,
     }
 }
@@ -308,6 +331,13 @@ fn tag_word(raw: &str) -> Option<String> {
     let rest = raw.strip_prefix('#')?;
     let tag = normalize_tag(rest.trim_end_matches([',', '.', ';', ':', '!', '?', ')']));
     (!tag.is_empty() && !tag.bytes().all(|b| b.is_ascii_digit())).then_some(tag)
+}
+
+/// `@owner/repo` → its name in `repos`. Times never have a slash (`@18:30`).
+fn repo_word(raw: &str, repos: &[String]) -> Option<String> {
+    let typed = raw.strip_prefix('@')?;
+    let known = |name: &str| repos.iter().find(|r| r.eq_ignore_ascii_case(name)).cloned();
+    known(typed).or_else(|| known(typed.trim_end_matches([',', '.', ';', ':', '!', '?', ')'])))
 }
 
 fn someday_at(words: &[Word], i: usize) -> Option<usize> {

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::Result;
 
 /// Bump when the read-model tables change; a mismatch triggers a full rebuild from the docs.
-pub const READ_MODEL_VERSION: i64 = 17;
+pub const READ_MODEL_VERSION: i64 = 18;
 
 /// Local update rows per doc before they are folded into a snapshot on open.
 const COMPACT_AFTER: i64 = 200;
@@ -80,7 +80,10 @@ pub fn ensure_read_model(db: &Connection) -> Result<bool> {
             link_repo    TEXT,
             link_url     TEXT,
             -- GitHub's id of its repository: the issue's, else its own.
-            repo         INTEGER
+            repo         INTEGER,
+            -- The issue asked for in quick add: still to be opened, or why it wasn't.
+            issue_waiting INTEGER NOT NULL DEFAULT 0,
+            issue_refused TEXT
         );
         CREATE TABLE repo (
             id   INTEGER PRIMARY KEY,

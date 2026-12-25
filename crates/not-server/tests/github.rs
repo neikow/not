@@ -371,8 +371,10 @@ async fn one_repo(
     Path((owner, name)): Path<(String, String)>,
 ) -> Answer {
     let name = format!("{owner}/{name}");
-    let id = hub.lock().unwrap().readable(&headers, &name)?;
-    Ok(Json(json!({ "id": id, "full_name": name, "private": false })))
+    let mut hub = hub.lock().unwrap();
+    let id = hub.readable(&headers, &name)?;
+    let private = hub.all_repos().find(|r| r.0 == id).unwrap().2;
+    Ok(Json(json!({ "id": id, "full_name": name, "private": private })))
 }
 
 async fn one_pull(
@@ -1312,6 +1314,236 @@ async fn a_lost_answer_never_opens_a_second_issue() {
         "{error}"
     );
     assert_eq!(phone.task("refused").await.link, None);
+}
+
+/// Adds `input` in quick add, as shown and confirmed.
+fn quick_add(phone: &Phone, input: &str) -> String {
+    let day = Date::parse("2026-11-08").unwrap();
+    let shown = phone.store.quick_add_repo("inbox", input, day, &[]).unwrap();
+    phone
+        .store
+        .quick_add_confirmed("inbox", input, day, None, &[], shown.as_ref())
+        .unwrap()
+}
+
+/// A connected server and a phone that knows its repositories: public `octocat/one`, private `octocat/two`.
+async fn ready_to_quick_add() -> (AppState, Shared, Phone, String) {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().repos[0][1].2 = true;
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    phone.tasks().await;
+    (state, hub, phone, cookie)
+}
+
+fn refusal(task: &Task) -> &str {
+    match &task.issue {
+        Some(not_core::IssueWait::Refused(why)) => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn quick_add_opens_an_issue_once_the_server_hears_of_it() {
+    let (state, hub, phone, _) = ready_to_quick_add().await;
+    let before = hub.lock().unwrap().checks;
+    tokio::spawn(state.clone().follow_github());
+    checks_reach(&hub, before + 1).await;
+
+    quick_add(&phone, "Crash tomorrow @octocat/one");
+    quick_add(&phone, "Leak @octocat/two");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while phone.tasks().await.iter().any(|t| t.link.is_none()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("opened");
+    assert_eq!(hub.lock().unwrap().checks, before + 1, "without a check");
+    let issues: Vec<_> = {
+        let hub = hub.lock().unwrap();
+        hub.issues
+            .iter()
+            .map(|i| (i.repo, i.title.clone(), i.body.clone()))
+            .collect()
+    };
+    let mut titles = issues.clone();
+    titles.sort();
+    assert_eq!(
+        titles,
+        [
+            (1, "Crash".into(), Some(String::new())),
+            (2, "Leak".into(), Some(String::new()))
+        ]
+    );
+    assert_eq!(phone.task("Crash").await.issue, None);
+    state.check_github().await;
+    assert_eq!(
+        (phone.tasks().await.len(), opened(&hub)),
+        (2, 2),
+        "not brought in again"
+    );
+}
+
+#[tokio::test]
+async fn quick_add_never_publishes_what_was_confirmed_as_private() {
+    let (state, hub, phone, _) = ready_to_quick_add().await;
+    quick_add(&phone, "Leak @octocat/two");
+    phone.tasks().await;
+    // The server last heard it was private.
+    hub.lock().unwrap().repos[0][1].2 = false;
+    let store = phone.task("Leak").await;
+    assert_eq!(store.issue, Some(not_core::IssueWait::Waiting));
+    state.check_github().await;
+    let task = phone.task("Leak").await;
+    assert!(
+        refusal(&task).contains("octocat/two has become public"),
+        "{task:?}"
+    );
+    assert_eq!((task.link, opened(&hub)), (None, 0));
+
+    // Still wanted: asked for on its own, now that it's known to be public.
+    let request = not_core::CreateIssue {
+        task_id: task.id,
+        repo_id: 2,
+        title: "Leak".into(),
+        body: String::new(),
+    };
+    phone.client.create_issue(&phone.store, &request).await.unwrap();
+    let task = phone.task("Leak").await;
+    assert!(task.link.is_some() && task.issue.is_none());
+}
+
+#[tokio::test]
+async fn quick_add_waits_or_says_why_when_github_doesnt_open_it() {
+    let (state, hub, phone, cookie) = ready_to_quick_add().await;
+    let answers = |answer| hub.lock().unwrap().opening = answer;
+
+    // Opened, but the answer was lost: found by the next check.
+    answers(Some((StatusCode::BAD_GATEWAY, true)));
+    quick_add(&phone, "Lost @octocat/one");
+    phone.tasks().await;
+    state.check_github().await;
+    assert_eq!(phone.task("Lost").await.issue, Some(not_core::IssueWait::Waiting));
+    answers(None);
+    state.check_github().await;
+    assert!(phone.task("Lost").await.link.is_some());
+    assert_eq!((opened(&hub), phone.tasks().await.len()), (1, 1));
+
+    // GitHub is down: later.
+    answers(Some((StatusCode::SERVICE_UNAVAILABLE, false)));
+    quick_add(&phone, "Later @octocat/one");
+    phone.tasks().await;
+    state.check_github().await;
+    assert_eq!(
+        phone.task("Later").await.issue,
+        Some(not_core::IssueWait::Waiting)
+    );
+    answers(None);
+    state.check_github().await;
+    assert!(phone.task("Later").await.link.is_some());
+
+    // Never.
+    answers(Some((StatusCode::GONE, false)));
+    let id = quick_add(&phone, "Never <b> @octocat/one");
+    phone.tasks().await;
+    state.check_github().await;
+    let task = phone.task("Never <b>").await;
+    assert!(refusal(&task).contains("Issues are turned off in octocat/one"));
+    let (_, _, html) = get(&state, &format!("/t/{id}"), &cookie).await;
+    assert!(html.contains("Issues are turned off in octocat/one"), "{html}");
+    let (_, _, html) = get(&state, "/l/inbox", &cookie).await;
+    assert!(html.contains("No issue opened"), "{html}");
+
+    // Undone before the server heard of it.
+    answers(None);
+    quick_add(&phone, "Undone @octocat/one");
+    phone.store.undo().unwrap();
+    phone.tasks().await;
+    let before = opened(&hub);
+    state.check_github().await;
+    assert_eq!(opened(&hub), before);
+}
+
+#[tokio::test]
+async fn the_web_publishes_on_the_second_press() {
+    let (state, hub, phone, cookie) = ready_to_quick_add().await;
+    let add = async |form: &str| post(&state, "/l/inbox/add", form, &cookie).await.1;
+
+    // Private: at once.
+    assert_eq!(add("text=Leak+%40octocat%2Ftwo").await, "/l/inbox");
+    assert_eq!(phone.task("Leak").await.issue, Some(not_core::IssueWait::Waiting));
+
+    // Public: said first, with nothing added.
+    let to = add("text=%3Cb%3ECrash+tomorrow+%40octocat%2Fone").await;
+    assert_eq!(
+        to,
+        "/l/inbox?ask=%3Cb%3ECrash%20tomorrow%20%40octocat%2Fone".replace("%40", "@")
+    );
+    assert_eq!(phone.tasks().await.len(), 1);
+    let (_, _, html) = get(&state, &to, &cookie).await;
+    assert!(html.contains("Public: anyone can read this") && html.contains(">Publish</button>"));
+    assert!(
+        html.contains(r#"value="&lt;b&gt;Crash tomorrow @octocat/one""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"name="confirm" value="octocat/one &lt;b&gt;Crash""#),
+        "{html}"
+    );
+
+    // Another title than the one shown is asked again.
+    let confirm = "&confirm=octocat%2Fone+%3Cb%3ECrash";
+    let to = add(&format!("text=Other+%40octocat%2Fone{confirm}")).await;
+    assert!(to.starts_with("/l/inbox?ask=Other"), "{to}");
+    let to = add(&format!("text=%3Cb%3ECrash+tomorrow+%40octocat%2Fone{confirm}")).await;
+    assert_eq!(to, "/l/inbox");
+    assert!(phone.task("<b>Crash").await.issue.is_some());
+
+    // Repeating: added without one, which it says.
+    let to = add("text=Backup+daily+%40octocat%2Fone").await;
+    let (_, _, html) = get(&state, &to, &cookie).await;
+    assert!(html.contains("No issue: the task repeats"), "{html}");
+    assert_eq!(phone.task("Backup").await.issue, None);
+
+    state.check_github().await;
+    assert_eq!(opened(&hub), 2);
+}
+
+#[tokio::test]
+async fn a_repository_list_on_the_web_opens_issues_unless_it_is_unticked() {
+    let (state, _, phone, cookie) = ready_to_quick_add().await;
+    let list = phone.store.create_view("One", "@octocat/one").unwrap();
+    phone.tasks().await;
+    let page = format!("/l/{}", list.replace(':', "%3A"));
+    let (_, _, html) = get(&state, &page, &cookie).await;
+    assert!(html.contains(r#"<span>@octocat/one</span>"#), "{html}");
+    let add = async |form: &str| post(&state, &format!("{page}/add"), form, &cookie).await.1;
+
+    let to = add("text=Crash&listed=octocat%2Fone&in_repo=on").await;
+    assert!(to.ends_with("?ask=Crash"), "{to}");
+    assert_eq!(add("text=Mine&listed=octocat%2Fone").await, page);
+    let mine = phone.task("Mine").await;
+    assert_eq!((mine.repo, mine.issue), (None, None));
+
+    // A subtask the same way.
+    let id = phone
+        .store
+        .add_task("inbox", "Parent", Date::parse("2026-11-08").unwrap())
+        .unwrap();
+    phone.tasks().await;
+    let form = "text=Sub+%40octocat%2Fone&back=%2Fl%2Finbox";
+    let (_, to, _) = post(&state, &format!("/t/{id}/add"), form, &cookie).await;
+    let (_, _, html) = get(&state, &to, &cookie).await;
+    assert!(html.contains(">Publish</button>"), "{to}");
+    let form = format!("{form}&confirm=octocat%2Fone+Sub");
+    post(&state, &format!("/t/{id}/add"), &form, &cookie).await;
+    let sub = phone.task("Sub").await;
+    assert_eq!(
+        (sub.parent_id, sub.issue),
+        (Some(id), Some(not_core::IssueWait::Waiting))
+    );
 }
 
 #[tokio::test]

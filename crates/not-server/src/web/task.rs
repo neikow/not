@@ -1,7 +1,8 @@
 //! A task's own page: everything about it in one form, its subtasks, and Delete (with Undo).
 
+use super::add::{AddForm, Asked};
 use super::*;
-use not_core::{Freq, Repeat, Schedule, Store};
+use not_core::{Freq, IssueWait, Repeat, Schedule, Store};
 use serde::Serialize;
 
 pub fn routes() -> Router<AppState> {
@@ -100,6 +101,7 @@ async fn task_page(
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     Query(query): Query<PageQuery>,
+    Query(asked): Query<Asked>,
 ) -> Response {
     let store = match owner_store(&state, &headers) {
         Ok(store) => store,
@@ -109,7 +111,7 @@ async fn task_page(
         return not_found();
     };
     let shown = Fields::of(&task);
-    let mut undo = String::new();
+    let mut undo = asked.notice();
     if let Some(deleted) = &query.deleted {
         undo = deleted_banner(&store, deleted, &task_href(&id, &query.back));
     }
@@ -123,6 +125,7 @@ async fn task_page(
         &query.back,
         today(&headers),
         github,
+        &asked,
     )
     .into_response()
 }
@@ -165,6 +168,7 @@ fn task_html(
     back: &str,
     today: Date,
     github: bool,
+    asked: &Asked,
 ) -> Html<String> {
     let id = esc(&task.id);
     let back = safe_back(back, "/");
@@ -320,10 +324,18 @@ fn task_html(
     }
     let _ = write!(
         body,
-        r#"<form method="post" action="/t/{id}/add" class="add" data-quick><input type="hidden" name="back" value="{back}"><input name="text" placeholder="New subtask" aria-label="New subtask" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{plus}</button></form></div>
+        r#"{add}</div>
 <form method="post" action="/t/{id}/out" id="out"><input type="hidden" name="back" value="{here}"></form>
-{issue}<form method="post" action="/t/{id}/delete" class="delete"><input type="hidden" name="back" value="{after}"><button class="quiet danger">Delete task</button></form></main>"#,
-        plus = icon("plus"),
+{wait}{issue}<form method="post" action="/t/{id}/delete" class="delete"><input type="hidden" name="back" value="{after}"><button class="quiet danger">Delete task</button></form></main>"#,
+        add = add::form(
+            store,
+            &task.id,
+            &format!("/t/{id}/add"),
+            &format!(r#"<input type="hidden" name="back" value="{}">"#, esc(back)),
+            ("New subtask", "New subtask"),
+            asked,
+            today,
+        ),
         issue = if github && store.can_link(&task.id).is_ok() {
             format!(
                 r#"<p><a class="muted" href="/t/{id}/issue?back={}">Create GitHub issue</a></p>"#,
@@ -332,7 +344,14 @@ fn task_html(
         } else {
             String::new()
         },
-        back = esc(back),
+        wait = match &task.issue {
+            Some(IssueWait::Waiting) => format!(
+                r#"<p class="muted">Issue waiting: the server opens it in {}.</p>"#,
+                esc(task.repo.as_deref().unwrap_or("GitHub"))
+            ),
+            Some(IssueWait::Refused(why)) => format!(r#"<p class="muted">{}</p>"#, esc(why)),
+            None => String::new(),
+        },
         here = esc(&here),
         // This page is gone after that: up to the task it was under, or back to the list.
         after = esc(&parent
@@ -395,6 +414,7 @@ async fn save_task(
             &form.back,
             today,
             github_ready(&state),
+            &Asked::default(),
         );
         (StatusCode::BAD_REQUEST, html).into_response()
     };
@@ -552,25 +572,26 @@ fn edited_tags(now: &[String], was: &[String], typed: &[String]) -> Vec<String> 
     out
 }
 
-#[derive(Deserialize)]
-struct SubtaskForm {
-    text: String,
-    #[serde(default)]
-    back: String,
-}
-
 async fn add_subtask(
     State(state): State<AppState>,
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
-    Form(form): Form<SubtaskForm>,
+    Form(form): Form<AddForm>,
 ) -> Response {
-    change(&state, &headers, &id, &task_href(&id, &form.back), |store| {
-        if form.text.trim().is_empty() {
-            return Ok(());
-        }
-        store.quick_add(&id, &form.text, today(&headers), &[]).map(|_| ())
-    })
+    let store = match owner_store(&state, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    if store.task_by_id(&id).is_err() {
+        return not_found();
+    }
+    let query = match add::quick_add(&store, &id, &form, today(&headers)) {
+        Ok(query) => query,
+        Err(e) => return core_error(e),
+    };
+    state.publish_replica();
+    let back = task_href(&id, safe_back(&form.back, "/"));
+    Redirect::to(&add::with_query(&back, query)).into_response()
 }
 
 /// Out from under its parent, to right after it.

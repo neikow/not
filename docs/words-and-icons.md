@@ -37,6 +37,8 @@ Look here before naming or drawing something, and add what's new.
 | Create GitHub issue | Publishing a task as an issue, which it then follows | Export, Convert, Send |
 | issue, PR | The pill on a task that follows a GitHub issue or pull request, for its tag `#issue` or `#pr` | Pull request, Review |
 | Repository | The GitHub repository a task is in, written `@owner/repo` in filters | Repo, Project |
+| Publish | The second press of Add in quick add, when anyone will be able to read the issue | Post, Send |
+| Issue waiting, No issue opened | A task whose issue the server is still to open, or couldn't | Pending, Failed |
 | Unlink | Making a task that follows GitHub a normal one | Disconnect (that's the whole of GitHub), Detach |
 
 The Mac writes buttons and menus in title case ("Same Again"), as Mac apps do; the others in sentence

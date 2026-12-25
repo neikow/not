@@ -21,7 +21,7 @@ struct TaskMeta: View {
         let pill = task.link.flatMap { $0.tag == hiddenTag ? nil : $0.pill }
         let tags = task.tags.filter { $0 != hiddenTag && (pill == nil || $0 != task.link?.tag) }
         let (total, finished) = subtasks
-        if task.start != nil || task.deadline != nil || task.someday || !tags.isEmpty || total > 0 || pill != nil {
+        if task.start != nil || task.deadline != nil || task.someday || !tags.isEmpty || total > 0 || pill != nil || task.issue != nil {
             HStack(spacing: 4) {
                 if let pill {
                     Text(pill)
@@ -40,6 +40,7 @@ struct TaskMeta: View {
                     Image(systemName: "hourglass").imageScale(.small).foregroundStyle(style)
                     Text(scheduleLabel(due: deadline, time: nil, repeat: nil, today: today) ?? deadline).foregroundStyle(style)
                 }
+                if let issue = task.issue { Text(issue.label).foregroundStyle(.tertiary) }
                 if total > 0 { Text("\(finished)/\(total)").foregroundStyle(.tertiary) }
                 if !tags.isEmpty { Text(tags.map { "#" + $0 }.joined(separator: " ")).foregroundStyle(.tertiary) }
             }

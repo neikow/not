@@ -129,6 +129,12 @@ details[open]>summary::before{transform:rotate(45deg)}
 .add:focus-within{outline:3px solid var(--accent-ink)}
 .add input{flex:1;min-width:0;text-overflow:ellipsis;height:40px;border:0;outline:0;background:none;font:inherit;color:var(--ink)}
 .add button{width:40px;height:40px;min-height:0;padding:0;display:grid;place-items:center;flex:none}
+.add{position:relative}
+.add .chip{flex:0 1 auto;min-width:44px;max-width:45%;margin-right:4px}.add .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.add button.publish{width:auto;padding:0 18px;animation:fade .2s}
+/* Over what's below, so nothing moves. */
+.add .public{position:absolute;z-index:3;right:0;top:calc(100% + 6px);margin:0;padding:8px 16px;border-radius:16px;font-size:.9375rem;font-weight:500;background:var(--toast);color:var(--on-toast);box-shadow:3px 4px 12px var(--shadow);animation:fade .2s}
+@keyframes fade{from{opacity:0}}
 ::placeholder{color:var(--muted);opacity:1}
 
 .empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:32px 16px;color:var(--muted)}

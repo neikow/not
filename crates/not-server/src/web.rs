@@ -34,6 +34,7 @@ use tokio::sync::broadcast;
 
 use crate::AppState;
 
+mod add;
 mod calendar;
 mod github;
 mod habit;
@@ -171,6 +172,7 @@ async fn list_page(
     headers: HeaderMap,
     UrlPath(list): UrlPath<String>,
     Query(after): Query<AfterDelete>,
+    Query(asked): Query<add::Asked>,
 ) -> Response {
     if signed_in(&state, &headers).is_none() {
         return Redirect::to("/login").into_response();
@@ -195,7 +197,7 @@ async fn list_page(
     let here = format!("/l/{}", urlencode(&list));
     let undo = after
         .deleted
-        .map_or_else(String::new, |id| deleted_banner(&store, &id, &here));
+        .map_or_else(|| asked.notice(), |id| deleted_banner(&store, &id, &here));
     // A smart list can be edited, a tag made into one; the built-in lists stay as they are.
     let action = if views.iter().any(|v| v.id == list && !v.built_in) {
         format!(r#"<a class="chip" href="{here}/edit" aria-keyshortcuts="e">Edit</a>"#)
@@ -221,12 +223,15 @@ async fn list_page(
         UPCOMING => "New task with a day",
         _ => "New task",
     };
-    let _ = write!(
-        body,
-        r#"<form method="post" action="/l/{}/add" class="add" data-quick><input name="text" placeholder="{placeholder}, like “{example}”" aria-label="{placeholder}" aria-keyshortcuts="n" autocomplete="off" required><button aria-label="Add">{}</button></form>"#,
-        urlencode(&list),
-        icon("plus"),
-    );
+    body.push_str(&add::form(
+        &store,
+        &list,
+        &format!("{here}/add"),
+        "",
+        (placeholder, &format!("{placeholder}, like “{example}”")),
+        &asked,
+        today,
+    ));
     let said = views.iter().find(|v| v.id == list).map_or(&*list, said_by);
     let rows_of = |rows: &[OutlineRow]| {
         task_rows(
@@ -479,7 +484,7 @@ async fn add_task(
     State(state): State<AppState>,
     headers: HeaderMap,
     UrlPath(list): UrlPath<String>,
-    Form(form): Form<AddForm>,
+    Form(form): Form<add::AddForm>,
 ) -> Response {
     if signed_in(&state, &headers).is_none() {
         return Redirect::to("/login").into_response();
@@ -490,17 +495,19 @@ async fn add_task(
     let today = today(&headers);
     // Several lines (pasted) make a task each.
     let added = if form.text.contains('\n') {
-        store.quick_add_lines(&list, &form.text, today, None).map(|_| ())
-    } else if form.text.trim().is_empty() {
-        Ok(())
+        store
+            .quick_add_lines(&list, &form.text, today, None)
+            .map(|_| None)
     } else {
-        store.quick_add(&list, &form.text, today, &[]).map(|_| ())
+        add::quick_add(&store, &list, &form, today)
     };
-    if let Err(e) = added {
-        return core_error(e);
-    }
+    let query = match added {
+        Ok(query) => query,
+        Err(e) => return core_error(e),
+    };
     state.publish_replica();
-    Redirect::to(&format!("/l/{}", urlencode(&list))).into_response()
+    let list = format!("/l/{}", urlencode(&list));
+    Redirect::to(&add::with_query(&list, query)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -736,7 +743,7 @@ async fn shared_add(
     // Guests' text is a title: no `#tag` taking it out of the shared view. Dates still parse.
     let text = form.text.replace('#', "");
     if !text.trim().is_empty()
-        && let Err(e) = store.quick_add(&share.list_id, &text, today(&headers), &[])
+        && let Err(e) = store.quick_add_as_guest(&share.list_id, &text, today(&headers))
     {
         return core_error(e);
     }
@@ -853,6 +860,11 @@ fn task_rows(
             .and_then(|r| not_core::Repeat::parse_rrule(r).ok())
         {
             meta.push(("", format!("↻ {}", repeat.label())));
+        }
+        if access == Access::Owner
+            && let Some(issue) = &t.issue
+        {
+            meta.push(("", issue.label().to_owned()));
         }
         if row.subtasks > 0 {
             meta.push(("", format!("{}/{}", row.subtasks_done, row.subtasks)));
