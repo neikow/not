@@ -60,9 +60,9 @@ class LinkedTaskTest {
         store.restoreBackup(file.path)
     }
 
-    private fun showApp(): TasksViewModel {
+    private fun showApp(list: String = "#github"): TasksViewModel {
         FirstRun.done(app)
-        val tasks = TasksViewModel(app).also { it.select("#github") }
+        val tasks = TasksViewModel(app).also { it.select(list) }
         compose.setContent {
             NotTheme { NotAppUi(tasks, HabitsViewModel(app), NotesViewModel(app), WorkoutsViewModel(app), MutableStateFlow(Tab.Tasks), onTabShown = {}) }
         }
@@ -128,7 +128,8 @@ class LinkedTaskTest {
 
     @Test
     fun aClosedOneIsCheckedAndSaysWhere() {
-        showApp()
+        // The backup's was closed on a fixed day, and only a list that names "done" shows it after 24 hours.
+        showApp(store.createView("Closed", "#github done"))
         waitFor("Completed")
         compose.onAllNodesWithText("Completed").onFirst().performClick()
         waitFor("Old bug")
