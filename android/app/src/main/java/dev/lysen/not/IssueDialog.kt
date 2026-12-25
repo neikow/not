@@ -63,7 +63,7 @@ fun IssueDialog(taskId: String, viewModel: TasksViewModel, onDismiss: () -> Unit
         val status = github
         when {
             status == null -> if (problem == null) Spinner(Modifier.padding(vertical = 12.dp))
-            status.account == null -> Text("GitHub isn't connected. Connect it on your server's web page, under GitHub.", color = muted)
+            status.account == null -> Text("GitHub isn't connected. Connect it in Settings → GitHub.", color = muted)
             status.repos.isEmpty() -> Text("The app isn't installed on any repository yet. Install it on GitHub first.", color = muted)
             else -> {
                 Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
