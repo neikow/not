@@ -48,10 +48,11 @@ class QuickAddActivity : ComponentActivity() {
         setContent {
             NotTheme {
                 QuickAddDialog(
+                    target = view?.id ?: INBOX_ID,
                     listTitle = view?.title ?: "Inbox",
                     onAdd = { draft ->
                         try {
-                            store.quickAdd(view?.id ?: INBOX_ID, draft.text, today(), nowMinute(), draft.dismissed)
+                            store.quickAdd(view?.id ?: INBOX_ID, draft.text, today(), nowMinute(), draft.dismissed, draft.repo)
                             draft.clear()
                             SyncWorker.pushSoon(this)
                         } catch (e: NotException) {
@@ -72,10 +73,10 @@ class QuickAddActivity : ComponentActivity() {
 }
 
 @Composable
-private fun QuickAddDialog(listTitle: String, onAdd: (TaskDraft) -> Unit, onDismiss: () -> Unit) {
-    val draft = rememberNewTaskDraft()
+private fun QuickAddDialog(target: String, listTitle: String, onAdd: (TaskDraft) -> Unit, onDismiss: () -> Unit) {
+    val draft = rememberNewTaskDraft(target)
     val focus = remember { FocusRequester() }
-    val submit = { if (!draft.isBlank) onAdd(draft) }
+    val submit = { if (!draft.isBlank && draft.confirm()) onAdd(draft) }
     CardDialog(
         title = "Add to $listTitle",
         onDismiss = onDismiss,
@@ -85,7 +86,7 @@ private fun QuickAddDialog(listTitle: String, onAdd: (TaskDraft) -> Unit, onDism
                 draft.clear()
                 onDismiss()
             }, kind = ButtonKind.Quiet)
-            Button("Add", submit, enabled = !draft.isBlank)
+            Button(if (draft.publishing) "Publish" else "Add", submit, enabled = !draft.isBlank)
         },
     ) {
         // The dialog's own window: opened from the Quick Settings shade, it only gets focus once

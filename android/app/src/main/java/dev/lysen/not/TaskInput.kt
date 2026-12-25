@@ -67,6 +67,24 @@ import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.NotColors
 import dev.lysen.not.ui.Text
 import dev.lysen.not.ui.pressable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import android.os.SystemClock
+import dev.lysen.not.core.NoIssue
+import dev.lysen.not.core.RepoAsk
+import dev.lysen.not.core.RepoCompletion
 import java.time.LocalDate
 
 /** Today as the core reads dates, asked fresh so a screen left open overnight moves on. */
@@ -104,9 +122,18 @@ fun priorityName(priority: UByte): String = when (priority.toInt()) {
 /**
  * Quick-add input as the user types it: the text, the core's reading of it, and the recognised
  * words the user tapped away to keep as plain text. With a [memory] it opens on what was left there.
+ *
+ * In a GitHub repository, typed or the list's, adding it opens an issue too. A public one takes two
+ * presses: the first only says that anyone can read it (ADR 0048).
  */
 @Stable
-class TaskDraft(private val store: NotStore, private val onPasteLines: ((String) -> Unit)?, private val memory: ScreenMemory? = null) {
+class TaskDraft(
+    private val store: NotStore,
+    private val onPasteLines: ((String) -> Unit)?,
+    private val memory: ScreenMemory? = null,
+    /** The list it's added to; none for other text than a new task's. */
+    private val target: (() -> String)? = null,
+) {
     private val left = memory?.draft?.split('\n').orEmpty()
     val input = TextFieldState(left.firstOrNull().orEmpty())
 
@@ -136,6 +163,53 @@ class TaskDraft(private val store: NotStore, private val onPasteLines: ((String)
         }
     }
 
+    /** Counts the times the repositories may have changed since [repo] was read. */
+    private var readings by mutableIntStateOf(0)
+
+    /** The repository it would be in, and whether that opens an issue. */
+    val repo: RepoAsk? by derivedStateOf {
+        readings
+        val list = target?.invoke() ?: return@derivedStateOf null
+        try {
+            store.quickAddRepo(list, text, today(), dismissed)
+        } catch (_: NotException) {
+            null
+        }
+    }
+
+    /** The repositories that finish an `@` at the end. */
+    val completions: List<RepoCompletion> by derivedStateOf { if (target == null) emptyList() else store.completeRepo(text) }
+
+    private var asked by mutableStateOf<RepoAsk?>(null)
+    private var askedAt = 0L
+
+    /** The next press publishes it. */
+    val publishing: Boolean get() = asked != null && asked == repo
+
+    /** Whether this press adds it; the first one in a public repository only shows that it's public. */
+    fun confirm(): Boolean {
+        readings++
+        val now = SystemClock.uptimeMillis()
+        if (repo?.public != true) return true
+        // The second half of a double tap isn't an answer.
+        if (publishing) return now - askedAt >= 400
+        asked = repo
+        askedAt = now
+        return false
+    }
+
+    /** Something else would be published since: it's asked again. */
+    internal fun reconsider() {
+        if (!publishing) asked = null
+    }
+
+    fun complete(repo: RepoCompletion) = input.setTextAndPlaceCursorAtEnd(repo.query + " ")
+
+    /** Not in the list's repository. */
+    fun leaveRepo(repo: String) {
+        dismissed = dismissed + "@$repo"
+    }
+
     val isBlank: Boolean get() = input.text.isBlank()
     val text: String get() = input.text.toString()
 
@@ -163,9 +237,11 @@ fun rememberTaskDraft(onPasteLines: ((String) -> Unit)? = null): TaskDraft {
 
 /** The draft of a new task: closing what it's typed in, or the app, keeps it until it's added. */
 @Composable
-fun rememberNewTaskDraft(onPasteLines: ((String) -> Unit)? = null): TaskDraft {
+fun rememberNewTaskDraft(target: String, onPasteLines: ((String) -> Unit)? = null): TaskDraft {
     val app = LocalContext.current.applicationContext as NotApp
-    val draft = remember { TaskDraft(app.store, onPasteLines, app.screenMemory) }
+    val list by rememberUpdatedState(target)
+    val draft = remember { TaskDraft(app.store, onPasteLines, app.screenMemory) { list } }
+    LaunchedEffect(draft) { snapshotFlow { draft.repo }.collect { draft.reconsider() } }
     LaunchedEffect(draft) { snapshotFlow { draft.text to draft.dismissed }.collect { draft.remember() } }
     DisposableEffect(draft) { onDispose { draft.remember() } }
     return draft
@@ -221,16 +297,49 @@ fun TaskDraftField(
     )
 }
 
-/** What the draft will set, one chip per recognised word; ✕ keeps that word as text instead. */
+/**
+ * What the draft will set, one chip per recognised word; ✕ keeps that word as text instead. Before an issue
+ * is published, that anyone can read it, in the same place.
+ */
 @Composable
 fun TokenChips(draft: TaskDraft, modifier: Modifier = Modifier) {
-    val parsed = draft.parsed ?: return
-    if (parsed.tokens.isEmpty()) return
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (token in parsed.tokens) {
-            val (icon, label) = tokenLabel(token, parsed)
+    val parsed = draft.parsed
+    val repo = draft.repo
+    val fromList = repo?.takeIf { !it.typed }
+    if (parsed?.tokens.isNullOrEmpty() && fromList == null && draft.completions.isEmpty()) return
+    AnimatedContent(
+        draft.publishing,
+        modifier,
+        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+        label = "publishing",
+    ) { publishing ->
+        if (publishing) {
+            Box(Modifier.heightIn(min = 32.dp).semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.CenterStart) {
+                Text(repo?.note.orEmpty(), style = Not.type.caption.merge(fontWeight = FontWeight.Medium), color = Not.colors.amber, maxLines = 1)
+            }
+        } else {
+            Chips(draft, parsed, repo, fromList?.repo)
+        }
+    }
+}
+
+@Composable
+private fun Chips(draft: TaskDraft, parsed: ParsedTask?, repo: RepoAsk?, fromList: String?) {
+    Row(
+        Modifier.heightIn(min = 32.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (found in draft.completions) Chip(R.drawable.ic_github, found.name, quiet = true, onClick = { draft.complete(found) })
+        if (fromList != null) Chip(R.drawable.ic_github, fromList, onRemove = { draft.leaveRepo(fromList) }, removeLabel = "Take out of $fromList")
+        for (token in parsed?.tokens.orEmpty()) {
+            val (icon, label) = tokenLabel(token, parsed!!)
             val tint = if (token.kind == TokenKind.PRIORITY) Not.colors.priority(parsed.priority) else null
             Chip(icon, label, tint = tint, onRemove = { draft.dismiss(token) })
+        }
+        // Without a title there's nothing to say yet.
+        if (repo?.noIssue != null && repo.noIssue != NoIssue.TITLE) {
+            Text(repo.note, style = Not.type.caption, color = Not.colors.inkMuted, maxLines = 1)
         }
     }
 }
@@ -242,6 +351,7 @@ private fun tokenLabel(token: ParsedToken, parsed: ParsedTask): Pair<Int, String
     TokenKind.REPEAT -> R.drawable.ic_repeat to (parsed.repeat?.let(::repeatLabel) ?: token.text)
     TokenKind.SOMEDAY -> R.drawable.ic_someday to "Someday"
     TokenKind.PRIORITY -> R.drawable.ic_flag to "${priorityName(parsed.priority)} priority"
+    TokenKind.REPO -> R.drawable.ic_github to (parsed.repo ?: token.text)
     TokenKind.TAG -> R.drawable.ic_tag to token.text.trimStart('#').lowercase()
 }
 
@@ -276,8 +386,8 @@ fun Chip(icon: Int, label: String, modifier: Modifier = Modifier, tint: Color? =
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    val draft = rememberNewTaskDraft(onPasteLines = onPaste)
+fun TaskComposer(target: String, placeholder: String, onAdd: (TaskDraft) -> Boolean, onPaste: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val draft = rememberNewTaskDraft(target, onPasteLines = onPaste)
     val colors = Not.colors
     val focus = remember { FocusRequester() }
     val imeVisible = WindowInsets.isImeVisible
@@ -289,8 +399,7 @@ fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (Stri
     BackHandler(onBack = onClose)
     fun submit() {
         if (draft.isBlank) return
-        onAdd(draft)
-        draft.clear()
+        if (draft.confirm() && onAdd(draft)) draft.clear()
     }
     Column(
         modifier
@@ -312,11 +421,19 @@ fun TaskComposer(placeholder: String, onAdd: (TaskDraft) -> Unit, onPaste: (Stri
                 val ready = !draft.isBlank
                 Box(
                     Modifier
-                        .size(36.dp)
                         .pressable(::submit, enabled = ready)
-                        .clay(if (ready) colors.clay.accent else colors.clay.well, CircleShape, 2.dp),
+                        .clay(if (ready) colors.clay.accent else colors.clay.well, CircleShape, 2.dp)
+                        .animateContentSize()
+                        .height(36.dp)
+                        .widthIn(min = 36.dp),
                     contentAlignment = Alignment.Center,
-                ) { Icon(R.drawable.ic_arrow_up, "Add", tint = if (ready) colors.onAccent else colors.inkFaint, size = 20.dp) }
+                ) {
+                    if (draft.publishing) {
+                        Text("Publish", Modifier.padding(horizontal = 14.dp), style = Not.type.label, color = colors.onAccent, maxLines = 1)
+                    } else {
+                        Icon(R.drawable.ic_arrow_up, "Add", tint = if (ready) colors.onAccent else colors.inkFaint, size = 20.dp)
+                    }
+                }
             },
         )
         TokenChips(draft, Modifier.padding(start = 40.dp, top = 6.dp, bottom = 2.dp))

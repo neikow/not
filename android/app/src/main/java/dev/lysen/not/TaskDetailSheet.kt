@@ -194,6 +194,10 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                         }
                     }
                 }
+                task.issue?.let { issue ->
+                    val says = issue.why ?: "${issue.label}: the server opens it in ${task.repo}"
+                    Text(says, Modifier.padding(top = 10.dp), style = Not.type.caption, color = colors.inkMuted)
+                }
 
                 // Subtasks sit in a soft card, like a checklist inside the task.
                 Column(
