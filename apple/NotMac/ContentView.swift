@@ -508,6 +508,7 @@ private struct TaskListView: View {
 
     private var addField: some View {
         let parsed = parsed
+        let repo = model.quickAddRepo(draft)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: "plus.circle.fill")
@@ -519,16 +520,19 @@ private struct TaskListView: View {
                     tokens: parsed?.tokens ?? [],
                     focusRequests: focusRequests + model.addFieldFocusRequests
                 ) {
-                    model.quickAdd(draft.text, dismissed: draft.dismissed)
-                    draft.clear()
+                    model.submit(&draft)
                 }
+                if draft.isPublishing(repo) { PublishButton { model.submit(&draft) } }
             }
-            TokenChips(parsed: parsed, model: model) { draft.dismissed.append($0.text) }
+            .frame(minHeight: 22)
+            .animation(.easeOut(duration: 0.16), value: draft.isPublishing(repo))
+            TokenChips(draft: $draft, parsed: parsed, repo: repo, model: model)
                 .padding(.leading, 30)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .onChange(of: draft.text) { _, text in if text.isEmpty { draft.dismissed = [] } }
+        .onChange(of: repo) { _, repo in draft.reconsider(repo) }
     }
 
     private var taskList: some View {
@@ -1017,6 +1021,11 @@ private struct TaskDetail: View {
                         }
                     }
                 }
+                if let issue = task.issue {
+                    Text(issue.why ?? "\(issue.label): the server opens it in \(task.repo ?? "GitHub")")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {
@@ -1188,29 +1197,33 @@ private struct SubtaskRow: View {
 private struct SubtaskComposer: View {
     let model: AppModel
     let parentID: String
-    @State private var draft = ""
+    @State private var draft = TaskDraft()
     @FocusState private var focused: Bool
 
     var body: some View {
+        let repo = model.quickAddRepo(draft, to: parentID)
         HStack(spacing: 8) {
             Image(systemName: "circle.dashed")
                 .foregroundStyle(.tertiary)
-            TextField("New subtask", text: $draft)
+            TextField("New subtask", text: $draft.text)
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .onAppear { focused = true }
                 .onSubmit {
-                    guard !draft.trimmingCharacters(in: .whitespaces).isEmpty else { return close() }
-                    model.quickAdd(draft, to: parentID)
-                    draft = ""
+                    guard !draft.text.trimmingCharacters(in: .whitespaces).isEmpty else { return close() }
+                    model.submit(&draft, to: parentID)
                     focused = true
                 }
                 .onExitCommand(perform: close)
                 .onChange(of: focused) { _, isFocused in
-                    if !isFocused, draft.isEmpty { close() }
+                    if !isFocused, draft.text.isEmpty { close() }
                 }
+            if draft.isPublishing(repo) { PublishButton(note: repo?.note) { model.submit(&draft, to: parentID) } }
         }
+        .frame(minHeight: 22)
         .padding(.vertical, 2)
+        .animation(.easeOut(duration: 0.16), value: draft.isPublishing(repo))
+        .onChange(of: repo) { _, repo in draft.reconsider(repo) }
     }
 
     private func close() {

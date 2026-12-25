@@ -613,16 +613,41 @@ final class AppModel {
     }
 
     /// Adds typed input with its dates and tags parsed out, to `parentID` or the selected view (which
-    /// gives it its tags, Today's date…). Several lines (pasted) make a task each.
-    func quickAdd(_ text: String, dismissed: [String] = [], to parentID: String? = nil) {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    /// gives it its tags, Today's date…), and opens an issue in the `repo` shown with it. Several lines
+    /// (pasted) make a task each. Returns whether it was added.
+    @discardableResult
+    func quickAdd(_ text: String, dismissed: [String] = [], to parentID: String? = nil, repo: RepoAsk? = nil) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         refreshToday()
-        let target = parentID ?? (isSearching ? inboxID : selectedListID ?? inboxID)
+        let target = parentID ?? addTarget
+        var added = false
         if text.trimmingCharacters(in: .whitespacesAndNewlines).contains("\n") {
-            run { _ = try store.quickAddLines(target: target, text: text, today: today, minute: Self.nowMinute) }
-            return
+            run {
+                _ = try store.quickAddLines(target: target, text: text, today: today, minute: Self.nowMinute)
+                added = true
+            }
+            return added
         }
-        run { _ = try store.quickAdd(target: target, input: text, today: today, minute: Self.nowMinute, dismissed: dismissed) }
+        run {
+            _ = try store.quickAdd(target: target, input: text, today: today, minute: Self.nowMinute, dismissed: dismissed, confirmed: repo)
+            added = true
+        }
+        return added
+    }
+
+    /// Where quick add puts tasks.
+    private var addTarget: String { isSearching ? inboxID : selectedListID ?? inboxID }
+
+    /// The GitHub repository a quick-added task would be in, and whether that opens an issue.
+    func quickAddRepo(_ draft: TaskDraft, to parentID: String? = nil) -> RepoAsk? {
+        (try? store.quickAddRepo(target: parentID ?? addTarget, input: draft.text, today: today, dismissed: draft.dismissed)) ?? nil
+    }
+
+    /// Adds the draft and clears it, unless it's to be published first (see ``TaskDraft/confirm(_:)``).
+    func submit(_ draft: inout TaskDraft, to parentID: String? = nil) {
+        let repo = quickAddRepo(draft, to: parentID)
+        guard draft.confirm(repo) else { return }
+        if quickAdd(draft.text, dismissed: draft.dismissed, to: parentID, repo: repo) { draft.clear() }
     }
 
     /// Takes the start date, time, deadline, Someday and repeat out of `text` ("fri 9am by mon every

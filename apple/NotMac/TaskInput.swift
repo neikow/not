@@ -33,10 +33,51 @@ func priorityColor(_ priority: UInt8) -> Color? {
 struct TaskDraft {
     var text = ""
     var dismissed: [String] = []
+    /// The public repository shown, and when. The next press publishes it, unless something changed.
+    fileprivate var asked: RepoAsk?
+    fileprivate var askedAt = Date.distantPast
 
-    mutating func clear() {
-        text = ""
-        dismissed = []
+    mutating func clear() { self = TaskDraft() }
+
+    func isPublishing(_ repo: RepoAsk?) -> Bool { asked != nil && asked == repo }
+
+    /// Whether this press adds it. An issue in a public repository takes two: the first only shows that
+    /// anyone can read it (ADR 0048).
+    mutating func confirm(_ repo: RepoAsk?) -> Bool {
+        guard let repo, repo.public else { return true }
+        // The second half of a double press isn't an answer, nor is a held Return.
+        if asked == repo { return Date.now.timeIntervalSince(askedAt) >= 0.4 }
+        asked = repo
+        askedAt = .now
+        return false
+    }
+
+    /// What would be published changed: it's asked again.
+    mutating func reconsider(_ repo: RepoAsk?) {
+        if asked != nil, asked != repo { asked = nil }
+    }
+}
+
+/// Before an issue is published: that anyone can read it, and the button that does it.
+struct PublishButton: View {
+    var note: String?
+    var action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let note { PublicNote(note: note) }
+            Button("Publish", action: action).buttonStyle(.borderedProminent).controlSize(.small)
+        }
+        .fixedSize()
+        .transition(.opacity)
+    }
+}
+
+struct PublicNote: View {
+    let note: String
+
+    var body: some View {
+        Text(note).font(.callout.weight(.medium)).foregroundStyle(.orange).lineLimit(1)
     }
 }
 
@@ -120,37 +161,80 @@ struct TaskInputField: NSViewRepresentable {
     }
 }
 
-/// One chip per recognised word; ✕ keeps that word in the title instead.
+/// One chip per recognised word; ✕ keeps that word in the title instead. Before an issue is published, that
+/// anyone can read it, in the same place.
 struct TokenChips: View {
+    @Binding var draft: TaskDraft
     let parsed: ParsedTask?
+    let repo: RepoAsk?
     let model: AppModel
-    var onDismiss: (ParsedToken) -> Void
 
     var body: some View {
-        if let parsed, !parsed.tokens.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(parsed.tokens, id: \.start) { token in
-                        let (icon, label) = describe(token, parsed)
-                        let tint = token.kind == .priority ? priorityColor(parsed.priority) ?? .accentColor : .accentColor
-                        HStack(spacing: 4) {
-                            Image(systemName: icon)
-                            Text(label)
-                            Button { onDismiss(token) } label: {
-                                Image(systemName: "xmark").imageScale(.small)
+        let tokens = parsed?.tokens ?? []
+        let fromList = repo.flatMap { $0.typed ? nil : $0.repo }
+        let completions = model.completeRepo(draft.text)
+        if !tokens.isEmpty || fromList != nil || !completions.isEmpty {
+            ZStack(alignment: .leading) {
+                if draft.isPublishing(repo) {
+                    PublicNote(note: repo?.note ?? "").transition(.opacity)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(completions, id: \.name) { found in
+                                Button { draft.text = found.query + " " } label: {
+                                    chip(GitHubMark(), found.name, tint: .secondary) { EmptyView() }
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
-                            .help("Keep “\(token.text)” as text")
+                            if let fromList {
+                                chip(GitHubMark(), fromList, tint: .accentColor) {
+                                    remove("Take out of \(fromList)") { draft.dismissed.append("@" + fromList) }
+                                }
+                            }
+                            if let parsed { ForEach(tokens, id: \.start) { tokenChip($0, parsed) } }
+                            // Without a title there's nothing to say yet.
+                            if let repo, let why = repo.noIssue, why != .title {
+                                Text(repo.note).font(.callout).foregroundStyle(.secondary)
+                            }
                         }
-                        .font(.callout)
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(tint.opacity(0.14), in: .capsule)
                     }
+                    .transition(.opacity)
                 }
             }
+            .frame(minHeight: 24)
+            .animation(.easeOut(duration: 0.16), value: draft.isPublishing(repo))
         }
+    }
+
+    @ViewBuilder
+    private func tokenChip(_ token: ParsedToken, _ parsed: ParsedTask) -> some View {
+        let dismiss = remove("Keep “\(token.text)” as text") { draft.dismissed.append(token.text) }
+        if token.kind == .repo {
+            chip(GitHubMark(), parsed.repo ?? token.text, tint: .accentColor) { dismiss }
+        } else {
+            let (icon, label) = describe(token, parsed)
+            let tint = token.kind == .priority ? priorityColor(parsed.priority) ?? .accentColor : .accentColor
+            chip(Image(systemName: icon), label, tint: tint) { dismiss }
+        }
+    }
+
+    private func remove(_ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: "xmark").imageScale(.small) }
+            .buttonStyle(.plain)
+            .help(help)
+    }
+
+    private func chip(_ icon: some View, _ label: String, tint: Color, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 4) {
+            icon
+            Text(label)
+            trailing()
+        }
+        .font(.callout)
+        .foregroundStyle(tint)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3)
+        .background(tint.opacity(0.14), in: .capsule)
     }
 
     private func describe(_ token: ParsedToken, _ parsed: ParsedTask) -> (String, String) {
@@ -161,6 +245,7 @@ struct TokenChips: View {
         case .repeat: ("repeat", parsed.repeat.flatMap(repeatLabel) ?? token.text)
         case .someday: ("cloud", "Someday")
         case .priority: ("flag.fill", "\(priorityName(parsed.priority)) priority")
+        case .repo: ("number", token.text)
         case .tag: ("number", token.text.trimmingCharacters(in: CharacterSet(charactersIn: "#")).lowercased())
         }
     }
