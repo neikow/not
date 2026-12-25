@@ -40,7 +40,7 @@ struct TaskMeta: View {
     }
 }
 
-/// Makes or edits a smart list by choosing what it shows: tags (any of them), one date, and a few
+/// Makes or edits a smart list by choosing what it shows: tags (any or all of them), one date, and a few
 /// switches. The name follows the choices until one is typed. A filter can also be typed, which is
 /// how one that the choices can't say opens.
 struct ViewEditor: View {
@@ -52,6 +52,9 @@ struct ViewEditor: View {
     /// Create was pressed with nothing to show yet: the line under the name says what's missing.
     @State private var missing = false
     @State private var allTags = false
+    /// Tasks need all the tags. Kept while fewer than two are picked, when the filter can't say it:
+    /// swapping a tag doesn't lose it.
+    @State private var needsAll: Bool
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, draft: ViewDraft) {
@@ -59,7 +62,9 @@ struct ViewEditor: View {
         self.draft = draft
         _title = State(initialValue: draft.title)
         _query = State(initialValue: draft.query)
-        _typing = State(initialValue: picksFromQuery(query: draft.query) == nil)
+        let picks = picksFromQuery(query: draft.query)
+        _typing = State(initialValue: picks == nil)
+        _needsAll = State(initialValue: picks?.allTags ?? false)
     }
 
     private var blank: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -100,7 +105,10 @@ struct ViewEditor: View {
         }
         .padding(20)
         .frame(width: 480)
-        .onChange(of: query) { missing = false }
+        .onChange(of: query) {
+            missing = false
+            if let picks, picks.tags.count > 1 { needsAll = picks.allTags }
+        }
     }
 
     private var status: String {
@@ -118,10 +126,11 @@ struct ViewEditor: View {
         let names = model.tags.map(\.name)
         let first = allTags || names.count <= 13 ? names : Array(names.prefix(12))
         let shown = first + picks.tags.filter { !first.contains($0) }
-        group("Tags", hint: "any of") {
+        group("Tags", hint: "any of", several: picks.tags.count > 1) {
             ForEach(shown, id: \.self) { tag in
                 pick("#" + tag, picks.tags.contains(tag)) { p in
                     if p.tags.contains(tag) { p.tags.removeAll { $0 == tag } } else { p.tags.append(tag) }
+                    p.allTags = needsAll
                     p.untagged = false
                 }
             }
@@ -147,12 +156,31 @@ struct ViewEditor: View {
         }
     }
 
-    private func group(_ label: String, hint: String? = nil, @ViewBuilder _ choices: () -> some View) -> some View {
+    /// With `several` tags, the hint gives way to a choice between any and all of them.
+    private func group(_ label: String, hint: String? = nil, several: Bool? = nil, @ViewBuilder _ choices: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Text(label).foregroundStyle(.secondary)
-                if let hint { Text(hint).foregroundStyle(.tertiary) }
+                if several == true {
+                    Picker("Tasks need", selection: Binding(get: { needsAll }, set: { all in
+                        guard var picks else { return }
+                        needsAll = all
+                        picks.allTags = all
+                        query = picksQuery(picks: picks)
+                    })) {
+                        Text("any of").tag(false)
+                        Text("all of").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                } else if let hint {
+                    Text(hint).foregroundStyle(.tertiary)
+                }
             }
+            // As tall with the choice as without: nothing below moves when it shows.
+            .frame(height: several == nil ? nil : 22)
             .font(.callout.weight(.medium))
             Flow(spacing: 6) { choices() }
         }

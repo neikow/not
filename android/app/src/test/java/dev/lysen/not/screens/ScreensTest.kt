@@ -261,6 +261,17 @@ class ScreensTest {
         // Either tag, not both at once.
         compose.onNodeWithText("2 tasks now").assertIsDisplayed()
         assertEquals("nothing moves", top, chipsTop())
+        // Both at once, also after swapping a tag, and back.
+        compose.onNodeWithText("All of").performClick()
+        compose.onNodeWithText("0 tasks now").assertIsDisplayed()
+        compose.onNodeWithText("#work").performClick()
+        compose.onNodeWithText("1 task now").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("All of").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("#work").performClick()
+        compose.onNodeWithText("0 tasks now").assertIsDisplayed()
+        assertEquals("nothing moves", top, chipsTop())
+        compose.onNodeWithText("Any of").performClick()
+        compose.onNodeWithText("2 tasks now").assertIsDisplayed()
         // On and off again.
         compose.onNodeWithText("Overdue").performScrollTo().performClick()
         compose.onNodeWithText("0 tasks now").assertExists()
@@ -270,6 +281,31 @@ class ScreensTest {
         val made = tasks.state.value.selectedView!!
         assertEquals("#home or #work", made.query)
         assertEquals("named after its choices", "Home or work", made.title)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aSmartListCanNeedAllOfItsTags() {
+        val store = app.store
+        store.setTags(store.addTask(INBOX_ID, "Call the bank", today()), listOf("work", "urgent"))
+        store.setTags(store.addTask(INBOX_ID, "Write report", today()), listOf("work"))
+        val id = store.createView("Mine", "#work #urgent")
+        dev.lysen.not.FirstRun.done(app)
+        val tasks = TasksViewModel(app)
+        var done = false
+        compose.setContent {
+            NotTheme {
+                dev.lysen.not.ViewEditor(dev.lysen.not.ViewDraft(id, "Mine", "#work #urgent"), tasks.state.value, tasks, onDone = { done = true }, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+        // Opens as choices, not as text.
+        compose.onNodeWithText("All of").assertIsDisplayed()
+        compose.onNodeWithText("1 task now").assertIsDisplayed()
+        compose.onNodeWithText("High priority").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.waitUntil(5_000) { done && store.views(today()).first { it.id == id }.query != "#work #urgent" }
+        assertEquals("#work #urgent !1", store.views(today()).first { it.id == id }.query)
     }
 
     @Test

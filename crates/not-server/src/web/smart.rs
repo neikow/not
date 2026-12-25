@@ -73,6 +73,7 @@ impl Sent {
                     }
                 }
                 "when" => picks.when = WHENS.iter().find(|(id, ..)| *id == value).map(|w| w.2),
+                "match" => picks.all_tags = value == "all",
                 "untagged" => picks.untagged = true,
                 "high" => picks.high_priority = true,
                 "deadline" => picks.deadline = true,
@@ -119,6 +120,7 @@ fn same_picks(query: &str, picks: &FilterPicks) -> bool {
         let mut picks = picks.clone();
         picks.tags.sort();
         picks.untagged &= picks.tags.is_empty();
+        picks.all_tags &= picks.tags.len() > 1;
         picks
     };
     FilterPicks::from_query(query).is_some_and(|was| sorted(&was) == sorted(picks))
@@ -284,7 +286,21 @@ fn choices(store: &Store, picks: &FilterPicks) -> String {
         )
     };
     let untagged = checkbox("untagged", "on", "No tag", picks.untagged);
-    row("Any of", &format!("{first}{untagged}{rest}")) + &row("When", &whens) + &row("Only", &only)
+    let matching: String = [
+        ("any", "Any of these tags", false),
+        ("all", "All of these tags", true),
+    ]
+    .map(|(value, label, all)| {
+        format!(
+            r#"<label class="chip"><input type="radio" name="match" value="{value}"{}>{label}</label>"#,
+            if picks.all_tags == all { " checked" } else { "" }
+        )
+    })
+    .concat();
+    row("Tags", &format!("{first}{untagged}{rest}"))
+        + &row("Needs", &matching)
+        + &row("When", &whens)
+        + &row("Only", &only)
 }
 
 #[derive(Deserialize)]

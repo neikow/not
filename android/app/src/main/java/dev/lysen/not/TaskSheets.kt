@@ -41,7 +41,7 @@ import dev.lysen.not.ui.Text
 data class ViewDraft(val id: String? = null, val title: String = "", val query: String = "")
 
 /**
- * Makes or edits a smart list by tapping what it shows: tags (any of them), one date, and a few
+ * Makes or edits a smart list by tapping what it shows: tags (any or all of them), one date, and a few
  * switches. The name follows the choices until one is typed. A filter can also be typed, which is
  * how one that the choices can't say opens.
  */
@@ -123,10 +123,22 @@ private fun PickGroups(picks: FilterPicks, tags: List<String>, onChange: (Filter
     // Those picked when it opened come along, even far down the list or no longer on any task.
     val opened = remember { picks.tags }
     val shown = (if (allTags) tags else tags.take(FIRST_TAGS)).let { it + (opened + picks.tags).distinct().filter { tag -> tag !in it } }
-    PickGroup("Tags", hint = "any of") {
+    // Kept while fewer than two are picked, when the filter can't say it: swapping a tag doesn't lose it.
+    var needsAll by remember { mutableStateOf(picks.allTags) }
+    val several = picks.tags.size > 1
+    PickGroup("Tags", hint = if (several) null else "any of", choice = {
+        if (several) {
+            for ((label, all) in listOf("Any of" to false, "All of" to true)) {
+                Chip(label, picks.allTags == all, {
+                    needsAll = all
+                    onChange(picks.copy(allTags = all))
+                })
+            }
+        }
+    }) {
         shown.forEach { tag ->
             val on = tag in picks.tags
-            Chip("#$tag", on, { onChange(picks.copy(tags = if (on) picks.tags - tag else picks.tags + tag, untagged = false)) })
+            Chip("#$tag", on, { onChange(picks.copy(tags = if (on) picks.tags - tag else picks.tags + tag, allTags = needsAll, untagged = false)) })
         }
         if (!allTags) Chip("All ${tags.size} tags", false, { allTags = true }, quiet = true)
         Chip("No tag", picks.untagged, { onChange(picks.copy(tags = emptyList(), untagged = !picks.untagged)) })
@@ -154,12 +166,18 @@ private val WHENS = listOf(
     "Someday" to FilterWhen.SOMEDAY,
 )
 
+/** [choice] goes beside the label, in a line as tall with it as without: nothing below moves when it shows. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PickGroup(label: String, hint: String? = null, chips: @Composable () -> Unit) {
-    Row(Modifier.padding(start = 4.dp, top = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun PickGroup(label: String, hint: String? = null, choice: (@Composable () -> Unit)? = null, chips: @Composable () -> Unit) {
+    Row(
+        Modifier.padding(start = 4.dp, top = 10.dp, bottom = 8.dp).then(if (choice != null) Modifier.height(40.dp) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, style = Not.type.label, color = Not.colors.inkMuted)
         if (hint != null) Text(hint, style = Not.type.label, color = Not.colors.inkFaint)
+        choice?.invoke()
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
 }

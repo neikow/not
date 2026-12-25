@@ -1292,6 +1292,13 @@ fn a_list_says_what_new_tasks_get() {
     let d = s.view_defaults(&urgent, today()).unwrap();
     assert_eq!(d.tags, ["work"]);
     assert_eq!(d.priority, 3);
+    // One that needs all its tags gives them all: the task shows there.
+    let both = s.create_view("Both", "#work #home").unwrap();
+    let tags = s.view_defaults(&both, today()).unwrap().tags;
+    assert_eq!(tags, ["work", "home"]);
+    add(&s, &both, "Expenses");
+    add(&s, INBOX, "Report #work");
+    assert_eq!(open(&s, &both), ["Expenses"]);
     assert_eq!(s.view_defaults("#home", today()).unwrap().tags, ["home"]);
     assert_eq!(s.view_defaults(TODAY, today()).unwrap().start, Some(today()));
     assert!(s.view_defaults(INBOX, today()).unwrap().tags.is_empty());

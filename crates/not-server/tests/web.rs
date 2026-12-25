@@ -1825,6 +1825,22 @@ async fn smart_lists_are_made_edited_and_deleted_in_the_browser() {
         assert_eq!(html.contains("can&#39;t say this filter"), !back);
     }
 
+    // All of the tags: `#home week #work` opens as choices, and picking any of them again undoes it.
+    let sent = form(&[("query", "#home week #work"), ("was", &was), ("show", "picks")]);
+    let (_, _, html) = send(&state, post(&edit, &sent, c)).await;
+    assert!(html.contains(r#"name="match" value="all" checked"#), "{html}");
+    for (how, query) in [("all", "#home #work"), ("any", "#home or #work")] {
+        let sent = form(&[
+            ("tag", "home"),
+            ("tag", "work"),
+            ("match", how),
+            ("was", &was),
+            ("show", "text"),
+        ]);
+        let (_, _, html) = send(&state, post(&edit, &sent, c)).await;
+        assert_eq!(value(&html, "query"), query);
+    }
+
     // The filter typed here, the name changed on the phone at once: both stay.
     phone.update_view(&id, "Chores", &query).unwrap();
     client.sync(&phone).await.unwrap();
