@@ -1525,3 +1525,35 @@ fn the_app_is_set_up_from_the_environment() {
     assert!(error(&[url, id, secret]).contains("NOT_GITHUB_WEBHOOK_SECRET"));
     assert!(error(&[id, secret, hook]).contains("NOT_PUBLIC_URL"));
 }
+
+#[tokio::test]
+async fn devices_get_the_repositories_for_their_lists() {
+    let (state, hub) = start().await;
+    hub.lock().unwrap().issues = vec![issue(1, 1, "mine", true)];
+    let cookie = sign_in(&state).await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &cookie).await;
+    phone.tasks().await;
+    let names = || -> Vec<String> { phone.store.repos().into_iter().map(|r| r.name).collect() };
+    assert_eq!(names(), ["octocat/one", "octocat/two"]);
+    let list = phone.store.create_view("One", "@octocat/one").unwrap();
+    let today = not_core::date::Date::parse("2026-11-08").unwrap();
+    phone.store.add_task(&list, "a plan", today).unwrap();
+    assert_eq!(phone.store.count_query("@octocat/one", today).unwrap(), 2);
+    phone.tasks().await;
+
+    // Renamed on GitHub: the list still shows the same.
+    hub.lock().unwrap().repos = vec![vec![repo(1, "octocat/first"), repo(2, "octocat/two")]];
+    phone.client.check_github().await.unwrap();
+    assert_eq!(phone.task("a plan").await.repo.as_deref(), Some("octocat/first"));
+    let views = phone.store.views(today).unwrap();
+    assert_eq!(
+        views.into_iter().find(|v| v.id == list).unwrap().query,
+        "@octocat/first"
+    );
+
+    post(&state, "/github/disconnect", "", &cookie).await;
+    assert_eq!(phone.task("mine").await.link, None);
+    assert_eq!(names(), ["octocat/first"], "only what tasks are in");
+    assert_eq!(phone.store.count_query("@octocat/first", today).unwrap(), 2);
+}

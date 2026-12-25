@@ -33,6 +33,8 @@ pub(crate) struct Fields {
     pub(crate) repeat: String,
     priority: String,
     tags: String,
+    /// `owner/name`, or empty.
+    repo: String,
     notes: String,
 }
 
@@ -54,6 +56,12 @@ impl Fields {
                 .map(|t| format!("#{t}"))
                 .collect::<Vec<_>>()
                 .join(" "),
+            // A linked one's is GitHub's to say.
+            repo: task
+                .repo
+                .clone()
+                .filter(|_| task.link.is_none())
+                .unwrap_or_default(),
             notes: lf(&task.notes),
         }
     }
@@ -117,6 +125,28 @@ async fn task_page(
         github,
     )
     .into_response()
+}
+
+/// The repository a task without an issue is in, to choose; nothing without repositories.
+fn repo_row(store: &Store, task: &Task, chosen: &str) -> String {
+    let mut names: Vec<String> = store.repos().into_iter().map(|r| r.name).collect();
+    if !chosen.is_empty() && !names.iter().any(|n| n == chosen) {
+        names.push(chosen.to_owned());
+    }
+    if names.is_empty() || task.link.is_some() {
+        return String::new();
+    }
+    let options: String = names
+        .iter()
+        .map(|n| {
+            let on = if n == chosen { " selected" } else { "" };
+            format!("<option{on}>{}</option>", esc(n))
+        })
+        .collect();
+    format!(
+        r#"<div class="row"><span class="name">Repository</span><div class="fields"><select name="repo" aria-label="GitHub repository"><option value="">None</option>{options}</select></div></div>
+"#
+    )
 }
 
 /// Whether issues can be opened.
@@ -245,7 +275,7 @@ fn task_html(
 {repeat}
 <fieldset class="row"><legend class="hide">Priority</legend><span class="name" aria-hidden="true">Priority</span><div class="fields">{priorities}</div></fieldset>
 <div class="row"><span class="name">Tags</span><div class="fields"><input name="tags" value="{tags}" placeholder="#home #errands" aria-label="Tags" autocapitalize="none" autocomplete="off">{known}</div></div>
-<div class="row"><span class="name">Notes</span><div class="fields"><textarea name="notes" class="notes" rows="4" aria-label="Notes">
+{repos}<div class="row"><span class="name">Notes</span><div class="fields"><textarea name="notes" class="notes" rows="4" aria-label="Notes">
 {notes}</textarea></div></div>
 </div>
 <div class="bar"><button>Save</button></div>
@@ -261,6 +291,7 @@ fn task_html(
         time = esc(&typed.time),
         deadline = esc(&typed.deadline),
         tags = esc(&typed.tags),
+        repos = repo_row(store, task, &typed.repo),
         notes = esc(&typed.notes),
     );
 
@@ -408,6 +439,9 @@ async fn save_task(
                 &id,
                 &edited_tags(&task.tags, &tags(&was.tags), &tags(&typed.tags)),
             )?;
+        }
+        if typed.repo != was.repo {
+            store.set_repo(&id, Some(typed.repo.as_str()).filter(|r| !r.is_empty()))?;
         }
         if typed.notes != was.notes {
             store.set_notes(&id, &typed.notes)?;

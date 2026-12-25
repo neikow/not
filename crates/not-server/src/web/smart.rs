@@ -29,8 +29,10 @@ const WHENS: [(&str, &str, FilterWhen); 6] = [
     ("someday", "Someday", FilterWhen::Someday),
 ];
 
-/// Tags shown before "All tags".
+/// Tags, and repositories, shown before the others.
 const FIRST_TAGS: usize = 12;
+/// Repositories offered while typing one.
+const SUGGESTED_REPOS: usize = 6;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Fields {
@@ -72,6 +74,7 @@ impl Sent {
                         picks.tags.push(tag);
                     }
                 }
+                "repo" => picks.repo = Some(value).filter(|r| !r.is_empty()),
                 "when" => picks.when = WHENS.iter().find(|(id, ..)| *id == value).map(|w| w.2),
                 "match" => picks.all_tags = value == "all",
                 "untagged" => picks.untagged = true,
@@ -121,6 +124,7 @@ fn same_picks(query: &str, picks: &FilterPicks) -> bool {
         picks.tags.sort();
         picks.untagged &= picks.tags.is_empty();
         picks.all_tags &= picks.tags.len() > 1;
+        picks.repo = picks.repo.map(|r| r.to_lowercase());
         picks
     };
     FilterPicks::from_query(query).is_some_and(|was| sorted(&was) == sorted(picks))
@@ -168,9 +172,15 @@ fn form_html(
     let typing = typing || picks.is_none();
     let filter = if typing {
         format!(
-            r##"<div class="row"><span class="name">Filter</span><div class="fields"><input name="query" value="{}" placeholder="#work !1 or #home today" aria-label="Filter" autocapitalize="none" autocomplete="off" spellcheck="false"></div></div>
-<div class="row"><span class="name">Words</span><p class="words"><code>#tag</code> <code>untagged</code> <code>today</code> <code>tomorrow</code> <code>week</code> <code>overdue</code> <code>upcoming</code> <code>nodate</code> <code>someday</code> <code>!1</code> <code>!2</code> <code>!3</code> <code>deadline</code> <code>repeating</code> <code>done</code> <code>all</code> or any word in the task</p></div>"##,
-            esc(&typed.query)
+            r##"<div class="row"><span class="name">Filter</span><div class="fields"><input name="query" value="{}" placeholder="#work !1 or #home today" aria-label="Filter" autocapitalize="none" autocomplete="off" spellcheck="false">{repos}</div></div>
+<div class="row"><span class="name">Words</span><p class="words"><code>#tag</code> <code>untagged</code> <code>@owner/repo</code> <code>today</code> <code>tomorrow</code> <code>week</code> <code>overdue</code> <code>upcoming</code> <code>nodate</code> <code>someday</code> <code>!1</code> <code>!2</code> <code>!3</code> <code>deadline</code> <code>repeating</code> <code>done</code> <code>all</code> or any word in the task</p></div>"##,
+            esc(&typed.query),
+            // Those that finish what's being typed; the script fills it in.
+            repos = if store.repos().is_empty() {
+                ""
+            } else {
+                r#"<div class="repos" data-repos></div>"#
+            },
         )
     } else {
         choices(store, &picks.unwrap_or_default())
@@ -297,8 +307,46 @@ fn choices(store: &Store, picks: &FilterPicks) -> String {
         )
     })
     .concat();
+    let mut repos: Vec<String> = store.repos().into_iter().map(|r| r.name).collect();
+    let picked = |name: &str| picks.repo.as_ref().is_some_and(|r| r.eq_ignore_ascii_case(name));
+    // Still in sight when it's no longer known.
+    if let Some(repo) = &picks.repo
+        && !repos.iter().any(|r| picked(r))
+    {
+        repos.push(repo.clone());
+    }
+    let repo = |value: &str, label: &str, on: bool| {
+        format!(
+            r#"<label class="chip"><input type="radio" name="repo" value="{}"{}>{}</label>"#,
+            esc(value),
+            if on { " checked" } else { "" },
+            esc(label)
+        )
+    };
+    let repos = if repos.is_empty() {
+        String::new()
+    } else {
+        // The one picked is in sight.
+        let (first, rest): (Vec<_>, Vec<_>) = repos
+            .iter()
+            .enumerate()
+            .partition(|(i, r)| *i < FIRST_TAGS || picked(r));
+        let chips = |some: &[(usize, &String)]| -> String {
+            some.iter().map(|(_, r)| repo(r, r, picked(r))).collect()
+        };
+        let mut all = repo("", "Any or none", picks.repo.is_none()) + &chips(&first);
+        if !rest.is_empty() {
+            all += &format!(
+                r#"<details><summary>{} more repositories</summary><div class="fields">{}</div></details>"#,
+                rest.len(),
+                chips(&rest)
+            );
+        }
+        row("Repository", &all)
+    };
     row("Tags", &format!("{first}{untagged}{rest}"))
         + &row("Needs", &matching)
+        + &repos
         + &row("When", &whens)
         + &row("Only", &only)
 }
@@ -451,7 +499,13 @@ async fn preview(
     };
     let sent = Sent::read(pairs);
     let query = &sent.fields.query;
+    let mut repos = Vec::new();
+    if sent.typing {
+        let found = store.complete_repo(query).into_iter().take(SUGGESTED_REPOS);
+        repos.extend(found.map(|c| serde_json::json!({ "name": c.name, "query": c.query })));
+    }
     Json(serde_json::json!({
+        "repos": repos,
         "says": says(&store, query, sent.typing, today(&headers)),
         "title": suggested(query),
     }))

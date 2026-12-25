@@ -142,6 +142,11 @@
       if (mine !== asked) return;
       line.textContent = to.says;
       field("title").placeholder = to.title || "Name";
+      $("[data-repos]")?.replaceChildren(...to.repos.map(repo => {
+        const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent: "@" + repo.name });
+        b.dataset.query = repo.query;
+        return b;
+      }));
     } catch { /* Saving says what's wrong. */ }
   };
   addEventListener("input", e => {
@@ -155,8 +160,13 @@
     dirty();
   });
   addEventListener("click", e => {
-    const b = e.target.closest?.("[data-set],[data-tag]");
+    const b = e.target.closest?.("[data-set],[data-tag],[data-query]");
     if (!b) return;
+    if (b.dataset.query) {
+      field("query").value = b.dataset.query + " ";
+      field("query").focus();
+      return dirty();
+    }
     if (b.dataset.tag) {
       const now = tags(), tag = b.dataset.tag;
       field("tags").value = (now.includes(tag) ? now.filter(t => t !== tag) : [...now, tag]).join(" ");

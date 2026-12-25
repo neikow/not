@@ -165,6 +165,7 @@ details[open]>summary::before{transform:rotate(45deg)}
 .row>.name{padding-top:6px;color:var(--muted);font-weight:500}
 .fields{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
 :is(.edit,.now) .fields input,.edit .notes{flex:1;min-width:0;min-height:36px;padding:5px 12px;border:0;border-radius:12px;font:inherit;color:var(--ink);background:var(--well);box-shadow:inset 1.5px 1.5px 2.5px var(--well-light),inset -1.5px -1.5px 2.5px var(--well-dark)}
+.edit .fields select{max-width:100%;min-height:36px;padding:5px 36px 5px 12px;border:0;border-radius:12px;font:inherit;text-overflow:ellipsis;color:var(--ink);appearance:none;background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f94b0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 12px center/16px no-repeat;box-shadow:inset 1.5px 1.5px 2.5px var(--well-light),inset -1.5px -1.5px 2.5px var(--well-dark)}
 .edit .fields input[type=date]{flex:0 0 150px}.fields input[type=time]{flex:0 0 112px}.edit .fields input[type=number]{flex:0 0 76px}.edit .fields input:not([type]){flex:1 1 180px}
 .edit .notes{width:100%;display:block;min-height:84px;resize:vertical;field-sizing:content;line-height:1.5}
 .chip{display:inline-flex;align-items:center;min-height:36px;padding:4px 12px;font-weight:500;font-size:.9375rem;color:var(--ink);background:var(--raised);box-shadow:inset 1.5px 1.5px 2.5px var(--raised-light),inset -1.5px -1.5px 2.5px var(--raised-dark)}
@@ -181,10 +182,11 @@ div.error{padding:14px 20px;border-radius:20px;background:color-mix(in srgb,var(
 .error pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);font:inherit;margin:8px 0}
 .delete{margin-top:8px}
 @media (max-width:520px){.row{grid-template-columns:1fr}.row>.name{padding:0}}
-@media (pointer:coarse){.chip,:is(.edit,.now) .fields input{min-height:44px}.edit .fields input[type=date]{flex:1 0 150px}}
+@media (pointer:coarse){.chip,:is(.edit,.now) .fields input,.edit .fields select{min-height:44px}.edit .fields input[type=date]{flex:1 0 150px}}
 
 /* A smart list's form. */
 .says{margin:-6px 0 0;min-height:1.45em}
+.repos{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:8px;min-height:44px}
 .words{margin:0;color:var(--muted);line-height:2}
 .fields>details{flex:1 0 100%;margin:0}.fields>details>summary{margin:0;padding-block:6px}
 .other{justify-self:start}

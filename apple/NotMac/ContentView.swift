@@ -1008,6 +1008,15 @@ private struct TaskDetail: View {
                 }
                 TextField("Tags", text: $tags, prompt: Text("Tags: work, home…"))
                     .onSubmit { model.setTags(task.id, tags.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)) }
+                // A linked one's is GitHub's to say.
+                if let repo = task.repo, task.link == nil {
+                    LabeledContent("Repository") {
+                        HStack {
+                            Text(repo).textSelection(.enabled)
+                            Button("Remove") { model.removeRepo(task) }.buttonStyle(.link)
+                        }
+                    }
+                }
             }
 
             Section {

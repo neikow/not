@@ -52,6 +52,7 @@ impl Store {
                     "priority": t.priority,
                     "completed_at": t.completed_at,
                     "link": t.link.map(|l| l.url),
+                    "repo": t.repo,
                 })
             })
             .collect();

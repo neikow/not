@@ -169,7 +169,9 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                 TaskDates(task, onWhen = { editing = Editing.When }, onDeadline = { editing = Editing.Deadline })
 
                 val prioritized = task.priority > 0u
-                if (prioritized || task.tags.isNotEmpty() || place != null || parent != null) {
+                // A linked one's is in its GitHub line, and GitHub's to say.
+                val repo = task.repo.takeIf { !linked }
+                if (prioritized || task.tags.isNotEmpty() || repo != null || place != null || parent != null) {
                     FlowRow(
                         Modifier.padding(top = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -177,6 +179,9 @@ fun TaskDetailSheet(task: TaskItem, state: UiState, viewModel: TasksViewModel, t
                     ) {
                         if (prioritized) PriorityPill(task, viewModel)
                         if (task.tags.isNotEmpty()) Chip(R.drawable.ic_tag, task.tags.joinToString(" ") { "#$it" }, onClick = { editing = Editing.Tags })
+                        if (repo != null) {
+                            Chip(R.drawable.ic_github, repo, onClick = null, onRemove = { viewModel.removeRepo(task) }, removeLabel = "Take out of $repo")
+                        }
                         if (place != null) Chip(R.drawable.ic_place, place, onClick = { editing = Editing.Place })
                         if (parent != null) {
                             Chip(
