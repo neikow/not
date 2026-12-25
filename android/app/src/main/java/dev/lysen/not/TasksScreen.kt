@@ -736,16 +736,18 @@ private fun TodayTimedRow(summary: HabitSummary, viewModel: TasksViewModel, modi
 }
 
 /**
- * "Tomorrow 9:00 ⟳ · Due Fri · 2/5 · #home" under a task's title. A deadline turns accent on the day and
+ * "Tomorrow 9:00 ⟳ · Due Fri · 2/5 · #home" under a task's title, after a pill saying whether it follows a
+ * GitHub issue or a PR (in place of that tag). A deadline turns accent on the day and
  * red once passed; a start date in the past shows faint (it's in Today anyway).
  */
 @Composable
 fun TaskMeta(task: TaskItem, done: Boolean, hideTag: String? = null, subtasks: Pair<UInt, UInt> = 0u to 0u) {
     val colors = Not.colors
     val today = today()
-    val tags = task.tags.filter { it != hideTag }
+    val pill = task.link?.let { link -> link.pill?.takeIf { link.tag != hideTag } }
+    val tags = task.tags.filter { it != hideTag && (pill == null || it != task.link?.tag) }
     val (total, finished) = subtasks
-    if (task.start == null && task.deadline == null && !task.someday && tags.isEmpty() && total == 0u) return
+    if (task.start == null && task.deadline == null && !task.someday && tags.isEmpty() && total == 0u && pill == null) return
     val faint = colors.inkFaint
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         val parts = mutableListOf<@Composable () -> Unit>()
@@ -776,11 +778,17 @@ fun TaskMeta(task: TaskItem, done: Boolean, hideTag: String? = null, subtasks: P
         }
         if (total > 0u) parts += { Text("$finished/$total", style = Not.type.caption, color = faint, maxLines = 1) }
         if (tags.isNotEmpty()) parts += { Text(tags.joinToString(" ") { "#$it" }, style = Not.type.caption, color = faint, maxLines = 1) }
+        if (pill != null) Pill(pill, if (done) faint else colors.inkMuted)
         parts.forEachIndexed { i, part ->
             if (i > 0) Text("·", style = Not.type.caption, color = faint)
             part()
         }
     }
+}
+
+@Composable
+private fun Pill(text: String, color: Color) {
+    Text(text, style = Not.type.caption, color = color, maxLines = 1, modifier = Modifier.background(color.copy(alpha = 0.14f), CircleShape).padding(horizontal = 7.dp))
 }
 
 @Composable

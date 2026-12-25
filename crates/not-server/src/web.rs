@@ -811,6 +811,12 @@ fn task_rows(
         let t = &row.task;
         let done = row.done || t.completed_at.is_some();
         let mut meta = Vec::new();
+        // Whether it follows an issue or a PR, in place of that tag.
+        let link = t
+            .link
+            .as_ref()
+            .filter(|l| list.strip_prefix('#') != Some(l.tag()));
+        let pill = link.and_then(|l| Some((l.tag(), l.pill(&t.tags)?)));
         if let Some(start) = t.start.as_deref().and_then(|d| Date::parse(d).ok()) {
             let label = not_core::due_label(start, t.time, today);
             // Today's own list needn't say so on every row, nor Upcoming under each day.
@@ -854,10 +860,14 @@ fn task_rows(
         meta.extend(
             t.tags
                 .iter()
+                .filter(|tag| pill.is_none_or(|(said, _)| *tag != said))
                 .map(|tag| format!("#{tag}"))
                 .filter(|tag| tag != list)
                 .map(|tag| ("", tag)),
         );
+        let pill = pill.map_or_else(String::new, |(_, says)| {
+            format!(r#"<span class="pill">{says}</span> "#)
+        });
         let meta: Vec<String> = meta
             .iter()
             .map(|(class, text)| match *class {
@@ -902,10 +912,10 @@ fn task_rows(
                 _ => "",
             },
             row.depth,
-            if meta.is_empty() {
+            if meta.is_empty() && pill.is_empty() {
                 String::new()
             } else {
-                format!(r#"<span class="meta">{}</span>"#, meta.join(" · "))
+                format!(r#"<span class="meta">{pill}{}</span>"#, meta.join(" · "))
             },
             t.notes
                 .lines()

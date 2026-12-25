@@ -573,6 +573,10 @@ pub struct IssueLink {
     pub url: String,
     /// Who completes the task, or did: "Closes on GitHub".
     pub says: String,
+    /// What a row shows in place of `#tag`: "issue" or "PR"; `None` when the task doesn't have the tag.
+    pub pill: Option<String>,
+    /// The tag that says which it is, `issue` or `pr` (ADR 0047).
+    pub tag: String,
 }
 
 /// The owner's GitHub, as the server has it.
@@ -2561,12 +2565,14 @@ impl From<not_core::Task> for TaskItem {
             someday: t.someday,
             priority: t.priority,
             repeat: t.repeat,
-            tags: t.tags,
             link: t.link.map(|l| IssueLink {
+                pill: l.pill(&t.tags).map(str::to_owned),
+                tag: l.tag().to_owned(),
                 says: l.says(t.completed_at.is_some()).to_owned(),
                 name: format!("{}#{}", l.repo, l.number),
                 url: l.url,
             }),
+            tags: t.tags,
         }
     }
 }

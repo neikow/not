@@ -67,6 +67,96 @@ fn a_link_says_who_completes_its_task() {
     assert_eq!(link("Review").says(true), "Done on GitHub");
 }
 
+/// The same data as made before linked tasks were tagged `#issue` or `#pr`.
+fn before_kind_tags(s: &Store) {
+    const MAGIC: &[u8] = b"not-backup-1\n";
+    let doc = loro::LoroDoc::new();
+    doc.import(&s.snapshot().unwrap().data).unwrap();
+    let tree = doc.get_tree("tasks");
+    for task in s.all_tasks().unwrap() {
+        let meta = tree.get_meta(task.id.as_str().try_into().unwrap()).unwrap();
+        meta.delete("link_tag").unwrap();
+        let tags = meta.ensure_mergeable_map("tags").unwrap();
+        tags.delete("issue").unwrap();
+        tags.delete("pr").unwrap();
+    }
+    doc.commit();
+    let snapshot = doc.export(loro::ExportMode::Snapshot).unwrap();
+    s.restore_backup(&[MAGIC, &snapshot].concat()).unwrap();
+}
+
+fn review(number: u64, title: &str) -> GithubIssue {
+    GithubIssue {
+        url: format!("https://github.com/octocat/hello.world/pull/{number}"),
+        ..wanted(number, title)
+    }
+}
+
+#[test]
+fn issues_and_reviews_are_tagged_apart() {
+    let s = store();
+    let list = [review(2, "Review"), wanted(1, "Issue")];
+    s.follow_github(&list).unwrap();
+    let own = s.add_task("inbox", "Own", today()).unwrap();
+    s.link_issue(&own, &wanted(3, "Own"), true).unwrap();
+    let (issue, pull) = (find(&s, "Issue"), find(&s, "Review"));
+    assert_eq!(issue.tags, ["github", "helloworld", "issue"]);
+    assert_eq!(pull.tags, ["github", "helloworld", "pr"]);
+    assert_eq!(find(&s, "Own").tags, ["issue"], "a task made an issue");
+    let pill = |t: &Task| t.link.as_ref().unwrap().pill(&t.tags);
+    assert_eq!((pill(&issue), pill(&pull)), (Some("issue"), Some("PR")));
+
+    // Taken off, it stays off, also after unlinking and linking again. The other kind's tag says nothing.
+    s.set_tags(&issue.id, &["pr".into()]).unwrap();
+    s.follow_github(&list).unwrap();
+    let issue = find(&s, "Issue");
+    assert_eq!((issue.tags.as_slice(), pill(&issue)), (&["pr".into()][..], None));
+    s.unlink(&issue.id).unwrap();
+    s.relink(&issue.id).unwrap();
+    s.follow_github(&list).unwrap();
+    assert_eq!(find(&s, "Issue").tags, ["pr"]);
+}
+
+#[test]
+fn tasks_linked_before_the_tags_get_theirs_once() {
+    let s = store();
+    let list = [review(2, "Review"), wanted(1, "Issue")];
+    s.follow_github(&[list[0].clone(), list[1].clone(), wanted(3, "Closed")])
+        .unwrap();
+    s.follow_github(&[issue(3, "Closed", IssueState::Closed)])
+        .unwrap();
+    before_kind_tags(&s);
+    assert_eq!(find(&s, "Issue").tags, ["github", "helloworld"]);
+    s.follow_github(&list).unwrap();
+    assert_eq!(find(&s, "Issue").tags, ["github", "helloworld", "issue"]);
+    assert_eq!(find(&s, "Review").tags, ["github", "helloworld", "pr"]);
+    assert_eq!(find(&s, "Closed").tags, ["github", "helloworld", "issue"]);
+    s.set_tags(&find(&s, "Issue").id, &[]).unwrap();
+    s.follow_github(&list).unwrap();
+    assert!(find(&s, "Issue").tags.is_empty());
+}
+
+#[test]
+fn unlinking_takes_the_tag_and_undoing_it_brings_it_back() {
+    let s = store();
+    s.follow_github(&[wanted(1, "a")]).unwrap();
+    let id = find(&s, "a").id;
+    let tags = |s: &Store| s.task_by_id(&id).unwrap().tags;
+    let (with, without) = (["github", "helloworld", "issue"], ["github", "helloworld"]);
+    s.unlink(&id).unwrap();
+    assert_eq!(tags(&s), without);
+    assert!(s.undo().unwrap());
+    assert_eq!(tags(&s), with);
+    s.unlink(&id).unwrap();
+    s.relink(&id).unwrap();
+    assert_eq!(tags(&s), with);
+    // Disconnecting GitHub unlinks too.
+    s.release_github().unwrap();
+    assert_eq!(tags(&s), without);
+    s.follow_github(&[wanted(1, "a")]).unwrap();
+    assert_eq!(tags(&s), with);
+}
+
 #[test]
 fn a_task_can_follow_an_issue_opened_from_it() {
     let s = store();
@@ -140,7 +230,7 @@ fn issues_come_in_once_and_follow_github() {
     s.follow_github(&list).unwrap();
     assert_eq!(titles(&s), ["Newer", "Older one"]);
     let task = find(&s, "Older one");
-    assert_eq!(task.tags, ["github", "helloworld"]);
+    assert_eq!(task.tags, ["github", "helloworld", "issue"]);
     assert_eq!((task.start, task.deadline, task.priority), (None, None, 0));
     let link = task.link.unwrap();
     assert_eq!((link.repo.as_str(), link.number), ("octocat/hello.world", 1));

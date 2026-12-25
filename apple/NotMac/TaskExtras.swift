@@ -8,7 +8,8 @@ struct ViewDraft: Identifiable {
     var query = ""
 }
 
-/// "Tomorrow 9:00 ⟳ · ⏳ Fri · 2/5 · #home" under a task's title.
+/// "Tomorrow 9:00 ⟳ · ⏳ Fri · 2/5 · #home" under a task's title, after a pill saying whether it follows a
+/// GitHub issue or a PR (in place of that tag).
 struct TaskMeta: View {
     let task: TaskItem
     let today: String
@@ -17,10 +18,17 @@ struct TaskMeta: View {
     var subtasks: (UInt32, UInt32) = (0, 0)
 
     var body: some View {
-        let tags = task.tags.filter { $0 != hiddenTag }
+        let pill = task.link.flatMap { $0.tag == hiddenTag ? nil : $0.pill }
+        let tags = task.tags.filter { $0 != hiddenTag && (pill == nil || $0 != task.link?.tag) }
         let (total, finished) = subtasks
-        if task.start != nil || task.deadline != nil || task.someday || !tags.isEmpty || total > 0 {
+        if task.start != nil || task.deadline != nil || task.someday || !tags.isEmpty || total > 0 || pill != nil {
             HStack(spacing: 4) {
+                if let pill {
+                    Text(pill)
+                        .foregroundStyle(done ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                        .padding(.horizontal, 6)
+                        .background(.quaternary, in: .capsule)
+                }
                 if let start = task.start {
                     Text(scheduleLabel(due: start, time: task.time, repeat: nil, today: today) ?? start)
                         .foregroundStyle(done ? AnyShapeStyle(.tertiary) : start == today ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))

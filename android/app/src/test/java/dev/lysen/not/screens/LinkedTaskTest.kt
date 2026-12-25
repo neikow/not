@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTouchInput
@@ -107,6 +108,16 @@ class LinkedTaskTest {
         // A normal task now, with a check.
         compose.onNodeWithContentDescription("Fix the crash").performClick()
         compose.waitUntil(5_000) { task("Fix the crash").completedAt != null }
+    }
+
+    @Test
+    fun aPillSaysIssueInPlaceOfTheTag() {
+        store.setTags(task("Fix the crash").id, listOf("github", "issue", "hello"))
+        showApp()
+        waitFor("Fix the crash")
+        compose.onNodeWithText("issue").assertIsDisplayed()
+        assertTrue("the rest of the tags stay", shows("#hello"))
+        assertTrue("on that task only", compose.onAllNodesWithText("issue", substring = true).fetchSemanticsNodes().size == 1)
     }
 
     @Test

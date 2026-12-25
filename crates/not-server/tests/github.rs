@@ -996,7 +996,7 @@ async fn issues_become_tasks_on_every_device() {
     connect(&state, &hub, &cookie).await;
     assert_eq!(phone.titles().await, ["also mine", "mine"], "newest first");
     let task = phone.task("mine").await;
-    assert_eq!(task.tags, ["github", "one"]);
+    assert_eq!(task.tags, ["github", "issue", "one"]);
     let link = task.link.unwrap();
     assert_eq!((link.repo.as_str(), link.number), ("octocat/one", 1));
     assert_eq!(link.url, "https://github.com/octocat/one/issues/1");
@@ -1067,13 +1067,25 @@ async fn reviews_asked_of_the_owner_become_tasks() {
         "newest first"
     );
     let task = phone.task("to review").await;
-    assert_eq!(task.tags, ["github", "one"]);
+    assert_eq!(task.tags, ["github", "one", "pr"]);
     let link = task.link.unwrap();
     assert_eq!(link.url, "https://github.com/octocat/one/pull/2");
     assert!(link.is_review());
     let (_, _, html) = get(&state, "/l/%23github", &cookie).await;
     assert!(html.contains("Done when you review on GitHub: to review"));
     assert!(html.contains("Closes on GitHub: an issue"));
+    // A pill says which it is, in place of the tag.
+    for says in ["PR", "issue"] {
+        assert!(
+            html.contains(&format!(r#"<span class="pill">{says}</span> #one"#)),
+            "{html}"
+        );
+    }
+    let (_, _, html) = get(&state, "/l/%23pr", &cookie).await;
+    assert!(
+        html.contains("to review") && !html.contains(r#"class="pill""#),
+        "the list says it"
+    );
 
     // Whatever ends the wait completes it, and being asked again reopens the same task.
     let ends: [fn(&mut Issue); 4] = [
@@ -1120,7 +1132,7 @@ async fn public_repositories_dont_need_the_app() {
     let mut titles = phone.titles().await;
     titles.sort();
     assert_eq!(titles, ["assigned", "to be closed", "to review", "with the app"]);
-    assert_eq!(phone.task("assigned").await.tags, ["github", "rust"]);
+    assert_eq!(phone.task("assigned").await.tags, ["github", "issue", "rust"]);
     assert_eq!(
         names(&state),
         ["octocat/one", "octocat/two"],

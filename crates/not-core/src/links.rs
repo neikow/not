@@ -10,7 +10,7 @@ use loro::{LoroMap, LoroTree, TreeID, TreeParentId, ValueOrContainer};
 
 use crate::projection::{self, COMPLETED_AT, DELETED_AT, TITLE, meta_i64, meta_str};
 use crate::schedule::Schedule;
-use crate::store::{Store, clean_title, create_task_node, fill_task, now_millis};
+use crate::store::{Store, clean_title, create_task_node, fill_task, now_millis, write_tags};
 use crate::{Error, Result, parse};
 
 /// On a task: the issue it follows, as in [`GithubIssue::key`]. Unlinking removes only this, so an
@@ -19,6 +19,8 @@ pub(crate) const LINK: &str = "link";
 /// `owner/name`; can change, so it isn't in [`LINK`].
 pub(crate) const LINK_REPO: &str = "link_repo";
 pub(crate) const LINK_URL: &str = "link_url";
+/// The [`TaskLink::tag`] the task was given. It gets one once: taken off by the user, it stays off.
+const LINK_TAG: &str = "link_tag";
 
 /// Commits by the server on GitHub's behalf: not something to undo.
 pub(crate) const ORIGIN: &str = "github";
@@ -39,6 +41,18 @@ impl TaskLink {
     /// Whether it follows a pull request to review, not an issue.
     pub fn is_review(&self) -> bool {
         self.url.ends_with(&format!("/pull/{}", self.number))
+    }
+
+    /// The tag that tells reviews and issues apart, beside [`TAG`] and the repository's (ADR 0047).
+    pub fn tag(&self) -> &'static str {
+        if self.is_review() { "pr" } else { "issue" }
+    }
+
+    /// What its pill says, in place of [`TaskLink::tag`] in a list's rows; `None` without that tag.
+    pub fn pill(&self, tags: &[String]) -> Option<&'static str> {
+        tags.iter()
+            .any(|t| t == self.tag())
+            .then(|| if self.is_review() { "PR" } else { "issue" })
     }
 
     /// Who completes the task, or did; in place of its check.
@@ -143,6 +157,39 @@ impl Seen {
     }
 }
 
+/// Tags a linked task as an issue or a pull request, unless it was before.
+fn give_tag(meta: &LoroMap) -> Result<()> {
+    if meta.get(LINK_TAG).is_some() {
+        return Ok(());
+    }
+    let key = meta_str(meta, LINK).unwrap_or_default();
+    let url = meta_str(meta, LINK_URL).unwrap_or_default();
+    let Some(link) = task_link(&key, String::new(), url) else {
+        return Ok(());
+    };
+    let mut tags = projection::tags_of(meta);
+    if !tags.iter().any(|t| t == link.tag()) {
+        tags.push(link.tag().to_owned());
+        write_tags(meta, &tags)?;
+    }
+    Ok(meta.insert(LINK_TAG, link.tag())?)
+}
+
+/// Makes a linked task a normal one, without the tag it was given. One the user took off is still known
+/// to be, should the task be linked again.
+fn remove_link(meta: &LoroMap) -> Result<()> {
+    meta.delete(LINK)?;
+    let mut tags = projection::tags_of(meta);
+    if let Some(given) = meta_str(meta, LINK_TAG)
+        && let Some(at) = tags.iter().position(|t| *t == given)
+    {
+        tags.remove(at);
+        write_tags(meta, &tags)?;
+        meta.delete(LINK_TAG)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn is_linked(meta: &LoroMap) -> bool {
     meta.get(LINK).is_some()
 }
@@ -170,7 +217,7 @@ impl Store {
         if !is_linked(&meta) {
             return Err(Error::Invalid("the task isn't linked".into()));
         }
-        self.write(|_| Ok(meta.delete(LINK)?))
+        self.write(|_| remove_link(&meta))
     }
 
     /// Whether [`Store::relink`] can link a task again.
@@ -194,7 +241,10 @@ impl Store {
             .kept_key(id)
             .ok_or_else(|| Error::Invalid("the task wasn't linked".into()))?;
         let meta = self.tasks.get_meta(self.node(id, &[projection::KIND_TASK])?)?;
-        self.write(|_| Ok(meta.insert(LINK, key)?))
+        self.write(|_| {
+            meta.insert(LINK, key)?;
+            give_tag(&meta)
+        })
     }
 
     /// Brings tasks in line with their issues: new ones come in, titles and closing follow, and those
@@ -203,7 +253,14 @@ impl Store {
     pub fn follow_github(&self, issues: &[GithubIssue]) -> Result<()> {
         self.transact_with_origin(ORIGIN, || {
             // GitHub lists the newest first, and new tasks go on top.
-            issues.iter().rev().try_for_each(|issue| self.follow(issue))
+            issues.iter().rev().try_for_each(|issue| self.follow(issue))?;
+            // Those linked before there was a tag for it, open or not.
+            for (key, seen) in self.seen() {
+                if let Some(meta) = self.linked(seen.task(), &key) {
+                    give_tag(&meta)?;
+                }
+            }
+            Ok(())
         })
     }
 
@@ -238,6 +295,7 @@ impl Store {
             meta.insert(LINK, issue.key())?;
             self.links.insert(&issue.key(), Seen::Kept(node).write())?;
             self.follow(issue)?;
+            give_tag(&meta)?;
             if !mine {
                 self.links.insert(&issue.key(), Seen::Away(node).write())?;
             }
@@ -276,7 +334,7 @@ impl Store {
                     continue;
                 }
                 // In the trash too: restored from there, it would follow an issue nobody reads.
-                meta.delete(LINK)?;
+                remove_link(&meta)?;
                 if projection::is_alive(&self.tasks, id) {
                     self.links.insert(&key, Seen::Released(id).write())?;
                 }
@@ -354,6 +412,7 @@ impl Store {
         meta.insert(LINK, issue.key())?;
         meta.insert(LINK_REPO, issue.repo.as_str())?;
         meta.insert(LINK_URL, issue.url.as_str())?;
+        give_tag(&meta)?;
         self.links.insert(&issue.key(), Seen::Kept(id).write())?;
         Ok(())
     }
