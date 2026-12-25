@@ -13,6 +13,18 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.7.1",
+        highlights: &[
+            "Adding a task with @owner/repo opens an issue in that GitHub repository, also when you're offline: it goes out later. In a public repository you confirm first. Update your server first.",
+            "A smart list can show one GitHub repository, with @owner/repo in its filter.",
+            "GitHub issues and reviews from private repositories where the app can't be installed, with a token you give your server in Settings → GitHub on Android or in the web companion.",
+            "Tasks from GitHub say whether they are an issue or a pull request.",
+            "A smart list can ask for all of its tags, not just any of them.",
+            "Android: task titles on several lines sit closer together.",
+            "Fixed: changes from your other devices could take up to a minute to show after the phone slept or changed networks.",
+        ],
+    },
+    Release {
         version: "0.7.0",
         highlights: &[
             "GitHub issues assigned to you and reviews asked of you come in as tasks, and are done when they're done on GitHub. You can also create an issue from a task. Update your server first, then set it up in Settings → GitHub on Android, or in the web companion.",
