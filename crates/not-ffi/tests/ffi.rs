@@ -480,6 +480,7 @@ fn pins_start_workouts_and_say_why_they_refuse() {
 fn smart_list_choices_cross_as_a_query_and_back() {
     let picks = not_ffi::FilterPicks {
         tags: vec!["home".into(), "work".into()],
+        all_tags: false,
         untagged: false,
         when: Some(not_ffi::FilterWhen::Week),
         high_priority: false,
@@ -491,9 +492,16 @@ fn smart_list_choices_cross_as_a_query_and_back() {
     assert_eq!(query, "#home week deadline or #work week deadline");
     assert_eq!(not_ffi::picks_from_query(query), Some(picks.clone()));
     assert_eq!(
-        not_ffi::picks_title(picks),
+        not_ffi::picks_title(picks.clone()),
         "Home or work, this week, with a deadline"
     );
+    let both = not_ffi::FilterPicks {
+        all_tags: true,
+        ..picks
+    };
+    let query = not_ffi::picks_query(both.clone());
+    assert_eq!(query, "#home #work week deadline");
+    assert_eq!(not_ffi::picks_from_query(query), Some(both));
     assert_eq!(not_ffi::picks_from_query("milk -#work".into()), None);
 }
 

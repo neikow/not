@@ -70,10 +70,12 @@ pub enum FilterWhen {
     Someday,
 }
 
-/// A smart list's filter as choices to tap: any of `tags`, and everything else that's set.
+/// A smart list's filter as choices to tap: any of `tags` (or all of them), and everything else that's set.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FilterPicks {
     pub tags: Vec<String>,
+    /// Every one of `tags` instead of any; says nothing with fewer than two.
+    pub all_tags: bool,
     pub untagged: bool,
     pub when: Option<FilterWhen>,
     pub high_priority: bool,
@@ -105,6 +107,7 @@ impl From<FilterPicks> for not_core::FilterPicks {
     fn from(p: FilterPicks) -> Self {
         Self {
             tags: p.tags,
+            all_tags: p.all_tags,
             untagged: p.untagged,
             when: p.when.map(Into::into),
             high_priority: p.high_priority,
@@ -132,6 +135,7 @@ pub fn picks_title(picks: FilterPicks) -> String {
 pub fn picks_from_query(query: String) -> Option<FilterPicks> {
     not_core::FilterPicks::from_query(&query).map(|p| FilterPicks {
         tags: p.tags,
+        all_tags: p.all_tags,
         untagged: p.untagged,
         when: p.when.map(Into::into),
         high_priority: p.high_priority,

@@ -15,10 +15,12 @@ pub enum FilterWhen {
     Someday,
 }
 
-/// A filter as choices. Tasks need any of `tags`, and everything else that's set.
+/// A filter as choices. Tasks need any of `tags` (or all of them), and everything else that's set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterPicks {
     pub tags: Vec<String>,
+    /// Every one of `tags` instead of any; says nothing with fewer than two.
+    pub all_tags: bool,
     /// No tag at all; `tags` win over it.
     pub untagged: bool,
     pub when: Option<FilterWhen>,
@@ -52,7 +54,8 @@ impl FilterWhen {
 
 impl FilterPicks {
     /// The query for these choices; empty when nothing is picked. The language has no parentheses,
-    /// so with several tags the rest is repeated for each: `#home week or #work week`.
+    /// so with any of several tags the rest is repeated for each: `#home week or #work week`. All of
+    /// them are one group: `#home #work week`.
     pub fn query(&self) -> String {
         let mut rest: Vec<&str> = Vec::new();
         if self.untagged && self.tags.is_empty() {
@@ -73,16 +76,17 @@ impl FilterPicks {
         if self.tags.is_empty() {
             return rest;
         }
-        let groups: Vec<String> = self
-            .tags
+        let tags: Vec<String> = self.tags.iter().map(|tag| format!("#{tag}")).collect();
+        let groups = if self.all_tags { vec![tags.join(" ")] } else { tags };
+        let groups: Vec<String> = groups
             .iter()
-            .map(|tag| format!("#{tag} {rest}").trim_end().to_owned())
+            .map(|tags| format!("{tags} {rest}").trim_end().to_owned())
             .collect();
         groups.join(" or ")
     }
 
     /// The choices that say exactly what `query` does; `None` when it's invalid or needs more than
-    /// they offer (words, `-`, tasks with several tags at once…).
+    /// they offer (words, `-`, alternatives that differ in more than a tag…).
     pub fn from_query(query: &str) -> Option<Self> {
         if query.trim().is_empty() {
             return Some(Self::default());
@@ -92,8 +96,8 @@ impl FilterPicks {
         let mut picks = groups.next()??;
         for group in groups {
             let mut group = group?;
-            // Alternatives may only differ in their tag.
-            if picks.tags.is_empty() || group.tags.is_empty() {
+            // Alternatives may only differ in their tag, and have one each.
+            if picks.all_tags || picks.tags.is_empty() || group.tags.len() != 1 {
                 return None;
             }
             let tags = std::mem::take(&mut group.tags);
@@ -122,10 +126,9 @@ impl FilterPicks {
             }
             let when = match &term.atom {
                 Atom::Tag(tag) => {
-                    if picks.tags.iter().any(|t| t != tag) {
-                        return None;
+                    if !picks.tags.contains(tag) {
+                        picks.tags.push(tag.clone());
                     }
-                    picks.tags = vec![tag.clone()];
                     continue;
                 }
                 Atom::Untagged => {
@@ -161,6 +164,7 @@ impl FilterPicks {
             }
             picks.when = Some(when);
         }
+        picks.all_tags = picks.tags.len() > 1;
         (!picks.untagged || picks.tags.is_empty()).then_some(picks)
     }
 
@@ -169,7 +173,7 @@ impl FilterPicks {
     pub fn title(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         if !self.tags.is_empty() {
-            parts.push(self.tags.join(" or "));
+            parts.push(self.tags.join(if self.all_tags { " and " } else { " or " }));
         } else if self.untagged {
             parts.push("untagged".into());
         }
@@ -214,6 +218,22 @@ mod tests {
     }
 
     #[test]
+    fn all_of_several_tags_are_one_group() {
+        let picks = FilterPicks {
+            tags: tags(&["home", "work"]),
+            all_tags: true,
+            when: Some(FilterWhen::Week),
+            ..Default::default()
+        };
+        assert_eq!(picks.query(), "#home #work week");
+        assert_eq!(picks.title(), "Home and work, this week");
+        // In whatever order it was typed, and the same tag twice is one.
+        assert_eq!(FilterPicks::from_query("week #home #Work #home"), Some(picks));
+        let one = FilterPicks::from_query("#home #home").unwrap();
+        assert_eq!((one.tags, one.all_tags), (tags(&["home"]), false));
+    }
+
+    #[test]
     fn every_choice_reads_back_from_its_query() {
         let whens = [
             None,
@@ -226,13 +246,14 @@ mod tests {
         ];
         for tags in [tags(&[]), tags(&["home"]), tags(&["home", "work", "or"])] {
             for when in whens {
-                for bits in 0..32u8 {
+                for bits in 0..64u8 {
                     let picks = FilterPicks {
                         untagged: bits & 1 != 0 && tags.is_empty(),
                         high_priority: bits & 2 != 0,
                         deadline: bits & 4 != 0,
                         repeating: bits & 8 != 0,
                         done: bits & 16 != 0,
+                        all_tags: bits & 32 != 0 && tags.len() > 1,
                         tags: tags.clone(),
                         when,
                     };
@@ -248,7 +269,9 @@ mod tests {
         for query in [
             "report",
             "-#work",
-            "#home #work",
+            "#home #work or #errands",
+            "#errands or #home #work",
+            "#home #work or #home #work",
             "#home today or #work",
             "#home or today",
             "today week",
