@@ -358,7 +358,7 @@ mod client {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use futures_util::StreamExt;
+    use futures_util::{SinkExt, StreamExt};
     use not_protocol::{
         API_PREFIX, DeviceInfo, PairRequest, PairResponse, PairingCode, PullResponse, PushResponse,
     };
@@ -384,6 +384,12 @@ mod client {
     const MAX_PICTURE_RETRY: Duration = Duration::from_secs(60 * 60);
     /// A socket that stayed up this long resets the reconnect backoff.
     const STABLE_CONNECTION: Duration = Duration::from_secs(10);
+    /// How long the server may take to answer on the socket. A phone that slept or changed networks can hold
+    /// one that is gone without either side hearing of it, and would miss every poke.
+    const SOCKET_ANSWER: Duration = Duration::from_secs(5);
+    const SOCKET_CONNECT: Duration = Duration::from_secs(10);
+    /// How often a quiet socket is asked.
+    const SOCKET_CHECK: Duration = Duration::from_secs(30);
 
     #[derive(Debug, Default, Clone, PartialEq, Eq)]
     pub struct SyncReport {
@@ -868,7 +874,7 @@ mod client {
         }
 
         /// Holds the poke socket open, calling `on_poke` per message, until it closes or fails.
-        async fn watch_pokes(&self, on_poke: impl Fn()) -> Result<()> {
+        async fn watch_pokes(&self, check: &Notify, on_poke: impl Fn()) -> Result<()> {
             // http → ws, https → wss
             let url = format!("{}/ws", self.base).replacen("http", "ws", 1);
             let mut request = url.into_client_request().map_err(ws_error)?;
@@ -876,26 +882,53 @@ mod client {
                 .map_err(|e| Error::Invalid(e.to_string()))?;
             request.headers_mut().insert("authorization", auth);
             let connector = Connector::Rustls(self.tls.clone());
-            let (mut socket, _) =
-                tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(connector))
+            let connect =
+                tokio_tungstenite::connect_async_tls_with_config(request, None, true, Some(connector));
+            let (mut socket, _) = tokio::time::timeout(SOCKET_CONNECT, connect)
+                .await
+                .map_err(ws_error)?
+                .map_err(ws_error)?;
+            let mut asked = false;
+            loop {
+                let quiet = if asked { SOCKET_ANSWER } else { SOCKET_CHECK };
+                tokio::select! {
+                    message = socket.next() => {
+                        match message {
+                            Some(message) => match message.map_err(ws_error)? {
+                                Message::Text(_) => on_poke(),
+                                Message::Close(_) => return Ok(()),
+                                _ => {}
+                            },
+                            None => return Ok(()),
+                        }
+                        // Whatever came, the server is there.
+                        asked = false;
+                        continue;
+                    }
+                    () = check.notified(), if !asked => {}
+                    () = tokio::time::sleep(quiet) => {
+                        if asked {
+                            return Err(ws_error("the server went silent"));
+                        }
+                    }
+                }
+                socket
+                    .send(Message::Ping(Vec::new().into()))
                     .await
                     .map_err(ws_error)?;
-            while let Some(message) = socket.next().await {
-                match message.map_err(ws_error)? {
-                    Message::Text(_) => on_poke(),
-                    Message::Close(_) => break,
-                    _ => {}
-                }
+                asked = true;
             }
-            Ok(())
         }
     }
 
-    /// Background sync for one store: pushes local edits (debounced), pulls when the server pokes,
+    /// Background sync for one store: pushes local edits (debounced), pulls when the server pokes (and
+    /// checks with each edit that it still can),
     /// re-syncs periodically and retries with backoff while offline. Stops when dropped.
     pub struct LiveSync {
         store: Arc<Store>,
         trigger: Arc<Notify>,
+        /// Whether the socket still works is worth knowing now.
+        check: Arc<Notify>,
         listener: ListenerId,
         tasks: [JoinHandle<()>; 2],
     }
@@ -908,28 +941,33 @@ mod client {
             on_status: impl Fn(SyncStatus) + Send + Sync + 'static,
         ) -> Self {
             let trigger = Arc::new(Notify::new());
+            let check = Arc::new(Notify::new());
             let listener = store.add_listener({
-                let trigger = trigger.clone();
+                let (trigger, check) = (trigger.clone(), check.clone());
                 move |origin| {
                     if origin == ChangeOrigin::Local {
                         trigger.notify_one();
+                        check.notify_one();
                     }
                 }
             });
 
             let pokes = runtime.spawn({
                 let client = client.clone();
-                let trigger = trigger.clone();
+                let (trigger, check) = (trigger.clone(), check.clone());
                 async move {
                     let mut backoff = Backoff::default();
                     loop {
                         let started = Instant::now();
                         // The server sends its head right after connecting, which triggers a catch-up sync.
-                        let _ = client.watch_pokes(|| trigger.notify_one()).await;
+                        let _ = client.watch_pokes(&check, || trigger.notify_one()).await;
                         if started.elapsed() > STABLE_CONNECTION {
                             backoff.reset();
                         }
-                        tokio::time::sleep(backoff.next()).await;
+                        tokio::select! {
+                            () = tokio::time::sleep(backoff.next()) => {}
+                            () = check.notified() => {}
+                        }
                     }
                 }
             });
@@ -976,6 +1014,7 @@ mod client {
             Self {
                 store,
                 trigger,
+                check,
                 listener,
                 tasks: [pokes, syncer],
             }
@@ -984,6 +1023,7 @@ mod client {
         /// Sync as soon as possible, e.g. when the app returns to the foreground.
         pub fn sync_now(&self) {
             self.trigger.notify_one();
+            self.check.notify_one();
         }
     }
 
