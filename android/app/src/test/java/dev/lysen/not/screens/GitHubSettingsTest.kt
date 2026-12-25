@@ -105,6 +105,17 @@ class GitHubSettingsTest {
     }
 
     @Test
+    fun checkingAsksTheServer() {
+        settings = connected()
+        open()
+        waitFor("Check now")
+        settings = connected().replace("\"checked_at\":1", "\"checked_at\":${System.currentTimeMillis()}")
+        compose.onNodeWithText("Check now").performClick()
+        waitFor("Checked just now")
+        assertTrue("POST /github/check" in asked)
+    }
+
+    @Test
     fun aRepositoryIsChosen() {
         settings = connected()
         open()
@@ -143,7 +154,7 @@ class GitHubSettingsTest {
     fun aRefusedSignInAsksForANewOne() {
         settings = connected(signedOut = true)
         open()
-        waitFor("no longer accepts")
+        waitFor("GitHub signed you out")
         assertTrue(shows("Sign in again"))
     }
 
@@ -151,9 +162,9 @@ class GitHubSettingsTest {
     fun aServerWithoutAnAppLeadsToTheGuide() {
         settings = """{"available":false,"login":null,"signed_out":false,"checked_at":null,"problem":null,"repos":[]}"""
         open()
-        waitFor("isn't set up for GitHub yet")
+        waitFor("isn't set up for GitHub")
         assertFalse(shows("Connect GitHub"))
-        assertTrue(shows("How to register the app"))
+        assertTrue(shows("How to set it up"))
     }
 
     @Test

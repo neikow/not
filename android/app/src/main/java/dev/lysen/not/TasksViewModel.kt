@@ -250,8 +250,13 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         Result.failure(e)
     }
 
-    /** Settings → GitHub, as the server has it. */
-    data class GithubState(val settings: GithubSettings? = null, val problem: String? = null, val busy: Boolean = false)
+    /** Settings → GitHub, as the server has it. [checking]: it's looking at GitHub now, as asked. */
+    data class GithubState(
+        val settings: GithubSettings? = null,
+        val problem: String? = null,
+        val busy: Boolean = false,
+        val checking: Boolean = false,
+    )
 
     private val _githubState = MutableStateFlow(GithubState())
     val githubState: StateFlow<GithubState> = _githubState.asStateFlow()
@@ -269,7 +274,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (e: NotException) {
                     _githubState.update { it.copy(problem = e.userMessage) }
                 } finally {
-                    _githubState.update { it.copy(busy = false) }
+                    _githubState.update { it.copy(busy = false, checking = false) }
                 }
             }
         }
@@ -283,6 +288,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
     fun loadGithub() = askGithub(quietly = true) { readGithub() }
 
     fun checkGithub() = askGithub {
+        _githubState.update { it.copy(checking = true) }
         val settings = store.checkGithub()
         _githubState.update { it.copy(settings = settings) }
     }
