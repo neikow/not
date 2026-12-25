@@ -39,8 +39,8 @@ pub use import::{ImportReport, ImportSource};
 pub use issue_draft::IssueDraft;
 pub use links::{GithubIssue, GithubLink, IssueState, TaskLink};
 pub use not_protocol::{
-    CreateIssue, CreatedIssue, GithubRepoInfo, GithubStatus, IMAGE_SCHEME, PairingLink, ShareInfo,
-    claude_code_command, image_mime, is_image_id, mcp_url, share_url,
+    CreateIssue, CreatedIssue, GithubRepoChoice, GithubRepoInfo, GithubSettings, GithubStatus, IMAGE_SCHEME,
+    PairingLink, ShareInfo, claude_code_command, image_mime, is_image_id, mcp_url, share_url,
 };
 pub use notes::{Folder, NoteSort, NoteSummary, merge_bodies};
 pub use parse::{ParsedTask, Token, TokenKind, normalize_tag, parse_task, parse_task_at};

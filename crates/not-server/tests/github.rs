@@ -609,6 +609,139 @@ async fn only_a_sign_in_this_browser_started_is_accepted() {
     assert_eq!(names(&state), ["acme/three", "octocat/one", "octocat/two"]);
 }
 
+/// The `state` an app's sign-in link comes back with.
+async fn go_from_app(phone: &Phone, hub: &Shared) -> String {
+    let url = phone.client.connect_github().await.unwrap();
+    let (_, query) = url.split_once('?').unwrap();
+    let query: HashMap<&str, &str> = query.split('&').map(|p| p.split_once('=').unwrap()).collect();
+    hub.lock().unwrap().challenge = query["code_challenge"].to_owned();
+    query["state"].to_owned()
+}
+
+#[tokio::test]
+async fn an_app_connects_through_a_browser_that_isnt_signed_in() {
+    let (state, hub) = start().await;
+    let phone = Phone::new(&state).await;
+    let before = phone.client.github_settings().await.unwrap();
+    assert!(before.available && before.login.is_none() && before.repos.is_empty());
+
+    // Refused at GitHub: the link is used up.
+    let back = go_from_app(&phone, &hub).await;
+    let refused = format!("/github/callback?error=access_denied&state={back}");
+    assert!(
+        get(&state, &refused, "")
+            .await
+            .2
+            .contains("GitHub isn't connected")
+    );
+    let late = format!("/github/callback?code=good&state={back}");
+    assert_eq!(get(&state, &late, "").await.1, "/login");
+    assert_eq!(state.github_account().unwrap(), None);
+
+    let back = go_from_app(&phone, &hub).await;
+    let path = format!("/github/callback?code=good&state={back}");
+    let (status, _, html) = get(&state, &path, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("GitHub is connected"));
+    assert!(!html.contains("octocat"), "it may be anyone's browser");
+    assert_eq!(get(&state, &path, "").await.1, "/login", "works once");
+
+    let now = phone.client.github_settings().await.unwrap();
+    assert_eq!(now.login.as_deref(), Some("octocat"));
+    assert!(now.checked_at.is_some() && now.problem.is_none() && !now.signed_out);
+    assert_eq!(now.repos.len(), 2);
+
+    // Installing on more repositories ends in the same browser.
+    let installed = "/github/callback?code=good&installation_id=1&setup_action=install";
+    assert!(
+        get(&state, installed, "")
+            .await
+            .2
+            .contains("The app is installed")
+    );
+    assert_eq!(hub.lock().unwrap().minted, 1, "its code isn't used");
+}
+
+#[tokio::test]
+async fn a_sign_in_ends_where_it_was_started() {
+    let (state, hub) = start().await;
+    let phone = Phone::new(&state).await;
+    let cookie = sign_in(&state).await;
+    // One started in the web pages needs its browser's session.
+    let back = go_to_github(&state, &hub, &cookie).await;
+    let path = format!("/github/callback?code=good&state={back}");
+    assert_eq!(get(&state, &path, "").await.1, "/login");
+    assert_eq!(state.github_account().unwrap(), None);
+
+    // One started on a phone removed since connects nothing.
+    let back = go_from_app(&phone, &hub).await;
+    let device = state
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|d| d.name == "Phone")
+        .unwrap();
+    assert!(state.revoke(device.id).unwrap());
+    let path = format!("/github/callback?code=good&state={back}");
+    assert!(get(&state, &path, "").await.2.contains("GitHub isn't connected"));
+    assert_eq!(hub.lock().unwrap().minted, 0, "no code was traded");
+}
+
+#[tokio::test]
+async fn an_app_chooses_repositories_checks_and_disconnects() {
+    let (state, hub) = start().await;
+    let phone = Phone::new(&state).await;
+    connect(&state, &hub, &sign_in(&state).await).await;
+    phone.client.choose_github_repo(2, true).await.unwrap();
+    let repos = phone.client.github_settings().await.unwrap().repos;
+    assert_eq!(
+        repos.iter().map(|r| r.all_issues).collect::<Vec<_>>(),
+        [false, true]
+    );
+    phone.client.choose_github_repo(2, false).await.unwrap();
+    assert!(!phone.client.github_settings().await.unwrap().repos[1].all_issues);
+    let gone = phone.client.choose_github_repo(9, true).await.unwrap_err();
+    assert!(gone.to_string().contains("no longer installed"), "{gone}");
+
+    hub.lock().unwrap().repos.push(vec![repo(3, "acme/three")]);
+    assert_eq!(
+        phone.client.check_github().await.unwrap().repos[0].name,
+        "acme/three"
+    );
+    hub.lock().unwrap().down = true;
+    assert!(phone.client.check_github().await.unwrap().problem.is_some());
+    hub.lock().unwrap().down = false;
+
+    assert!(phone.client.disconnect_github().await.unwrap());
+    assert_eq!(phone.client.github_settings().await.unwrap().login, None);
+    assert_eq!(state.github_account().unwrap(), None);
+}
+
+#[tokio::test]
+async fn apps_are_told_when_the_server_has_no_github_app() {
+    let phone = Phone::new(&AppState::in_memory().unwrap()).await;
+    assert!(!phone.client.github_settings().await.unwrap().available);
+    let refused = phone.client.connect_github().await.unwrap_err();
+    assert!(
+        refused.to_string().contains("isn't set up for GitHub"),
+        "{refused}"
+    );
+    let (state, _hub) = start().await;
+    for (method, path) in [
+        ("GET", "settings"),
+        ("POST", "check"),
+        ("POST", "connect"),
+        ("POST", "disconnect"),
+        ("PUT", "repos/1"),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/v1/github/{path}"));
+        let (status, ..) = send(&state, request.body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn strangers_and_servers_without_an_app_get_nothing() {
     let (state, _hub) = start().await;

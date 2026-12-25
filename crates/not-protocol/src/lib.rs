@@ -206,6 +206,53 @@ pub struct GithubRepoInfo {
     pub private: bool,
 }
 
+/// GitHub as the owner sets it up (`GET /github/settings`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubSettings {
+    /// Whether the server has a GitHub App to connect with.
+    pub available: bool,
+    /// Who is connected, also when they have to sign in again.
+    pub login: Option<String>,
+    /// GitHub no longer accepts the sign-in.
+    pub signed_out: bool,
+    /// Unix millis; `None` until the first check since the server started.
+    pub checked_at: Option<i64>,
+    /// What went wrong at that check.
+    pub problem: Option<String>,
+    /// Where the app is installed, by name.
+    pub repos: Vec<GithubRepoChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubRepoChoice {
+    /// GitHub's.
+    pub id: i64,
+    /// `owner/name`.
+    pub name: String,
+    pub private: bool,
+    /// Every open issue comes in, not only the owner's.
+    pub all_issues: bool,
+}
+
+/// `PUT /github/repos/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseGithubRepo {
+    pub all_issues: bool,
+}
+
+/// Where a browser signs in to GitHub (`POST /github/connect`). Works once, for ten minutes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubSignIn {
+    pub url: String,
+}
+
+/// `POST /github/disconnect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubDisconnected {
+    /// Whether GitHub confirmed that the app's access is gone.
+    pub confirmed: bool,
+}
+
 /// Opens an issue from a task and links them (`POST /github/issues`, answered with [`CreatedIssue`]).
 /// Asking again for the same task never opens a second one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

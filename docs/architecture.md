@@ -241,7 +241,8 @@ the apps (Settings → Sync → Add an AI agent) or by `not-server mcp`. It's a 
 
 The server can act as a GitHub App its owner registers by hand ([ADR 0038](adr/0038-github-app.md), set up as in
 [github-app.md](github-app.md)). `crates/not-server/src/github.rs` signs in as the owner (OAuth with PKCE), keeps the
-access token renewed, and reads the repositories the app is installed on; `web/github.rs` is its page. `POST
+access token renewed, and reads the repositories the app is installed on; `web/github.rs` is its page, and
+`github/settings.rs` the same for the apps ([ADR 0046](adr/0046-github-settings-in-the-apps.md)). `POST
 /github/webhook` checks GitHub's signature and only sets off a check, which also runs at start and every 15 minutes.
 A check reads the open issues assigned to the owner, those of the chosen repositories and the reviews asked of the
 owner ([ADR 0042](adr/0042-reviews-as-tasks.md)), also in public repositories without the app
