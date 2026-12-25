@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.Key
@@ -73,6 +74,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -346,6 +348,8 @@ fun Field(
     keyboard: KeyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
     /** How many lines a long placeholder may wrap to in a one-line field; it keeps them while typing. */
     placeholderLines: Int = 1,
+    /** Shows dots for a secret. */
+    hidden: Boolean = false,
 ) {
     val colors = Not.colors
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -362,6 +366,7 @@ fun Field(
         textStyle = style.merge(color = colors.ink),
         cursorBrush = SolidColor(colors.accentInk),
         keyboardOptions = keyboard.copy(imeAction = imeAction),
+        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { onDone() }),
         modifier = modifier.then(
             if (onBackspaceWhenEmpty == null) Modifier

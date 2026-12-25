@@ -4,12 +4,15 @@ import android.content.Intent
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpServer
 import dev.lysen.not.NotApp
@@ -51,6 +54,9 @@ class GitHubSettingsTest {
     private fun connected(signedOut: Boolean = false) =
         """{"available":true,"login":"octocat","signed_out":$signedOut,"checked_at":1,"problem":null,"repos":[{"id":1,"name":"octocat/one","private":false,"all_issues":false},{"id":2,"name":"octocat/two","private":true,"all_issues":true}]}"""
 
+    private fun withToken(refused: Boolean = false) =
+        connected().dropLast(1) + ""","token":{"classic":false,"refused":$refused,"problem":null}}"""
+
     @After fun stop() {
         runBlocking { app.store.unpair() }
         server.stop(0)
@@ -69,6 +75,11 @@ class GitHubSettingsTest {
                 "/github/settings", "/github/check" -> settings?.let { 200 to it } ?: (404 to "")
                 "/github/connect" -> 200 to """{"url":"https://github.com/login/oauth/authorize?state=abc"}"""
                 "/github/disconnect" -> 200 to """{"confirmed":true}""".also { settings = nobody }
+                "/github/token" -> when {
+                    exchange.requestMethod == "DELETE" -> 200 to connected().also { settings = it }
+                    "github_pat_good" in sent -> 200 to withToken().also { settings = it }
+                    else -> 422 to "GitHub doesn't accept this token."
+                }
                 "/github/repos/1" -> choosing to if (choosing == 422) "The app is no longer installed on that repository." else ""
                 else -> 404 to ""
             }
@@ -165,6 +176,37 @@ class GitHubSettingsTest {
         waitFor("isn't set up for GitHub")
         assertFalse(shows("Connect GitHub"))
         assertTrue(shows("How to set it up"))
+    }
+
+    @Test
+    fun aTokenIsGivenReplacedAndRemoved() {
+        settings = connected()
+        open()
+        waitFor("Add a token")
+        compose.onNodeWithText("Add a token").performScrollTo().performClick()
+        waitFor("fine-grained one")
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("github_pat_bad")
+        compose.onNodeWithText("Save").performClick()
+        waitFor("doesn't accept this token")
+        field.performTextReplacement("github_pat_good")
+        compose.onNodeWithText("Save").performClick()
+        waitFor("Fine-grained token.")
+        assertTrue("""PUT /github/token {"token":"github_pat_good"}""" in asked)
+        assertFalse(shows("GitHub token"))
+        assertTrue(shows("Replace"))
+        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        waitFor("Add a token")
+        assertTrue("DELETE /github/token" in asked)
+    }
+
+    @Test
+    fun aRefusedTokenAsksForANewOne() {
+        settings = withToken(refused = true)
+        open()
+        waitFor("no longer accepts your token")
+        assertTrue(shows("Replace"))
+        assertFalse(shows("GitHub signed you out"))
     }
 
     @Test
