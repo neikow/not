@@ -248,10 +248,11 @@ access token renewed, and reads the repositories the app is installed on; `web/g
 /github/webhook` checks GitHub's signature and only sets off a check, which also runs at start and every 15 minutes.
 A check reads the open issues assigned to the owner, those of the chosen repositories and the reviews asked of the
 owner ([ADR 0042](adr/0042-reviews-as-tasks.md)), also in public repositories without the app
-([ADR 0044](adr/0044-public-repositories-without-the-app.md)), and hands them to
+([ADR 0044](adr/0044-public-repositories-without-the-app.md)) and, with the owner's personal access token, private ones
+(`github/token.rs`, [ADR 0049](adr/0049-a-token-for-other-private-repositories.md)), and hands them to
 `Store::follow_github` (`crates/not-core/src/links.rs`), which adds, renames, completes, reopens and trashes their tasks
 ([ADR 0039](adr/0039-tasks-linked-to-github-issues.md)). It also runs, without asking GitHub, when a device syncs.
-The account, tokens and chosen repositories are in the server's log database (`github_account`, `github_repo`), never
+The account, tokens and chosen repositories are in the server's log database (`github_account`, `github_repo`, `github_token`), never
 in the synced doc; the repositories' names are, for lists of one (`Store::follow_repos`, `repos.rs`,
 [ADR 0048](adr/0048-repositories-in-lists-and-quick-add.md)). An issue is opened from a task by `POST
 /v1/github/issues` (`github/create.rs`, [ADR 0045](adr/0045-issues-from-tasks.md)); what was sent waits in

@@ -32,6 +32,7 @@ use crate::{AppState, DeviceId, now_millis, random_token};
 
 pub(crate) mod create;
 pub(crate) mod settings;
+pub(crate) mod token;
 
 /// Webhooks bring changes within seconds; this catches those that never arrived, as GitHub doesn't
 /// send a failed delivery again.
@@ -124,6 +125,8 @@ pub(crate) struct Github {
     issues: Mutex<Vec<GithubIssue>>,
     /// Only used by who holds the turn.
     public: tokio::sync::Mutex<Public>,
+    /// Only changed by who holds the turn.
+    by_token: Mutex<token::ByToken>,
 }
 
 /// A browser sent to GitHub to sign in, by the `state` it has to come back with.
@@ -358,6 +361,7 @@ impl Github {
             waiting: Mutex::default(),
             issues: Mutex::default(),
             public: tokio::sync::Mutex::default(),
+            by_token: Mutex::default(),
         }
     }
 
@@ -848,6 +852,14 @@ impl AppState {
         let mut issues = found.issues;
         issues.extend(outside.issues.iter().filter(|i| !with_app(i.repo_id)).cloned());
         drop(outside);
+        self.check_by_token(github, me, &found.repos, &linked).await?;
+        for issue in &github.by_token.lock().unwrap().issues {
+            // Made public or given the app since the token last found it.
+            let known = |i: &GithubIssue| (i.repo_id, i.number) == (issue.repo_id, issue.number);
+            if !with_app(issue.repo_id) && !issues.iter().any(known) {
+                issues.push(issue.clone());
+            }
+        }
         *github.issues.lock().unwrap() = issues;
         self.follow_issues(github);
         self.follow_repos(&self.github_repos()?);
@@ -936,6 +948,7 @@ impl AppState {
         };
         if before.is_some_and(|id| id != user.id) {
             *github.public.lock().await = Public::default();
+            *github.by_token.lock().unwrap() = token::ByToken::default();
             self.release_issues(github);
         }
         let mut db = self.db.lock().unwrap();
@@ -943,6 +956,10 @@ impl AppState {
         // Another account: what was chosen for the one before doesn't apply.
         tx.execute(
             "DELETE FROM github_repo WHERE NOT EXISTS (SELECT 1 FROM github_account WHERE user_id = ?1)",
+            [user.id],
+        )?;
+        tx.execute(
+            "DELETE FROM github_token WHERE NOT EXISTS (SELECT 1 FROM github_account WHERE user_id = ?1)",
             [user.id],
         )?;
         tx.execute(
@@ -973,13 +990,15 @@ impl AppState {
                 .query_row("SELECT access_token FROM github_account", [], |r| r.get(0))
                 .optional()?;
             tx.execute_batch(
-                "DELETE FROM github_account; DELETE FROM github_repo; DELETE FROM github_sent;",
+                "DELETE FROM github_account; DELETE FROM github_repo; DELETE FROM github_sent;
+                 DELETE FROM github_token;",
             )?;
             tx.commit()?;
             token
         };
         *github.last_check.lock().unwrap() = None;
         *github.public.lock().await = Public::default();
+        *github.by_token.lock().unwrap() = token::ByToken::default();
         self.release_issues(github);
         let Some(token) = token.filter(|t| !t.is_empty()) else {
             return Ok(false);

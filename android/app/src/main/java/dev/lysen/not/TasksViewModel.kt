@@ -330,6 +330,24 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Gives the server a token, which this phone doesn't keep. [then] gets why it wasn't taken, if so. */
+    fun setGithubToken(token: String, then: (String?) -> Unit) = askGithub {
+        val problem = try {
+            val settings = store.setGithubToken(token)
+            _githubState.update { it.copy(settings = settings) }
+            null
+        } catch (e: NotException) {
+            e.userMessage
+        }
+        then(problem)
+    }
+
+    fun removeGithubToken(then: () -> Unit) = askGithub {
+        val settings = store.removeGithubToken()
+        _githubState.update { it.copy(settings = settings) }
+        then()
+    }
+
     fun issueDraft(taskId: String): IssueDraft? = run { store.issueDraft(taskId) }
 
     /** Opens an issue, also when its dialog is closed meanwhile; [then] gets why it didn't work, if so. */

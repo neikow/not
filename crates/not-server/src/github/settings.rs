@@ -5,7 +5,10 @@ use axum::Json;
 use axum::extract::Path;
 use axum::routing::{get, put};
 use axum::{Extension, Router};
-use not_protocol::{ChooseGithubRepo, GithubDisconnected, GithubRepoChoice, GithubSettings, GithubSignIn};
+use not_protocol::{
+    ChooseGithubRepo, GithubDisconnected, GithubRepoChoice, GithubSettings, GithubSignIn, GithubTokenInfo,
+    SetGithubToken,
+};
 
 use super::*;
 use crate::AppError;
@@ -18,6 +21,7 @@ pub fn api() -> Router<AppState> {
         .route("/github/connect", post(connect))
         .route("/github/disconnect", post(disconnect))
         .route("/github/repos/{id}", put(choose))
+        .route("/github/token", put(set_token).delete(remove_token))
 }
 
 /// A reason, for the user. Not 404, which tells an app that the server is too old for this.
@@ -60,6 +64,11 @@ fn read(state: &AppState) -> rusqlite::Result<GithubSettings> {
                 all_issues: r.all_issues,
             })
             .collect(),
+        token: state.github_token_state()?.map(|t| GithubTokenInfo {
+            classic: t.classic,
+            refused: t.refused,
+            problem: t.problem,
+        }),
     })
 }
 
@@ -98,4 +107,21 @@ async fn choose(
     }
     state.wake_github();
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_token(
+    State(state): State<AppState>,
+    Json(new): Json<SetGithubToken>,
+) -> Result<Json<GithubSettings>, Refusal> {
+    let github = github(&state)?;
+    let set = state.set_github_token(&github, &new.token).await;
+    set.map_err(|why| refuse(&why))?;
+    state.check_github().await;
+    read(&state).map(Json).map_err(failed)
+}
+
+async fn remove_token(State(state): State<AppState>) -> Result<Json<GithubSettings>, Refusal> {
+    let github = github(&state)?;
+    state.remove_github_token(&github).await.map_err(failed)?;
+    read(&state).map(Json).map_err(failed)
 }

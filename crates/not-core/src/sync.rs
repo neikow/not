@@ -612,6 +612,21 @@ mod client {
             Ok(())
         }
 
+        /// Gives the server a personal access token, for private repositories without the app. It isn't kept here.
+        pub async fn set_github_token(&self, token: &str) -> Result<not_protocol::GithubSettings> {
+            let request = self.http.put(format!("{}/github/token", self.base));
+            let new = not_protocol::SetGithubToken {
+                token: token.to_owned(),
+            };
+            Ok(self.ask_github(request.json(&new)).await?.json().await?)
+        }
+
+        /// Has the server forget the token.
+        pub async fn remove_github_token(&self) -> Result<not_protocol::GithubSettings> {
+            let request = self.http.delete(format!("{}/github/token", self.base));
+            Ok(self.ask_github(request).await?.json().await?)
+        }
+
         async fn ask_github(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
             let response = request.bearer_auth(&self.token).send().await;
             let response = response.map_err(|_| Error::Invalid("Your server can't be reached.".into()))?;

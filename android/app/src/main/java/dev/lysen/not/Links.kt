@@ -10,6 +10,8 @@ object Links {
     const val REPO = "https://github.com/neikow/not"
     /** How to register the server's GitHub App and install it. */
     const val GITHUB_GUIDE = "$REPO/blob/main/docs/github-app.md"
+    /** GitHub's form for a token that only reads issues and pull requests (ADR 0049). */
+    const val GITHUB_TOKEN = "https://github.com/settings/personal-access-tokens/new?name=not&issues=read&pull_requests=read"
     const val RELEASES = "$REPO/releases"
     const val PRIVACY = "$REPO/blob/main/PRIVACY.md"
 

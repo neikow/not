@@ -222,6 +222,7 @@ impl AppState {
         )?;
         db.execute_batch(github::SCHEMA)?;
         db.execute_batch(github::create::SCHEMA)?;
+        db.execute_batch(github::token::SCHEMA)?;
         mark_agents(&db)?;
         // Before anything can be appended: what this run adds must never pass for an earlier run's.
         db.execute(

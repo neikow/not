@@ -1,11 +1,14 @@
 package dev.lysen.not
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -23,10 +28,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.lysen.not.core.GithubSettings
+import dev.lysen.not.core.GithubTokenInfo
 import dev.lysen.not.ui.Button
 import dev.lysen.not.ui.ButtonDepth
 import dev.lysen.not.ui.ButtonKind
 import dev.lysen.not.ui.CardDialog
+import dev.lysen.not.ui.Field
 import dev.lysen.not.ui.Icon
 import dev.lysen.not.ui.Not
 import dev.lysen.not.ui.Spinner
@@ -108,6 +115,7 @@ private fun Connected(settings: GithubSettings, github: TasksViewModel.GithubSta
         }
     }
     GuideRow("Add repositories", R.drawable.ic_add)
+    TokenSection(settings.token, github.busy, viewModel, toasts)
     Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
         Button("Disconnect GitHub", { disconnecting = true }, kind = ButtonKind.Danger, enabled = !github.busy)
     }
@@ -130,6 +138,64 @@ private fun Connected(settings: GithubSettings, github: TasksViewModel.GithubSta
         ) { Text("For all your devices. Its tasks stay, as normal ones.", color = colors.inkMuted) }
     }
 }
+
+/** A token for private repositories where the app can't be installed (ADR 0049). */
+@Composable
+private fun TokenSection(token: GithubTokenInfo?, busy: Boolean, viewModel: TasksViewModel, toasts: ToastState) {
+    val colors = Not.colors
+    val scope = rememberCoroutineScope()
+    var giving by remember { mutableStateOf(false) }
+    Section("Private repositories without the app") {
+        when {
+            token == null -> Text("Where you can't install it, such as in an organization, a token brings in your issues and reviews.", color = colors.inkMuted)
+            token.refused -> Text("GitHub no longer accepts your token: it expired or was deleted. Nothing comes in from there until you replace it.", color = colors.danger)
+            token.classic -> Text("Classic token. It can read and change everything in every repository you can access, code included.", color = colors.inkMuted)
+            else -> Text("Fine-grained token. It reaches only the repositories you picked for it at GitHub, and the public ones.", color = colors.inkMuted)
+        }
+        token?.problem?.let { Text("Last try: $it", style = Not.type.caption, color = colors.danger) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(if (token == null) "Add a token" else "Replace", { giving = true }, kind = ButtonKind.Secondary, enabled = !busy)
+            if (token != null) {
+                Button("Remove", {
+                    viewModel.removeGithubToken {
+                        scope.launch { toasts.show("Token removed here. Delete it at GitHub too.") }
+                    }
+                }, kind = ButtonKind.Danger, enabled = !busy)
+            }
+        }
+    }
+    if (giving) TokenDialog(busy, viewModel) { giving = false }
+}
+
+@Composable
+private fun TokenDialog(busy: Boolean, viewModel: TasksViewModel, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val colors = Not.colors
+    // Not saveable: it would be written to the phone.
+    var typed by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val add = {
+        problem = null
+        viewModel.setGithubToken(typed) { why -> if (why == null) onClose() else problem = why }
+    }
+    CardDialog(
+        title = "GitHub token",
+        onDismiss = onClose,
+        buttons = {
+            Button("Cancel", onClose, kind = ButtonKind.Quiet)
+            Button("Save", add, enabled = typed.isNotBlank() && !busy)
+        },
+    ) {
+        Text("Best is a fine-grained one: it only reads issues and pull requests, in the repositories you pick, of one owner.", color = colors.inkMuted)
+        Button("Make one at GitHub", { Links.open(context, Links.GITHUB_TOKEN) }, kind = ButtonKind.Secondary)
+        Text("If the organization doesn't allow those, a classic one with the repo scope works, but it can also change code.", style = Not.type.caption, color = colors.inkMuted)
+        Field(typed, { typed = it }, "github_pat_…", Modifier.fillMaxWidth(), filled = true, hidden = true, keyboard = TokenKeyboard, onDone = { if (typed.isNotBlank() && !busy) add() })
+        problem?.let { Text(it, style = Not.type.caption, color = colors.danger) }
+        Text("It's kept on your server, not on this phone.", style = Not.type.caption, color = colors.inkMuted)
+    }
+}
+
+private val TokenKeyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
 
 /** GitHub's mark on a disc, as Sync has one; red when nothing comes in. */
 @Composable
