@@ -1,6 +1,6 @@
 package dev.lysen.not.screens
 
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -38,6 +38,7 @@ import java.util.concurrent.Executors
 @Config(sdk = [35], application = TestApp::class, qualifiers = "w411dp-h891dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class IssueFromTaskTest {
+    // v2: with v1, the dialog's effect resumes on the core's thread, and the answer sometimes never shows.
     @get:Rule val compose = createComposeRule()
 
     private val app get() = ApplicationProvider.getApplicationContext<NotApp>()
