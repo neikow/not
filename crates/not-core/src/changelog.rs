@@ -13,6 +13,18 @@ pub struct Release {
 /// Newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.7.0",
+        highlights: &[
+            "GitHub issues assigned to you and reviews asked of you come in as tasks, and are done when they're done on GitHub. You can also create an issue from a task. Update your server first, then set it up in Settings → GitHub on Android, or in the web companion.",
+            "Your lists in any order, built-in and smart ones mixed, and the ones you don't use hidden. A new list, All tasks, shows every open task.",
+            "Tasks with subtasks can be folded in the lists.",
+            "Calendar apps can show your tasks with a date, through a private link from the web companion.",
+            "Backups now hold the pictures in your notes. Earlier versions can't open these backups.",
+            "AI agents can add a whole plan in one go, subtasks included.",
+            "Fixed: monthly tasks on the 31st drifting to an earlier day, subtasks ringing after the task above them was completed, one refused picture holding up all the others, and devices missing changes after the server was restored from a backup.",
+        ],
+    },
+    Release {
         version: "0.6.1",
         highlights: &[
             "AI agents such as Claude Code can read and change your tasks, notes and workouts, through your own sync server. Add one in Settings → Sync, once the server is updated too.",
