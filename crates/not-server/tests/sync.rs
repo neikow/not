@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ fn day() -> not_core::date::Date {
 }
 use not_protocol::Poke;
 use not_server::AppState;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 fn today() -> not_core::date::Date {
@@ -360,6 +362,80 @@ async fn live_sync_propagates_both_ways() {
     let milk = phone.all_tasks().unwrap()[0].id.clone();
     phone.set_completed(&milk, true, today()).unwrap();
     wait_until(|| mac.all_tasks().unwrap()[0].completed_at.is_some()).await;
+}
+
+/// A way to `base` on which WebSockets can go silent without closing, as when a phone changes networks.
+/// Returns its address, how many sockets were opened, and what silences those open by then.
+async fn flaky_way_to(base: &str) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let to = base.trim_start_matches("http://").to_owned();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (opened, silenced) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let counts = (opened.clone(), silenced.clone());
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = listener.accept().await {
+            let (to, opened, silenced) = (to.clone(), counts.0.clone(), counts.1.clone());
+            tokio::spawn(async move {
+                let mut far = tokio::net::TcpStream::connect(to).await.unwrap();
+                let (mut up, mut down) = ([0; 4096], [0; 4096]);
+                let mut socket = None;
+                loop {
+                    tokio::select! {
+                        n = near.read(&mut up) => {
+                            let Ok(n @ 1..) = n else { return };
+                            if up[..n].starts_with(b"GET /v1/ws") {
+                                socket = Some(opened.fetch_add(1, Ordering::SeqCst));
+                            }
+                            if socket.is_none_or(|s| s >= silenced.load(Ordering::SeqCst)) {
+                                far.write_all(&up[..n]).await.unwrap();
+                            }
+                        }
+                        n = far.read(&mut down) => {
+                            let Ok(n @ 1..) = n else { return };
+                            if socket.is_none_or(|s| s >= silenced.load(Ordering::SeqCst)) {
+                                near.write_all(&down[..n]).await.unwrap();
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (address, opened, silenced)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_sync_notices_a_socket_that_went_silent() {
+    let server = Server::start().await;
+    let (address, opened, silenced) = flaky_way_to(&server.base).await;
+    let credentials = Credentials {
+        server_url: address,
+        ..server.pair("Phone").await
+    };
+    let phone = Arc::new(Store::open_in_memory().unwrap());
+    let client = SyncClient::from_credentials(&credentials);
+    let _live = LiveSync::start(&tokio::runtime::Handle::current(), phone.clone(), client, |_| {});
+    let (mac, mac_client) = (Store::open_in_memory().unwrap(), server.client("Mac").await);
+    mac.add_task(INBOX, "before", day()).unwrap();
+    mac_client.sync(&mac).await.unwrap();
+    wait_until(|| phone.all_tasks().unwrap().len() == 1).await;
+
+    silenced.store(opened.load(Ordering::SeqCst), Ordering::SeqCst);
+    phone.add_task(INBOX, "asks", day()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while mac.all_tasks().unwrap().len() < 2 {
+        assert!(Instant::now() < deadline, "the phone's change was pushed");
+        mac_client.sync(&mac).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The answer comes after the phone's round, so only a poke tells of it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    mac.add_task(INBOX, "answer", day()).unwrap();
+    mac_client.sync(&mac).await.unwrap();
+    while phone.all_tasks().unwrap().len() < 3 {
+        assert!(Instant::now() < deadline, "the phone never heard of the answer");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

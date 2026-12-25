@@ -137,7 +137,9 @@ Client sync loop (`LiveSync` in `not-core`): push (export updates since the serv
 → pull (import since cursor) → advance cursor. Triggered by local commits (150 ms debounce), WebSocket
 pokes, app foreground (`sync_now`), and every 60 s as a safety net. Failures back off from 1 s to 30 s;
 a 401 (device revoked) pauses sync until the user pairs again. The server sends its head on WebSocket
-connect, so a reconnect always catches up. Pairing (again) resets the cursor and server version vector,
+connect, so a reconnect always catches up. With each local change, on coming to the foreground and after 30 s of quiet,
+the client pings the WebSocket, and reconnects when nothing comes back within 5 s: a phone can hold a dead one without
+hearing of it. Pairing (again) resets the cursor and server version vector,
 so a new or reset server receives the full history.
 
 Restored servers: each start of the server is a *run*, with a random id and the log's head at that moment.
