@@ -1,7 +1,7 @@
 # 0048 — `@owner/repo` in smart lists and quick add
 
-Status: proposed (2026-12-25). Would build on [0014](0014-tags-and-smart-lists.md),
-[0039](0039-tasks-linked-to-github-issues.md) and [0045](0045-issues-from-tasks.md). Nothing of it is built.
+Status: accepted (2026-12-25). Builds on [0014](0014-tags-and-smart-lists.md),
+[0039](0039-tasks-linked-to-github-issues.md) and [0045](0045-issues-from-tasks.md). Not built yet.
 
 ## Context
 A smart list should be able to show one GitHub repository (#146), and a task typed with `@owner/repo` should become an
