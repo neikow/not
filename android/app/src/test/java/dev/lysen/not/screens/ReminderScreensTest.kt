@@ -22,9 +22,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Where a reminder leads, and allowing them, in the app as the system starts it. */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = TestApp::class, qualifiers = "w411dp-h891dp")
 class ReminderScreensTest {
     @get:Rule val compose = createEmptyComposeRule()
