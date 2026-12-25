@@ -18,6 +18,7 @@ mod notes;
 mod parse;
 mod picks;
 mod projection;
+mod repos;
 mod schedule;
 mod search;
 mod starter;
@@ -45,6 +46,7 @@ pub use not_protocol::{
 pub use notes::{Folder, NoteSort, NoteSummary, merge_bodies};
 pub use parse::{ParsedTask, Token, TokenKind, normalize_tag, parse_task, parse_task_at};
 pub use picks::{FilterPicks, FilterWhen};
+pub use repos::{Repo, RepoCompletion};
 pub use schedule::{Freq, Repeat, Schedule, due_label};
 pub use search::{HabitHit, SearchResults};
 pub use starter::STARTER_TAG;

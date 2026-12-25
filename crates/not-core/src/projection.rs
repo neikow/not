@@ -14,6 +14,7 @@ use rusqlite::{Connection, params};
 
 use crate::Result;
 use crate::links::{LINK, LINK_REPO, LINK_URL};
+use crate::repos::repo_of;
 
 pub const KIND: &str = "kind";
 /// Lists from before ADR 0014; [`crate::views`] turns them into tags and saved views.
@@ -48,6 +49,7 @@ pub struct Roots {
     pub habit_log: ContainerID,
     pub notes: ContainerID,
     pub workouts: ContainerID,
+    pub repos: ContainerID,
 }
 
 #[derive(Debug, Default)]
@@ -60,6 +62,8 @@ pub struct Dirty {
     pub notes: TreeDirty,
     /// Anything in the workouts tree; it is small and re-projected whole.
     pub workouts: bool,
+    /// Any repository; they are few and re-projected whole.
+    pub repos: bool,
 }
 
 impl Dirty {
@@ -69,6 +73,7 @@ impl Dirty {
             && self.habit_log.is_empty()
             && self.notes.is_empty()
             && !self.workouts
+            && !self.repos
     }
 
     pub fn record(&mut self, roots: &Roots, event: &DiffEvent) {
@@ -91,6 +96,8 @@ impl Dirty {
                     }));
             } else if under(&roots.workouts) {
                 self.workouts = true;
+            } else if under(&roots.repos) {
+                self.repos = true;
             } else if under(&roots.notes) {
                 self.notes.record(&roots.notes, change);
             } else {
@@ -209,15 +216,15 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
     db.execute(
         "INSERT INTO task (id, parent_id, title, notes, completed_at, position,
                            start, time, deadline, someday, priority, repeat, tags,
-                           link, link_repo, link_url)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           link, link_repo, link_url, repo)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
             parent_id = excluded.parent_id, title = excluded.title, notes = excluded.notes,
             completed_at = excluded.completed_at, position = excluded.position,
             start = excluded.start, time = excluded.time, deadline = excluded.deadline,
             someday = excluded.someday, priority = excluded.priority, repeat = excluded.repeat,
             tags = excluded.tags, link = excluded.link, link_repo = excluded.link_repo,
-            link_url = excluded.link_url",
+            link_url = excluded.link_url, repo = excluded.repo",
         params![
             id.to_string(),
             parent_id.map(|p| p.to_string()),
@@ -235,6 +242,7 @@ fn project_node(tree: &LoroTree, db: &Connection, id: TreeID) -> Result<()> {
             meta_str(&meta, LINK),
             meta_str(&meta, LINK_REPO),
             meta_str(&meta, LINK_URL),
+            repo_of(&meta),
         ],
     )?;
     Ok(())

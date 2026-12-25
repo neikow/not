@@ -18,6 +18,7 @@ use crate::projection::{
     self, COMPLETED_AT, DEADLINE, DELETED_AT, DUE, DUE_TIME, Dirty, KIND, KIND_TASK, NOTES, PRIORITY, REPEAT,
     Roots, SOMEDAY, TAGS, TITLE, meta_bool, meta_i64, meta_str, meta_text,
 };
+use crate::repos::{self, REPO};
 use crate::schedule::{Repeat, Schedule};
 use crate::sync::SyncRound;
 use crate::{Error, Result, habits, notes, storage, sync, workouts};
@@ -46,6 +47,7 @@ const NOTE_SORT: &str = "note_sort";
 const WORKOUT_PINS: &str = "workout_pins";
 /// Issue → what became of it; see [`crate::links`].
 const LINKS: &str = "links";
+const REPOS: &str = "repos";
 
 /// Completed tasks stay in their list this long; after that only the Logbook and views naming
 /// `done` show them.
@@ -135,6 +137,8 @@ pub struct Task {
     pub tags: Vec<String>,
     /// The GitHub issue or review it follows, which decides its title and whether it's done.
     pub link: Option<TaskLink>,
+    /// `owner/name` of its GitHub repository: the link's, else its own (see [`Store::set_repo`]).
+    pub repo: Option<String>,
 }
 
 /// A task to add, with its subtasks (see [`Store::add_tasks`]).
@@ -147,6 +151,8 @@ pub struct NewTask {
     /// As in [`Task::priority`].
     pub priority: u8,
     pub tags: Vec<String>,
+    /// `owner/name` of a known GitHub repository; others are left out.
+    pub repo: Option<String>,
     pub subtasks: Vec<NewTask>,
 }
 
@@ -168,18 +174,22 @@ impl NewTask {
                 .map(|t| parse::normalize_tag(t))
                 .filter(|t| !t.is_empty())
                 .collect(),
+            repo: self.repo.clone(),
             subtasks: self.subtasks.iter().map(Self::checked).collect::<Result<_>>()?,
         })
     }
 
-    fn fill(&self, tree: &LoroTree, id: TreeID) -> Result<()> {
+    fn fill(&self, store: &Store, tree: &LoroTree, id: TreeID) -> Result<()> {
         let meta = tree.get_meta(id)?;
         fill_task(&meta, &self.title, &self.schedule, self.priority, &self.tags)?;
         if !self.notes.trim().is_empty() {
             write_notes(&meta, &self.notes)?;
         }
+        if let Some(repo) = self.repo.as_deref().and_then(|name| store.repo_id(name)) {
+            meta.insert(REPO, repo)?;
+        }
         for subtask in &self.subtasks {
-            subtask.fill(tree, tree.create(TreeParentId::Node(id))?)?;
+            subtask.fill(store, tree, tree.create(TreeParentId::Node(id))?)?;
         }
         Ok(())
     }
@@ -257,6 +267,8 @@ pub struct Store {
     pub(crate) note_sort: LoroMap,
     pub(crate) workout_pins: LoroMap,
     pub(crate) links: LoroMap,
+    /// See [`crate::repos`].
+    pub(crate) repos: LoroMap,
     pub(crate) inner: Mutex<Inner>,
     dirty: Arc<Mutex<Dirty>>,
     /// This session's local edits; remote changes are never undone.
@@ -333,6 +345,7 @@ impl Store {
         let note_sort = doc.get_map(NOTE_SORT);
         let workout_pins = doc.get_map(WORKOUT_PINS);
         let links = doc.get_map(LINKS);
+        let repos = doc.get_map(REPOS);
 
         let tx = db.transaction()?;
         if storage::needs_compaction(&tx, WORKSPACE)? {
@@ -343,6 +356,7 @@ impl Store {
             habits::rebuild(&habits, &habit_log, &tx)?;
             notes::rebuild(&notes, &tx)?;
             workouts::rebuild(&workouts, &tx)?;
+            repos::rebuild(&repos, &tx)?;
         }
         let server_vv = storage::kv_get(&tx, SERVER_VV_KEY)?
             .map(|b| VersionVector::decode(&b))
@@ -360,6 +374,7 @@ impl Store {
                 habit_log: habit_log.id(),
                 notes: notes.id(),
                 workouts: workouts.id(),
+                repos: repos.id(),
             };
             doc.subscribe_root(Arc::new(move |event| {
                 dirty.lock().unwrap().record(&roots, &event);
@@ -397,6 +412,7 @@ impl Store {
             note_sort,
             workout_pins,
             links,
+            repos,
             dirty,
             history,
             edits: AtomicU64::new(0),
@@ -453,6 +469,7 @@ impl Store {
                     task.priority = d.priority;
                 }
                 task.tags.extend(d.tags);
+                task.repo = task.repo.or(d.repo);
             }
             ready.push((parent, task));
         }
@@ -467,7 +484,7 @@ impl Store {
                 {
                     tree.mov_after(id, prev)?;
                 }
-                task.fill(tree, id)?;
+                task.fill(self, tree, id)?;
                 ids.push(id.to_string());
             }
             Ok(ids)
@@ -491,6 +508,7 @@ impl Store {
         }
         let (parent, defaults) = self.target(target, today)?;
         let defaults = defaults.unwrap_or_default();
+        let repo = defaults.repo.as_deref().and_then(|name| self.repo_id(name));
         self.write(|tree| {
             let mut levels: Vec<(usize, TreeID)> = Vec::new();
             let mut tops = Vec::new();
@@ -534,6 +552,9 @@ impl Store {
                 };
                 let meta = tree.get_meta(id)?;
                 fill_task(&meta, &clean_title(&title)?, &schedule, priority, &tags)?;
+                if let Some(repo) = repo.filter(|_| levels.is_empty()) {
+                    meta.insert(REPO, repo)?;
+                }
                 if line.done {
                     meta.insert(COMPLETED_AT, now_millis())?;
                 }
@@ -1137,6 +1158,9 @@ impl Store {
         if dirty.workouts {
             workouts::rebuild(&self.workouts, &tx)?;
         }
+        if dirty.repos {
+            repos::rebuild(&self.repos, &tx)?;
+        }
         tx.commit()?;
         *saved_vv = vv;
         Ok(true)
@@ -1175,7 +1199,8 @@ pub(crate) fn new_doc() -> LoroDoc {
 pub(crate) const SERVER_VV_KEY: &str = "server_vv:workspace";
 
 pub(crate) const TASK_COLUMNS: &str = "t.id, t.parent_id, t.title, t.notes, t.completed_at, t.start, t.time, \
-     t.deadline, t.someday, t.priority, t.repeat, t.tags, t.link, t.link_repo, t.link_url";
+     t.deadline, t.someday, t.priority, t.repeat, t.tags, t.link, t.link_repo, t.link_url, \
+     coalesce((SELECT r.name FROM repo r WHERE r.id = t.repo), iif(t.link IS NULL, NULL, t.link_repo))";
 
 pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let tags: String = r.get(11)?;
@@ -1204,6 +1229,7 @@ pub(crate) fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
             })
             .transpose()?
             .flatten(),
+        repo: r.get(15)?,
     })
 }
 
@@ -1383,7 +1409,7 @@ fn shifted(schedule: Schedule, days: i64) -> Schedule {
     }
 }
 
-/// Copies what a logged occurrence keeps of a task: title, priority, tags, notes, and with
+/// Copies what a logged occurrence keeps of a task: title, priority, tags, repository, notes, and with
 /// `schedule` its dates (without the repeat).
 fn copy_task(from: &LoroMap, to: &LoroMap, schedule: Option<Schedule>) -> Result<()> {
     to.insert(KIND, KIND_TASK)?;
@@ -1399,6 +1425,9 @@ fn copy_task(from: &LoroMap, to: &LoroMap, schedule: Option<Schedule>) -> Result
     }
     write_priority(to, meta_i64(from, PRIORITY).unwrap_or(0) as u8)?;
     write_tags(to, &projection::tags_of(from))?;
+    if let Some(repo) = repos::repo_of(from) {
+        to.insert(REPO, repo)?;
+    }
     if let Some(notes) = meta_text(from, NOTES).filter(|n| !n.is_empty()) {
         to.ensure_mergeable_text(NOTES)?
             .update(&notes, Default::default())

@@ -1,5 +1,6 @@
 package dev.lysen.not
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +57,7 @@ fun ViewEditor(draft: ViewDraft, state: UiState, viewModel: TasksViewModel, onDo
     var missing by remember { mutableStateOf(false) }
     val problem = remember(query) { if (query.isBlank()) null else viewModel.checkQuery(query) }
     val count = remember(query, problem) { if (query.isBlank() || problem != null) null else viewModel.countQuery(query) }
+    val repos = remember { viewModel.repos() }
     val suggested = picks?.let(::picksTitle)?.ifEmpty { null } ?: query.trim()
     fun save() {
         if (query.isBlank() || problem != null) {
@@ -97,8 +99,19 @@ fun ViewEditor(draft: ViewDraft, state: UiState, viewModel: TasksViewModel, onDo
                     maxLines = if (typing) 2 else 1,
                 )
             }
+            if (typing && repos.isNotEmpty()) {
+                val found = remember(query) { viewModel.completeRepo(query) }
+                // As tall without any: nothing below moves while typing.
+                Row(
+                    Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    found.forEach { repo -> Chip("@${repo.name}", false, { change(repo.query + " ") }) }
+                }
+            }
             if (!typing && picks != null) {
-                PickGroups(picks, state.tags.map { it.name }, onChange = { change(picksQuery(it)) })
+                PickGroups(picks, state.tags.map { it.name }, repos, onChange = { change(picksQuery(it)) })
             }
             // Back to the choices only when they can say what's typed.
             if (!typing || picks != null) {
@@ -113,12 +126,12 @@ fun ViewEditor(draft: ViewDraft, state: UiState, viewModel: TasksViewModel, onDo
     }
 }
 
-/** Tags shown before "All tags". */
+/** Tags and repositories shown before "All tags" and "All repositories". */
 private const val FIRST_TAGS = 8
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PickGroups(picks: FilterPicks, tags: List<String>, onChange: (FilterPicks) -> Unit) {
+private fun PickGroups(picks: FilterPicks, tags: List<String>, repos: List<String>, onChange: (FilterPicks) -> Unit) {
     var allTags by remember { mutableStateOf(tags.size <= FIRST_TAGS + 1) }
     // Those picked when it opened come along, even far down the list or no longer on any task.
     val opened = remember { picks.tags }
@@ -142,6 +155,21 @@ private fun PickGroups(picks: FilterPicks, tags: List<String>, onChange: (Filter
         }
         if (!allTags) Chip("All ${tags.size} tags", false, { allTags = true }, quiet = true)
         Chip("No tag", picks.untagged, { onChange(picks.copy(tags = emptyList(), untagged = !picks.untagged)) })
+    }
+    var allRepos by remember { mutableStateOf(repos.size <= FIRST_TAGS + 1) }
+    // As with tags, the one picked when it opened comes along.
+    val openedRepo = remember { picks.repo }
+    val shownRepos = (if (allRepos) repos else repos.take(FIRST_TAGS)).let { some ->
+        some + listOfNotNull(openedRepo, picks.repo).filter { repo -> some.none { it.equals(repo, ignoreCase = true) } }.distinctBy { it.lowercase() }
+    }
+    if (shownRepos.isNotEmpty()) {
+        PickGroup("Repository", hint = "one") {
+            shownRepos.forEach { repo ->
+                val on = repo.equals(picks.repo, ignoreCase = true)
+                Chip("@$repo", on, { onChange(picks.copy(repo = if (on) null else repo)) })
+            }
+            if (!allRepos) Chip("All ${repos.size} repositories", false, { allRepos = true }, quiet = true)
+        }
     }
     PickGroup("When", hint = "one") {
         for ((label, at) in WHENS) {

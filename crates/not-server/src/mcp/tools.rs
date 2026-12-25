@@ -591,6 +591,7 @@ fn task_json(task: &Task) -> Map<String, Value> {
         "tags": task.tags,
         "parent_id": task.parent_id,
         "github": task.link.as_ref().map(|l| l.url.as_str()),
+        "repository": task.repo,
     })))
 }
 
@@ -917,6 +918,7 @@ impl TaskToAdd {
             repeat: None,
             tags: Vec::new(),
             link: None,
+            repo: None,
         };
         let was = Fields::of(&blank);
         let schedule = form::schedule(store, &blank, &self.planned.typed_over(&was), &was, today)?;
@@ -926,6 +928,7 @@ impl TaskToAdd {
             schedule: schedule.unwrap_or_default(),
             priority: self.planned.priority()?.unwrap_or(0),
             tags: self.tags,
+            repo: None,
             subtasks: Vec::new(),
         })
     }

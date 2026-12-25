@@ -2227,3 +2227,57 @@ async fn lists_are_moved_and_hidden_in_the_browser() {
     let (_, location, _) = send(&state, post("/lists/inbox/show", "shown=true", None)).await;
     assert_eq!(location.as_deref(), Some("/login"));
 }
+
+#[tokio::test]
+async fn a_list_and_a_task_have_a_repository_in_the_browser() {
+    let (state, base) = start().await;
+    let (client, phone, cookie) = phone_and_browser(&state, &base).await;
+    let c = Some(cookie.as_str());
+    let (_, _, html) = send(&state, get("/lists/new", c)).await;
+    assert!(!html.contains("Repository"), "nothing to choose from");
+
+    let repo = |id, name: &str| not_core::Repo {
+        id,
+        name: name.into(),
+        private: false,
+    };
+    phone
+        .follow_repos(&[repo(1, "acme/app"), repo(2, "acme/<b>site")])
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+
+    // Picked.
+    let (_, _, html) = send(&state, get("/lists/new?q=%40Acme%2FApp", c)).await;
+    assert!(html.contains(r#"name="repo" value="acme/app" checked"#), "{html}");
+    assert!(html.contains("acme/&lt;b&gt;site") && !html.contains("<b>site"));
+    let picked = form(&[("title", ""), ("when", ""), ("repo", "acme/app")]);
+    let (_, location, _) = send(&state, post("/lists/new", &picked, c)).await;
+    let list = location.unwrap();
+    client.sync(&phone).await.unwrap();
+    let views = phone.views(utc_today()).unwrap();
+    assert!(views.iter().any(|v| v.query == "@acme/app"));
+
+    // Typed: the ones that finish it are offered.
+    let typed = form(&[("title", ""), ("query", "#bug -@AP")]);
+    let (_, _, said) = send(&state, post("/lists/preview", &typed, c)).await;
+    let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(
+        said["repos"],
+        serde_json::json!([{ "name": "acme/app", "query": "#bug -@acme/app" }])
+    );
+
+    // A task's own, shown and taken off again.
+    let id = phone
+        .add_task(list.trim_start_matches("/l/"), "Plan", today())
+        .unwrap();
+    client.sync(&phone).await.unwrap();
+    let page = format!("/t/{id}");
+    let (_, _, html) = send(&state, get(&page, c)).await;
+    assert!(html.contains("<option selected>acme/app</option>"), "{html}");
+    assert!(!html.contains("<b>site"));
+    let was = value(&html, "was");
+    let sent = form(&[("title", "Plan"), ("priority", "0"), ("repo", ""), ("was", &was)]);
+    send(&state, post(&page, &sent, c)).await;
+    client.sync(&phone).await.unwrap();
+    assert_eq!(phone.task_by_id(&id).unwrap().repo, None);
+}

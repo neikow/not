@@ -14,6 +14,7 @@ use crate::date::Date;
 use crate::filter::{Candidate, Defaults, Query, rename_tag_in};
 use crate::parse::normalize_tag;
 use crate::projection::{self, DELETED_AT, KIND_LIST, KIND_TASK, TAGS, TITLE, meta_i64, meta_str};
+use crate::repos::REPO;
 use crate::store::{
     ALL_TASKS, ARCHIVE_AFTER_MS, INBOX, Outline, SOMEDAY_VIEW, Store, TODAY, Task, TaskSort, UPCOMING,
     now_millis, push_subtree, tree_id, write_tags,
@@ -58,6 +59,8 @@ struct Context {
     index: HashMap<String, usize>,
     /// Own tags plus ancestors'.
     tags: Vec<Vec<String>>,
+    /// Own repository, else the nearest ancestor's.
+    repos: Vec<Option<String>>,
     deferred: Vec<bool>,
     /// An ancestor is completed.
     under_done: Vec<bool>,
@@ -72,6 +75,7 @@ impl Context {
             tasks,
             index,
             tags: vec![Vec::new(); n],
+            repos: vec![None; n],
             deferred: vec![false; n],
             under_done: vec![false; n],
         };
@@ -94,6 +98,7 @@ impl Context {
         let own_deferred =
             (start.is_some_and(|s| s > today) || task.someday) && !deadline.is_some_and(|d| d <= today);
         let mut tags = task.tags.clone();
+        let mut repo = task.repo.clone();
         let (mut deferred, mut under_done) = (own_deferred, false);
         if let Some(p) = task.parent_id.as_ref().and_then(|p| self.index.get(p)).copied() {
             self.resolve(p, today, done);
@@ -102,10 +107,12 @@ impl Context {
                     tags.push(tag.clone());
                 }
             }
+            repo = repo.or_else(|| self.repos[p].clone());
             deferred |= self.deferred[p];
             under_done = self.under_done[p] || self.tasks[p].completed_at.is_some();
         }
         self.tags[i] = tags;
+        self.repos[i] = repo;
         self.deferred[i] = deferred;
         self.under_done[i] = under_done;
     }
@@ -122,6 +129,7 @@ impl Context {
             priority: t.priority,
             repeating: t.repeat.is_some(),
             tags: &self.tags[i],
+            repo: self.repos[i].as_deref(),
             deferred: self.deferred[i],
             done: t.completed_at.is_some(),
         }
@@ -598,6 +606,13 @@ impl Store {
             }
         }
         let retag = tags != task.tags;
+        let mut repo = None;
+        if task.repo.is_none() {
+            repo = self.inherited_repo(task.parent_id.as_deref())?;
+            if repo == self.inherited_repo(parent)? {
+                repo = None;
+            }
+        }
         // At the top level, its place among the rows the view shows (manual order only).
         let order = if parent.is_none() && self.view_sort(view) == TaskSort::Manual && view != UPCOMING {
             let query = self.view_query(view)?;
@@ -625,6 +640,9 @@ impl Store {
             if retag {
                 write_tags(&self.tasks.get_meta(node)?, &tags)?;
             }
+            if let Some(repo) = repo {
+                self.tasks.get_meta(node)?.insert(REPO, repo)?;
+            }
             if let Some(shown) = &order {
                 let map = self.view_order.ensure_mergeable_map(view)?;
                 for (i, task) in shown.iter().enumerate() {
@@ -651,6 +669,19 @@ impl Store {
         Ok(tags)
     }
 
+    /// The repository a task under `parent` is in through it, unless it has its own.
+    fn inherited_repo(&self, parent: Option<&str>) -> Result<Option<i64>> {
+        let mut at = parent.map(str::to_owned);
+        while let Some(id) = at {
+            let task = self.task(&id)?;
+            if let Some(repo) = task.repo {
+                return Ok(self.repo_id(&repo));
+            }
+            at = task.parent_id;
+        }
+        Ok(None)
+    }
+
     pub(crate) fn outdent(&self, id: &str, view: Option<&str>) -> Result<bool> {
         let node = self.node(id, &[KIND_TASK])?;
         let Some(TreeParentId::Node(parent)) = self.tasks.parent(node) else {
@@ -660,7 +691,13 @@ impl Store {
             return Ok(false);
         }
         let to_top = !matches!(self.tasks.parent(parent), Some(TreeParentId::Node(_)));
-        let mut tags = self.task(id)?.tags;
+        let task = self.task(id)?;
+        // As with its tags below: it stays in the lists it was in.
+        let repo = match task.repo {
+            None if to_top => self.inherited_repo(Some(&parent.to_string()))?,
+            _ => None,
+        };
+        let mut tags = task.tags;
         if to_top {
             let mut above = self.task(&parent.to_string())?;
             loop {
@@ -685,6 +722,9 @@ impl Store {
             tree.mov_after(node, parent)?;
             if to_top {
                 write_tags(&tree.get_meta(node)?, &tags)?;
+            }
+            if let Some(repo) = repo {
+                tree.get_meta(node)?.insert(REPO, repo)?;
             }
             if let Some((v, key)) = &place {
                 self.view_order.ensure_mergeable_map(v)?.insert(id, *key)?;
@@ -834,7 +874,6 @@ impl Store {
             .into_iter()
             .filter(|t| t.tags.iter().any(|x| x == old))
             .collect();
-        let views = self.saved_views_raw();
         self.write(|tree| {
             for task in &tasks {
                 let mut tags: Vec<String> = task.tags.iter().filter(|t| *t != old).cloned().collect();
@@ -846,14 +885,20 @@ impl Store {
                 write_tags(&tree.get_meta(tree_id(&task.id)?)?, &tags)?;
             }
             if let Some(new) = new {
-                for (_, view) in &views {
-                    if let Some(q) = meta_str(view, QUERY).and_then(|q| rename_tag_in(&q, old, new)) {
-                        view.insert(QUERY, q)?;
-                    }
-                }
+                self.rewrite_queries(|q| rename_tag_in(q, old, new))?;
             }
             Ok(())
         })
+    }
+
+    /// Changes the saved views' filters, within a write.
+    pub(crate) fn rewrite_queries(&self, change: impl Fn(&str) -> Option<String>) -> Result<()> {
+        for (_, view) in self.saved_views_raw() {
+            if let Some(q) = meta_str(&view, QUERY).and_then(|q| change(&q)) {
+                view.insert(QUERY, q)?;
+            }
+        }
+        Ok(())
     }
 
     // ---- migration ------------------------------------------------------------------------

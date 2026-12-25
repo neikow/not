@@ -49,6 +49,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The app's screens on the JVM, through the whole shell (tab bar, settings, first run), with the
@@ -56,6 +57,7 @@ import org.robolectric.annotation.Config
  */
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = TestApp::class)
 class ScreensTest {
     @get:Rule val compose = createComposeRule()
@@ -818,11 +820,15 @@ class ScreensTest {
     @Config(qualifiers = "w411dp-h891dp")
     fun leavingANoteSavesItAndComesBackToItsPlaceInTheList() {
         val store = app.store
-        val ids = (1..20).map { store.createNote(null, "Note number $it\nline\nline") }
+        // Made in one millisecond, they would come in any order.
+        val ids = (1..20).map { store.createNote(null, "Note number $it\nline\nline").also { Thread.sleep(2) } }
         dev.lysen.not.FirstRun.done(app)
         showApp(Tab.Notes)
         // The oldest is last.
         compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Note number 1"))
+        // To the very end: until then the tab bar may cover it.
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp() }
+        compose.waitForIdle()
         compose.onNodeWithText("Note number 1").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Back").performClick()

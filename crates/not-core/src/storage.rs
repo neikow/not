@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::Result;
 
 /// Bump when the read-model tables change; a mismatch triggers a full rebuild from the docs.
-pub const READ_MODEL_VERSION: i64 = 16;
+pub const READ_MODEL_VERSION: i64 = 17;
 
 /// Local update rows per doc before they are folded into a snapshot on open.
 const COMPACT_AFTER: i64 = 200;
@@ -51,6 +51,7 @@ pub fn ensure_read_model(db: &Connection) -> Result<bool> {
         "
         DROP TABLE IF EXISTS list;
         DROP TABLE IF EXISTS task;
+        DROP TABLE IF EXISTS repo;
         DROP TABLE IF EXISTS habit;
         DROP TABLE IF EXISTS habit_log;
         DROP TABLE IF EXISTS habit_switch;
@@ -77,7 +78,13 @@ pub fn ensure_read_model(db: &Connection) -> Result<bool> {
             -- The GitHub issue it follows; all null for a normal task.
             link         TEXT,
             link_repo    TEXT,
-            link_url     TEXT
+            link_url     TEXT,
+            -- GitHub's id of its repository: the issue's, else its own.
+            repo         INTEGER
+        );
+        CREATE TABLE repo (
+            id   INTEGER PRIMARY KEY,
+            name TEXT NOT NULL
         );
         CREATE INDEX task_by_parent ON task (parent_id, position);
         CREATE TABLE habit (

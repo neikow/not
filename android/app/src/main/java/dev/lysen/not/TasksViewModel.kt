@@ -18,6 +18,7 @@ import dev.lysen.not.core.NotException
 import dev.lysen.not.core.Outline
 import dev.lysen.not.core.NewAgent
 import dev.lysen.not.core.PairingCode
+import dev.lysen.not.core.RepoCompletion
 import dev.lysen.not.core.SyncInfo
 import dev.lysen.not.core.SyncState
 import dev.lysen.not.core.Snooze
@@ -147,6 +148,12 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
     fun checkQuery(query: String): String? = store.checkQuery(query)
 
     fun countQuery(query: String): Int = run { store.countQuery(query, today()) }?.toInt() ?: 0
+
+    /** The GitHub repositories a list can show, as `owner/name`. */
+    fun repos(): List<String> = store.repos()
+
+    /** Those that finish a filter ending in `@…`. */
+    fun completeRepo(query: String): List<RepoCompletion> = store.completeRepo(query)
 
     fun createView(title: String, query: String) {
         run { store.createView(title.trim(), query.trim()) }?.let(::select)
@@ -391,6 +398,12 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTags(id: String, tags: List<String>) {
         run { store.setTags(id, tags) }
+    }
+
+    /** Takes a task out of its GitHub repository, with Undo. */
+    fun removeRepo(task: TaskItem) {
+        run { store.setRepo(task.id, null) } ?: return
+        _undoables.trySend(Undoable("“${task.title}” taken out of ${task.repo}"))
     }
 
     fun snooze(tasks: List<TaskItem>, to: Snooze) {
@@ -690,6 +703,7 @@ internal val NotException.userMessage: String
 fun newTaskHint(defaults: dev.lysen.not.core.ViewDefaults, today: String): String {
     val words = buildList {
         defaults.tags.forEach { add("#$it") }
+        defaults.repo?.let { add("@$it") }
         if (defaults.priority > 0u) add("!${4 - defaults.priority.toInt()}")
         defaults.start?.let { start ->
             val tomorrow = runCatching { java.time.LocalDate.parse(today).plusDays(1).toString() }.getOrNull()

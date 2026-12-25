@@ -762,7 +762,7 @@ impl AppState {
         if let Err(e) = store.release_github() {
             tracing::error!(error = %e, "couldn't unlink the tasks from GitHub");
         }
-        self.publish_replica();
+        self.follow_repos(&[]);
     }
 
     /// Reads from GitHub what may have changed. Does nothing while nobody is signed in to it.
@@ -842,7 +842,27 @@ impl AppState {
         drop(outside);
         *github.issues.lock().unwrap() = issues;
         self.follow_issues(github);
+        self.follow_repos(&self.github_repos()?);
         Ok(())
+    }
+
+    /// Tells the devices which repositories there are.
+    fn follow_repos(&self, installed: &[GithubRepo]) {
+        let Some(store) = self.replica(true) else {
+            return;
+        };
+        let installed: Vec<not_core::Repo> = installed
+            .iter()
+            .map(|r| not_core::Repo {
+                id: r.id,
+                name: r.name.clone(),
+                private: r.private,
+            })
+            .collect();
+        if let Err(e) = store.follow_repos(&installed) {
+            tracing::error!(error = %e, "couldn't update the repositories from GitHub");
+        }
+        self.publish_replica();
     }
 
     /// The owner's access token, renewed first when it's about to end, or when `renew`.

@@ -60,6 +60,9 @@ struct ViewEditor: View {
     /// Create was pressed with nothing to show yet: the line under the name says what's missing.
     @State private var missing = false
     @State private var allTags = false
+    @State private var allRepos = false
+    /// Read once: they change only when the server checks GitHub.
+    @State private var repos: [String]
     /// Tasks need all the tags. Kept while fewer than two are picked, when the filter can't say it:
     /// swapping a tag doesn't lose it.
     @State private var needsAll: Bool
@@ -73,6 +76,10 @@ struct ViewEditor: View {
         let picks = picksFromQuery(query: draft.query)
         _typing = State(initialValue: picks == nil)
         _needsAll = State(initialValue: picks?.allTags ?? false)
+        // One picked before that is no longer known comes along.
+        let known = model.repos
+        let picked = picks?.repo.map { [$0] } ?? []
+        _repos = State(initialValue: known + picked.filter { name in !known.contains { same($0, name) } })
     }
 
     private var blank: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -97,6 +104,17 @@ struct ViewEditor: View {
             Text(status)
                 .font(.caption)
                 .foregroundStyle(missing || problem != nil ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            if typing, !repos.isEmpty {
+                // As tall without any: nothing below moves while typing.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.completeRepo(query), id: \.name) { repo in
+                            chip("@" + repo.name, false) { query = repo.query + " " }
+                        }
+                    }
+                }
+                .frame(height: 26)
+            }
             if !typing, let picks { groups(picks) }
             HStack {
                 // Back to the choices only when they can say what's typed.
@@ -150,6 +168,19 @@ struct ViewEditor: View {
                 p.tags = []
             }
         }
+        if !repos.isEmpty {
+            let first = allRepos || repos.count <= 13 ? repos : Array(repos.prefix(12))
+            let shown = first + repos.dropFirst(first.count).filter { name in picks.repo.map { same($0, name) } ?? false }
+            group("Repository", hint: "one") {
+                ForEach(shown, id: \.self) { repo in
+                    let on = picks.repo.map { same($0, repo) } ?? false
+                    pick("@" + repo, on) { $0.repo = on ? nil : repo }
+                }
+                if first.count < repos.count {
+                    Button("All \(repos.count) repositories") { allRepos = true }.buttonStyle(.link)
+                }
+            }
+        }
         group("When", hint: "one") {
             ForEach([("Today", FilterWhen.today), ("This week", .week), ("Overdue", .overdue), ("Upcoming", .upcoming),
                      ("No date", .noDate), ("Someday", .someday)], id: \.0) { label, when in
@@ -195,11 +226,15 @@ struct ViewEditor: View {
     }
 
     private func pick(_ label: String, _ on: Bool, _ change: @escaping (inout FilterPicks) -> Void) -> some View {
-        Button {
+        chip(label, on) {
             guard var picks else { return }
             change(&picks)
             query = picksQuery(picks: picks)
-        } label: {
+        }
+    }
+
+    private func chip(_ label: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
             Text(label)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
@@ -222,6 +257,9 @@ struct ViewEditor: View {
         dismiss()
     }
 }
+
+/// GitHub's names are the same whatever their case.
+private func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
 
 /// Lays its views out in lines, like words.
 struct Flow: Layout {

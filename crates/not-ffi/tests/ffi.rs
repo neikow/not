@@ -482,6 +482,7 @@ fn smart_list_choices_cross_as_a_query_and_back() {
         tags: vec!["home".into(), "work".into()],
         all_tags: false,
         untagged: false,
+        repo: None,
         when: Some(not_ffi::FilterWhen::Week),
         high_priority: false,
         deadline: true,
@@ -628,4 +629,19 @@ fn lists_are_moved_and_hidden() {
     assert_eq!(hidden, ["Someday"]);
     let error = store.move_view("nope".into(), None).unwrap_err();
     assert!(matches!(error, NotError::NotFound { .. }));
+}
+
+#[test]
+fn repositories_cross_by_name() {
+    let db = TempDb::new("repos");
+    let store = NotStore::new(db.path()).unwrap();
+    assert!(store.repos().is_empty() && store.complete_repo("@".into()).is_empty());
+    let id = store
+        .add_task("inbox".into(), "Plan".into(), "2026-11-08".into())
+        .unwrap();
+    assert!(
+        store.set_repo(id.clone(), Some("acme/app".into())).is_err(),
+        "unknown"
+    );
+    store.set_repo(id, None).unwrap();
 }

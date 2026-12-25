@@ -56,10 +56,11 @@ server never contacts GitHub.
 - It reads the titles and addresses of open issues that are assigned to you or in the repositories you choose. They
   become tasks, so they are kept and synced to your devices like your other tasks.
 - Your GitHub name, the names of those repositories and the keys to your GitHub sign-in are kept on your server
-  (encrypted when it is set up with a key). The list and the keys aren't sent to your devices.
+  (encrypted when it is set up with a key). The names of the repositories are also synced to your devices, for smart
+  lists that show one, and are in your backups. The keys aren't.
 - GitHub sees your server's address and what it asks for, under GitHub's own privacy policy. The developer of not
   receives none of it.
-- Disconnect GitHub in the server's web pages to delete the sign-in and the list from the server and take the access back. The tasks stay, as normal ones.
+- Disconnect GitHub in the server's web pages to delete the sign-in and the list from the server and take the access back. The tasks stay, as normal ones, with the names of the repositories they are in.
 
 ## Permissions
 

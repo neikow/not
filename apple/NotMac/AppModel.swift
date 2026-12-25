@@ -509,6 +509,16 @@ final class AppModel {
 
     func countQuery(_ query: String) -> Int { Int(run { try store.countQuery(query: query, today: today) } ?? 0) }
 
+    /// The GitHub repositories a list can show, as `owner/name`.
+    var repos: [String] { store.repos() }
+
+    /// Those that finish a filter ending in `@…`.
+    func completeRepo(_ query: String) -> [RepoCompletion] { store.completeRepo(query: query) }
+
+    func removeRepo(_ task: TaskItem) {
+        run { try store.setRepo(id: task.id, repo: nil) }
+    }
+
     func renameTag(_ old: String, to new: String) {
         guard !new.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         run { try store.renameTag(old: old, new: new) }

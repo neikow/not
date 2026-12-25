@@ -9,6 +9,7 @@
 use loro::{LoroMap, LoroTree, TreeID, TreeParentId, ValueOrContainer};
 
 use crate::projection::{self, COMPLETED_AT, DELETED_AT, TITLE, meta_i64, meta_str};
+use crate::repos::{REPO, repo_of};
 use crate::schedule::Schedule;
 use crate::store::{Store, clean_title, create_task_node, fill_task, now_millis, write_tags};
 use crate::{Error, Result, parse};
@@ -114,6 +115,11 @@ fn key_of(repo_id: i64, number: u64) -> String {
     format!("github:{repo_id}/{number}")
 }
 
+/// GitHub's id of the repository in a link's key.
+pub(crate) fn repo_of_key(key: &str) -> Option<i64> {
+    parse_key(key).map(|(repo, _)| repo)
+}
+
 fn parse_key(key: &str) -> Option<(i64, u64)> {
     let (repo, number) = key.strip_prefix("github:")?.split_once('/')?;
     Some((repo.parse().ok()?, number.parse().ok()?))
@@ -175,9 +181,12 @@ fn give_tag(meta: &LoroMap) -> Result<()> {
     Ok(meta.insert(LINK_TAG, link.tag())?)
 }
 
-/// Makes a linked task a normal one, without the tag it was given. One the user took off is still known
-/// to be, should the task be linked again.
+/// Makes a linked task a normal one, still in its repository, without the tag it was given. One the user
+/// took off is still known to be, should the task be linked again.
 fn remove_link(meta: &LoroMap) -> Result<()> {
+    if let Some(repo) = repo_of(meta) {
+        meta.insert(REPO, repo)?;
+    }
     meta.delete(LINK)?;
     let mut tags = projection::tags_of(meta);
     if let Some(given) = meta_str(meta, LINK_TAG)

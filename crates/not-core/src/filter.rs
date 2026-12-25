@@ -2,8 +2,8 @@
 //!
 //! Whitespace between terms means AND, `or` separates groups, `-` negates a term:
 //! `#work !1 or #urgent -someday`. Terms: `#tag`, `!1`/`!2`/`!3` (high/medium/low, as in quick
-//! add), `!` (any priority), the date words in [`Atom`], and any other word or `"phrase"`, looked
-//! for in the title and notes.
+//! add), `!` (any priority), `@owner/repo` (a GitHub repository, ADR 0048), the date words in [`Atom`], and
+//! any other word or `"phrase"`, looked for in the title and notes.
 //!
 //! Unless a query names `upcoming`, `tomorrow`, `week`, `someday` or `all`, it only matches tasks
 //! that are available now: no future start date and not Someday, nor under a task that is.
@@ -14,6 +14,7 @@
 
 use crate::date::Date;
 use crate::parse::normalize_tag;
+use crate::repos::is_repo_name;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub(crate) struct Term {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Atom {
     Tag(String),
+    /// `owner/name`, as typed.
+    Repo(String),
     /// `None` = any priority.
     Priority(Option<u8>),
     /// Starts or is due on or before today.
@@ -69,6 +72,8 @@ pub(crate) struct Candidate<'a> {
     pub repeating: bool,
     /// Its own tags and its ancestors'.
     pub tags: &'a [String],
+    /// Its GitHub repository or the nearest ancestor's, `owner/name`.
+    pub repo: Option<&'a str>,
     /// It or an ancestor starts after today or is Someday.
     pub deferred: bool,
     /// Completed.
@@ -79,6 +84,8 @@ pub(crate) struct Candidate<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Defaults {
     pub tags: Vec<String>,
+    /// `owner/name`.
+    pub repo: Option<String>,
     pub priority: u8,
     pub start: Option<Date>,
     pub someday: bool,
@@ -125,6 +132,8 @@ impl Query {
                     return Err(Error::Invalid(format!("{:?} isn't a tag", raw.text)));
                 }
                 Atom::Tag(tag)
+            } else if let Some(repo) = raw.text.strip_prefix('@').filter(|r| is_repo_name(r)) {
+                Atom::Repo(repo.to_owned())
             } else if let Some(level) = word.strip_prefix('!') {
                 Atom::Priority(match level {
                     "" => None,
@@ -199,13 +208,14 @@ impl Query {
             .any(|group| group.iter().all(|t| t.atom.matches(task, today) != t.negated))
     }
 
-    /// From the first group's plain terms: its tags, priority, `today`/`tomorrow` as start date,
+    /// From the first group's plain terms: its tags, repository, priority, `today`/`tomorrow` as start date,
     /// `someday`.
     pub fn defaults(&self, today: Date) -> Defaults {
         let mut d = Defaults::default();
         for term in self.groups[0].iter().filter(|t| !t.negated) {
             match &term.atom {
                 Atom::Tag(tag) if !d.tags.contains(tag) => d.tags.push(tag.clone()),
+                Atom::Repo(repo) => d.repo = Some(repo.clone()),
                 Atom::Priority(Some(p)) => d.priority = *p,
                 Atom::Priority(None) if d.priority == 0 => d.priority = 2,
                 Atom::Today | Atom::Overdue => d.start = Some(today),
@@ -226,6 +236,7 @@ impl Atom {
         let dated = |f: &dyn Fn(Date) -> bool| t.start.is_some_and(f) || t.deadline.is_some_and(f);
         match self {
             Self::Tag(tag) => t.tags.iter().any(|x| x == tag),
+            Self::Repo(repo) => t.repo.is_some_and(|r| r.eq_ignore_ascii_case(repo)),
             Self::Priority(None) => t.priority > 0,
             Self::Priority(Some(p)) => t.priority == *p,
             Self::Today => dated(&|d| d <= today),
@@ -252,15 +263,24 @@ impl Atom {
 /// Renames tag `old` to `new` in `query`, leaving everything else as typed. `None` when the query
 /// doesn't name `old`.
 pub(crate) fn rename_tag_in(query: &str, old: &str, new: &str) -> Option<String> {
+    rename_in(query, '#', |tag| normalize_tag(tag) == old, new)
+}
+
+/// [`rename_tag_in`] for a repository.
+pub(crate) fn rename_repo_in(query: &str, old: &str, new: &str) -> Option<String> {
+    rename_in(query, '@', |repo| repo.eq_ignore_ascii_case(old), new)
+}
+
+fn rename_in(query: &str, sign: char, is_old: impl Fn(&str) -> bool, new: &str) -> Option<String> {
     let mut changed = false;
     let words: Vec<String> = query
         .split(' ')
         .map(|w| {
             let (neg, rest) = w.strip_prefix('-').map_or(("", w), |r| ("-", r));
-            match rest.strip_prefix('#') {
-                Some(tag) if normalize_tag(tag) == old => {
+            match rest.strip_prefix(sign) {
+                Some(name) if is_old(name) => {
                     changed = true;
-                    format!("{neg}#{new}")
+                    format!("{neg}{sign}{new}")
                 }
                 _ => w.to_owned(),
             }
@@ -328,6 +348,7 @@ mod tests {
             priority: 0,
             repeating: false,
             tags,
+            repo: None,
             deferred: false,
             done: false,
         }
@@ -354,6 +375,29 @@ mod tests {
         assert!(q("\"for anna\"").matches(&t, today()));
         assert!(!q("-anna").matches(&t, today()));
         assert!(q("tagged").matches(&t, today()) && !q("untagged").matches(&t, today()));
+    }
+
+    #[test]
+    fn repositories() {
+        let none: Vec<String> = Vec::new();
+        let t = Candidate {
+            repo: Some("Neikow/not"),
+            ..task(&none)
+        };
+        assert!(q("@neikow/Not").matches(&t, today()) && !q("@neikow/other").matches(&t, today()));
+        assert!(!q("-@neikow/not").matches(&t, today()) && q("-@neikow/not").matches(&task(&none), today()));
+        assert_eq!(
+            q("@neikow/not !1").defaults(today()).repo.as_deref(),
+            Some("neikow/not")
+        );
+        // Only what can be a repository; the rest is looked for as text, as before.
+        for text in ["@anna", "@/x", "@a/", "@a/b/c", "@é/b"] {
+            assert!(matches!(q(text).groups()[0][0].atom, Atom::Text(_)), "{text}");
+        }
+        assert_eq!(
+            rename_repo_in("@a/b #x or -@A/B @a/bc", "a/b", "c/d").as_deref(),
+            Some("@c/d #x or -@c/d @a/bc")
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Smart list filters as choices to tap (tags, a date, a few switches) instead of a query to type.
+//! Smart list filters as choices to tap (tags, a repository, a date, a few switches) instead of a query to type.
 //! [`FilterPicks::query`] writes them as a [`crate::filter`] query, which is what's stored;
 //! [`FilterPicks::from_query`] reads a query back when these choices can say all of it.
 
@@ -23,6 +23,8 @@ pub struct FilterPicks {
     pub all_tags: bool,
     /// No tag at all; `tags` win over it.
     pub untagged: bool,
+    /// `owner/name`; one at a time, as a task has only one.
+    pub repo: Option<String>,
     pub when: Option<FilterWhen>,
     pub high_priority: bool,
     pub deadline: bool,
@@ -57,10 +59,12 @@ impl FilterPicks {
     /// so with any of several tags the rest is repeated for each: `#home week or #work week`. All of
     /// them are one group: `#home #work week`.
     pub fn query(&self) -> String {
+        let repo = self.repo.as_ref().map(|r| format!("@{r}"));
         let mut rest: Vec<&str> = Vec::new();
         if self.untagged && self.tags.is_empty() {
             rest.push("untagged");
         }
+        rest.extend(repo.as_deref());
         rest.extend(self.when.map(FilterWhen::word));
         for (on, word) in [
             (self.high_priority, "!1"),
@@ -131,6 +135,13 @@ impl FilterPicks {
                     }
                     continue;
                 }
+                Atom::Repo(repo) => {
+                    if picks.repo.as_ref().is_some_and(|r| !r.eq_ignore_ascii_case(repo)) {
+                        return None;
+                    }
+                    picks.repo = Some(repo.clone());
+                    continue;
+                }
                 Atom::Untagged => {
                     picks.untagged = true;
                     continue;
@@ -177,6 +188,8 @@ impl FilterPicks {
         } else if self.untagged {
             parts.push("untagged".into());
         }
+        let repo = self.repo.as_deref().and_then(|r| r.rsplit('/').next());
+        parts.extend(repo.map(str::to_owned));
         parts.extend(self.when.map(|w| w.label().to_owned()));
         for (on, label) in [
             (self.high_priority, "high priority"),
@@ -234,6 +247,22 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_goes_with_each_tag() {
+        let picks = FilterPicks {
+            tags: tags(&["bug", "idea"]),
+            repo: Some("neikow/not".into()),
+            ..Default::default()
+        };
+        assert_eq!(picks.query(), "#bug @neikow/not or #idea @neikow/not");
+        assert_eq!(picks.title(), "Bug or idea, not");
+        let alone = FilterPicks::from_query("@neikow/not").unwrap();
+        assert_eq!(
+            (alone.query(), alone.title()),
+            ("@neikow/not".into(), "Not".into())
+        );
+    }
+
+    #[test]
     fn every_choice_reads_back_from_its_query() {
         let whens = [
             None,
@@ -246,7 +275,7 @@ mod tests {
         ];
         for tags in [tags(&[]), tags(&["home"]), tags(&["home", "work", "or"])] {
             for when in whens {
-                for bits in 0..64u8 {
+                for bits in 0..128u8 {
                     let picks = FilterPicks {
                         untagged: bits & 1 != 0 && tags.is_empty(),
                         high_priority: bits & 2 != 0,
@@ -254,6 +283,7 @@ mod tests {
                         repeating: bits & 8 != 0,
                         done: bits & 16 != 0,
                         all_tags: bits & 32 != 0 && tags.len() > 1,
+                        repo: (bits & 64 != 0).then(|| "Neikow/not".to_owned()),
                         tags: tags.clone(),
                         when,
                     };
@@ -276,6 +306,9 @@ mod tests {
             "#home or today",
             "today week",
             "tomorrow",
+            "-@neikow/not",
+            "@neikow/not @neikow/other",
+            "@neikow/not or @neikow/other",
             "!2",
             "#home untagged",
             "all",

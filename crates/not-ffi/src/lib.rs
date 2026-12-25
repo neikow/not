@@ -70,13 +70,15 @@ pub enum FilterWhen {
     Someday,
 }
 
-/// A smart list's filter as choices to tap: any of `tags` (or all of them), and everything else that's set.
+/// A smart list's filter as choices to tap: any of `tags` (or all of them), `repo`, and everything else that's set.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FilterPicks {
     pub tags: Vec<String>,
     /// Every one of `tags` instead of any; says nothing with fewer than two.
     pub all_tags: bool,
     pub untagged: bool,
+    /// `owner/name`, in whatever case it was typed.
+    pub repo: Option<String>,
     pub when: Option<FilterWhen>,
     pub high_priority: bool,
     pub deadline: bool,
@@ -109,6 +111,7 @@ impl From<FilterPicks> for not_core::FilterPicks {
             tags: p.tags,
             all_tags: p.all_tags,
             untagged: p.untagged,
+            repo: p.repo,
             when: p.when.map(Into::into),
             high_priority: p.high_priority,
             deadline: p.deadline,
@@ -137,6 +140,7 @@ pub fn picks_from_query(query: String) -> Option<FilterPicks> {
         tags: p.tags,
         all_tags: p.all_tags,
         untagged: p.untagged,
+        repo: p.repo,
         when: p.when.map(Into::into),
         high_priority: p.high_priority,
         deadline: p.deadline,
@@ -451,6 +455,8 @@ impl From<not_core::Error> for NotError {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ViewDefaults {
     pub tags: Vec<String>,
+    /// `owner/name`.
+    pub repo: Option<String>,
     /// 0 for none, up to 3 (`!1`).
     pub priority: u8,
     /// `YYYY-MM-DD`.
@@ -563,6 +569,17 @@ pub struct TaskItem {
     /// The GitHub issue or review it follows: only GitHub completes, reopens and renames it.
     #[uniffi(default = None)]
     pub link: Option<IssueLink>,
+    /// `owner/name` of its GitHub repository: the link's, else its own (see `set_repo`).
+    #[uniffi(default = None)]
+    pub repo: Option<String>,
+}
+
+/// A repository that finishes what is being typed in a filter.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RepoCompletion {
+    pub name: String,
+    /// The whole filter with it.
+    pub query: String,
 }
 
 /// The GitHub issue or review a task follows (ADRs 0039 and 0042).
@@ -1517,6 +1534,27 @@ impl NotStore {
         })
     }
 
+    /// The GitHub repositories a list can show (`@owner/repo`), by name. Known offline too.
+    pub fn repos(&self) -> Vec<String> {
+        self.store.repos().into_iter().map(|r| r.name).collect()
+    }
+
+    /// Repositories that finish a filter ending in `@…`, as it's typed.
+    pub fn complete_repo(&self, query: String) -> Vec<RepoCompletion> {
+        let found = self.store.complete_repo(&query).into_iter();
+        found
+            .map(|c| RepoCompletion {
+                name: c.name,
+                query: c.query,
+            })
+            .collect()
+    }
+
+    /// Puts a task in a repository of [`Self::repos`], or in none. Publishes nothing.
+    pub fn set_repo(&self, id: String, repo: Option<String>) -> Result<(), NotError> {
+        Ok(self.store.set_repo(&id, repo.as_deref())?)
+    }
+
     /// How many open tasks `query` would show, for previewing a view being edited.
     pub fn count_query(&self, query: String, today: String) -> Result<u32, NotError> {
         Ok(self.store.count_query(&query, date(&today)?)?)
@@ -2152,6 +2190,7 @@ impl NotStore {
         let d = self.store.view_defaults(&view, date(&today)?)?;
         Ok(ViewDefaults {
             tags: d.tags,
+            repo: d.repo,
             priority: d.priority,
             start: d.start.map(|s| s.to_string()),
             someday: d.someday,
@@ -2573,6 +2612,7 @@ impl From<not_core::Task> for TaskItem {
                 url: l.url,
             }),
             tags: t.tags,
+            repo: t.repo,
         }
     }
 }
