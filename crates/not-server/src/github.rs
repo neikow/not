@@ -31,6 +31,7 @@ use tokio::time::Instant;
 use crate::{AppState, DeviceId, now_millis, random_token};
 
 pub(crate) mod create;
+pub(crate) mod settings;
 
 /// Webhooks bring changes within seconds; this catches those that never arrived, as GitHub doesn't
 /// send a failed delivery again.
@@ -126,9 +127,18 @@ pub(crate) struct Github {
 /// A browser sent to GitHub to sign in, by the `state` it has to come back with.
 struct SignIn {
     device: DeviceId,
+    started_in: StartedIn,
     /// PKCE: proves that whoever trades the code is who asked for it.
     verifier: String,
     until: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartedIn {
+    /// The web pages: the same browser has to come back.
+    Browser,
+    /// An app, which opens a browser that isn't signed in here.
+    App,
 }
 
 #[derive(Clone)]
@@ -357,7 +367,7 @@ impl Github {
     }
 
     /// Where to send `device`'s browser to sign in to GitHub.
-    pub fn sign_in_url(&self, device: DeviceId) -> String {
+    pub fn sign_in_url(&self, device: DeviceId, started_in: StartedIn) -> String {
         let (state, verifier) = (random_token(), random_token());
         let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let url = reqwest::Url::parse_with_params(
@@ -378,6 +388,7 @@ impl Github {
             state,
             SignIn {
                 device,
+                started_in,
                 verifier,
                 until: now + SIGN_IN_TTL_MS,
             },
@@ -385,15 +396,27 @@ impl Github {
         url.into()
     }
 
-    /// The verifier of the sign-in `device` started with this `state`. Works once.
+    /// The verifier of the sign-in the browser of `device` started with this `state`. Works once.
     pub fn take_sign_in(&self, state: &str, device: DeviceId) -> Option<String> {
+        self.take(state, |s| {
+            s.started_in == StartedIn::Browser && s.device == device
+        })
+        .map(|s| s.verifier)
+    }
+
+    /// The verifier of the sign-in an app started with this `state`, and on which device. Works once.
+    /// Whoever comes back with it needs no session: only a paired device can have asked for it.
+    pub fn take_app_sign_in(&self, state: &str) -> Option<(DeviceId, String)> {
+        self.take(state, |s| s.started_in == StartedIn::App)
+            .map(|s| (s.device, s.verifier))
+    }
+
+    fn take(&self, state: &str, is_theirs: impl Fn(&SignIn) -> bool) -> Option<SignIn> {
         let mut sign_ins = self.sign_ins.lock().unwrap();
         let found = sign_ins
             .get(state)
-            .is_some_and(|s| s.device == device && s.until > now_millis());
-        found
-            .then(|| sign_ins.remove(state).map(|s| s.verifier))
-            .flatten()
+            .is_some_and(|s| is_theirs(s) && s.until > now_millis());
+        found.then(|| sign_ins.remove(state)).flatten()
     }
 
     async fn tokens(&self, form: &[(&str, &str)]) -> Result<Tokens> {

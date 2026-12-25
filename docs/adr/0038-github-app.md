@@ -2,6 +2,7 @@
 
 Status: accepted (2026-12-24). Builds on [0009](0009-server-replica-for-web-and-sharing.md) and
 [0016](0016-encryption-at-rest-not-end-to-end.md).
+Settings are no longer in the web pages only: [0046](0046-github-settings-in-the-apps.md).
 
 ## Context
 Issues and review requests should come in as tasks (#110). Something has to hold GitHub's keys, hear about

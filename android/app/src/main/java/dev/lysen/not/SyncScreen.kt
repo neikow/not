@@ -518,7 +518,7 @@ private const val ACTIVE_MS = 2 * 60_000L
 /** "9:05" left; never below zero. */
 internal fun countdown(millis: Long): String = (millis.coerceAtLeast(0) / 1000).let { "%d:%02d".format(it / 60, it % 60) }
 
-private fun ago(millis: Long, now: Long): String =
+internal fun ago(millis: Long, now: Long): String =
     if (now - millis < DateUtils.MINUTE_IN_MILLIS) "just now"
     else DateUtils.getRelativeTimeSpanString(millis, now, DateUtils.MINUTE_IN_MILLIS).toString()
 

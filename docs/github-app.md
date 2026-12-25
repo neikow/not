@@ -62,7 +62,8 @@ them. Set `NOT_DB_KEY` as well: your GitHub sign-in is kept in the server's data
 1. Choose **Install App** on the app's page, and the repositories it may see. GitHub then sends you to your
    server.
 2. There, or later under **GitHub** beside Sign out in the web pages, choose **Connect GitHub**. That's needed
-   even after installing: the server only accepts a sign-in that was started from its own page.
+   even after installing: the server only accepts a sign-in that was started from its own page, or from the
+   Android app (**Settings → GitHub**), which can do this step and the next too.
 3. Your repositories are listed. Choose those where every open issue should come in, not only yours.
 
 Open issues assigned to you come in as tasks tagged `#github`, and so does every open issue of the repositories you

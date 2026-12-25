@@ -78,6 +78,7 @@ private enum class SettingsPage(val title: String, val icon: Int, val parent: Se
     Widgets("Widgets", R.drawable.ic_add_task),
     Workouts("Workouts", R.drawable.ic_fitness),
     Gestures("Gestures", R.drawable.ic_swipe),
+    GitHub("GitHub", R.drawable.ic_github),
     Trash("Trash", R.drawable.ic_delete),
     Backup("Import & export", R.drawable.ic_copy),
     Support("Support not", R.drawable.ic_favorite),
@@ -88,7 +89,7 @@ private enum class SettingsPage(val title: String, val icon: Int, val parent: Se
 /** The list, in cards: how the app behaves, your data, the app itself. Sync has a card of its own. */
 private val PageGroups = listOf(
     listOf(SettingsPage.Reminders, SettingsPage.Widgets, SettingsPage.Workouts, SettingsPage.Gestures),
-    listOf(SettingsPage.Trash, SettingsPage.Backup),
+    listOf(SettingsPage.GitHub, SettingsPage.Trash, SettingsPage.Backup),
     listOfNotNull(SettingsPage.Support.takeIf { Links.support.isNotEmpty() }, SettingsPage.About),
 )
 
@@ -117,7 +118,8 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
             item(key = "pages") {
                 PageGroups.forEach { group ->
                     Section(null, padded = false) {
-                        group.forEachIndexed { i, p ->
+                        // GitHub is the server's: nothing to set up without one.
+                        group.filter { it != SettingsPage.GitHub || state.syncInfo != null }.forEachIndexed { i, p ->
                             if (i > 0) RowDivider()
                             SettingRow(p.title, p.icon, value = value(p, trash.size, app.reminders.canNotify), end = RowEnd.Page) { page = p }
                         }
@@ -139,6 +141,7 @@ fun SettingsScreen(tasks: TasksViewModel, workouts: WorkoutsViewModel, onBack: (
                 when (shown) {
                     SettingsPage.Sync -> item(key = "sync") { SyncPage(state, tasks, toasts) }
                     SettingsPage.Reminders -> item(key = "reminders") { RemindersPage() }
+                    SettingsPage.GitHub -> item(key = "github") { GitHubPage(tasks, toasts) }
                     SettingsPage.Trash -> trashPage(trash, toasts)
                     SettingsPage.Backup -> item(key = "backup") { BackupPage(toasts) }
                     SettingsPage.Widgets -> item(key = "widgets") { WidgetsPage() }
@@ -487,7 +490,7 @@ private fun CalendarSection() {
 }
 
 @Composable
-private fun ToggleRow(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

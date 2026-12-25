@@ -677,7 +677,7 @@ impl AppState {
         }))
     }
 
-    fn is_paired(&self, device: DeviceId) -> rusqlite::Result<bool> {
+    pub(crate) fn is_paired(&self, device: DeviceId) -> rusqlite::Result<bool> {
         let db = self.db.lock().unwrap();
         db.query_row("SELECT 1 FROM device WHERE id = ?1", [device.0], |_| Ok(()))
             .optional()
@@ -702,6 +702,7 @@ pub fn router(state: AppState) -> Router {
         .route("/shares", get(list_shares).post(new_share))
         .route("/shares/{id}", delete(delete_share))
         .merge(github::create::api())
+        .merge(github::settings::api())
         .route("/blobs/{id}", get(get_blob).put(put_blob))
         .layer(middleware::from_fn_with_state(state.clone(), require_device));
     let api = Router::new()

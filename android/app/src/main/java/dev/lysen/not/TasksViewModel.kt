@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lysen.not.core.Device
 import dev.lysen.not.core.HabitSummary
+import dev.lysen.not.core.GithubRepoChoice
+import dev.lysen.not.core.GithubSettings
 import dev.lysen.not.core.GithubStatus
 import dev.lysen.not.core.IssueDraft
 import dev.lysen.not.core.ListShare
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class UiState(
     /** Every list in the user's order, hidden ones too. To browse, use [shownViews]. */
@@ -244,6 +248,71 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         Result.success(store.github())
     } catch (e: NotException) {
         Result.failure(e)
+    }
+
+    /** Settings → GitHub, as the server has it. */
+    data class GithubState(val settings: GithubSettings? = null, val problem: String? = null, val busy: Boolean = false)
+
+    private val _githubState = MutableStateFlow(GithubState())
+    val githubState: StateFlow<GithubState> = _githubState.asStateFlow()
+
+    /** One request at a time, so an answer from before a choice doesn't undo it on screen. */
+    private val githubTurn = Mutex()
+
+    private fun askGithub(quietly: Boolean = false, body: suspend () -> Unit) {
+        viewModelScope.launch {
+            githubTurn.withLock {
+                _githubState.update { it.copy(busy = !quietly) }
+                try {
+                    body()
+                    _githubState.update { it.copy(problem = null) }
+                } catch (e: NotException) {
+                    _githubState.update { it.copy(problem = e.userMessage) }
+                } finally {
+                    _githubState.update { it.copy(busy = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun readGithub() {
+        val settings = store.githubSettings()
+        _githubState.update { it.copy(settings = settings) }
+    }
+
+    fun loadGithub() = askGithub(quietly = true) { readGithub() }
+
+    fun checkGithub() = askGithub {
+        val settings = store.checkGithub()
+        _githubState.update { it.copy(settings = settings) }
+    }
+
+    /** [open] gets the address to sign in at, in a browser. */
+    fun connectGithub(open: (String) -> Unit) = askGithub { open(store.connectGithub()) }
+
+    /** [then] gets whether GitHub confirmed it. */
+    fun disconnectGithub(then: (Boolean) -> Unit) = askGithub {
+        val confirmed = store.disconnectGithub()
+        readGithub()
+        then(confirmed)
+    }
+
+    /** Shown at once, and put back if the server doesn't take it. */
+    fun chooseGithubRepo(repo: GithubRepoChoice, allIssues: Boolean) {
+        fun show(all: Boolean) = _githubState.update { s ->
+            s.copy(settings = s.settings?.let { it.copy(repos = it.repos.map { r -> if (r.id == repo.id) r.copy(allIssues = all) else r }) })
+        }
+        show(allIssues)
+        askGithub(quietly = true) {
+            // Again: a request that was on its way may have shown the choice before.
+            show(allIssues)
+            try {
+                store.chooseGithubRepo(repo.id, allIssues)
+            } catch (e: NotException) {
+                show(!allIssues)
+                throw e
+            }
+        }
     }
 
     fun issueDraft(taskId: String): IssueDraft? = run { store.issueDraft(taskId) }
@@ -466,6 +535,7 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
             store.unpair()
         } finally {
             app.clearSyncState()
+            _githubState.value = GithubState()
             _state.update { it.copy(syncInfo = null, devices = emptyList(), pairingCode = null, newAgent = null) }
         }
     }

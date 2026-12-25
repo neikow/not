@@ -1,7 +1,7 @@
 //! Connecting GitHub, in the owner's pages (ADR 0038).
 
 use super::*;
-use crate::github::{Github, LastCheck};
+use crate::github::{Github, LastCheck, StartedIn};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -130,7 +130,7 @@ fn owner<'a>(state: &'a AppState, headers: &HeaderMap) -> Result<(&'a Github, cr
 /// A link, not a form: `form-action 'self'` stops a form from ending up at GitHub.
 async fn connect(State(state): State<AppState>, headers: HeaderMap) -> Response {
     match owner(&state, &headers) {
-        Ok((github, device)) => Redirect::to(&github.sign_in_url(device)).into_response(),
+        Ok((github, device)) => Redirect::to(&github.sign_in_url(device, StartedIn::Browser)).into_response(),
         Err(response) => response,
     }
 }
@@ -150,6 +150,22 @@ async fn callback(
     headers: HeaderMap,
     Query(back): Query<CameBack>,
 ) -> Response {
+    if let (Some(github), Some(started)) = (&state.github, &back.state)
+        && let Some((device, verifier)) = github.take_app_sign_in(started)
+    {
+        return finish_for_app(&state, github, device, back.code.as_deref(), &verifier).await;
+    }
+    // Installing the app while connecting from a phone ends in a browser that isn't signed in here.
+    if state.github.is_some()
+        && back.state.is_none()
+        && back.setup_action.is_some()
+        && signed_in(&state, &headers).is_none()
+    {
+        return for_app(
+            "The app is installed",
+            "Go back to not. If you haven't connected GitHub yet, do that in Settings → GitHub.",
+        );
+    }
     let (github, device) = match owner(&state, &headers) {
         Ok(owner) => owner,
         Err(response) => return response,
@@ -176,6 +192,39 @@ async fn callback(
     }
     state.check_github().await;
     Redirect::to("/github").into_response()
+}
+
+/// The end of a sign-in an app started (ADR 0046). This browser may be anyone's, so it's only told how it went.
+async fn finish_for_app(
+    state: &AppState,
+    github: &Github,
+    device: crate::DeviceId,
+    code: Option<&str>,
+    verifier: &str,
+) -> Response {
+    let failed = || for_app("GitHub isn't connected", "Go back to not and try again.");
+    // Removed since it asked.
+    match state.is_paired(device) {
+        Ok(true) => {}
+        Ok(false) => return failed(),
+        Err(e) => return server_error(e),
+    }
+    let Some(code) = code else {
+        return failed();
+    };
+    if let Err(e) = state.connect_github(github, code, verifier).await {
+        tracing::warn!(error = %e, "couldn't sign in to GitHub");
+        return failed();
+    }
+    state.check_github().await;
+    for_app("GitHub is connected", "Go back to not to choose repositories.")
+}
+
+fn for_app(title: &str, then: &str) -> Response {
+    let body = format!(
+        r#"<main class="narrow"><div class="sheet"><h1>{title}</h1><p class="muted">{then}</p></div></main>"#
+    );
+    page(title, &body).into_response()
 }
 
 async fn check(State(state): State<AppState>, headers: HeaderMap) -> Response {

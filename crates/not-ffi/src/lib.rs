@@ -587,6 +587,54 @@ pub struct GithubRepo {
     pub private: bool,
 }
 
+/// GitHub as the owner set it up on the server (ADR 0046).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GithubSettings {
+    /// Whether the server has a GitHub App to connect with.
+    pub available: bool,
+    /// Who is connected, also when they have to sign in again.
+    pub login: Option<String>,
+    /// GitHub no longer accepts the sign-in.
+    pub signed_out: bool,
+    /// Unix millis.
+    pub checked_at: Option<i64>,
+    /// What went wrong at that check.
+    pub problem: Option<String>,
+    pub repos: Vec<GithubRepoChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GithubRepoChoice {
+    pub id: i64,
+    /// `owner/name`.
+    pub name: String,
+    pub private: bool,
+    /// Every open issue comes in, not only the owner's.
+    pub all_issues: bool,
+}
+
+impl From<not_core::GithubSettings> for GithubSettings {
+    fn from(s: not_core::GithubSettings) -> Self {
+        Self {
+            available: s.available,
+            login: s.login,
+            signed_out: s.signed_out,
+            checked_at: s.checked_at,
+            problem: s.problem,
+            repos: s
+                .repos
+                .into_iter()
+                .map(|r| GithubRepoChoice {
+                    id: r.id,
+                    name: r.name,
+                    private: r.private,
+                    all_issues: r.all_issues,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// What a task becomes as a GitHub issue (ADR 0045).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IssueDraft {
@@ -2385,6 +2433,42 @@ impl NotStore {
                 })
                 .collect(),
         })
+    }
+
+    /// GitHub as the owner set it up on the server.
+    pub async fn github_settings(&self) -> Result<GithubSettings, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let settings = self.on_runtime(async move { client.github_settings().await });
+        Ok(settings.await?.into())
+    }
+
+    /// Has the server look at GitHub now.
+    pub async fn check_github(&self) -> Result<GithubSettings, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        let settings = self.on_runtime(async move { client.check_github().await });
+        Ok(settings.await?.into())
+    }
+
+    /// Where to sign in to GitHub, in any browser. Works once, for ten minutes.
+    pub async fn connect_github(&self) -> Result<String, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        self.on_runtime(async move { client.connect_github().await })
+            .await
+    }
+
+    /// Forgets the GitHub account on the server; its tasks become normal ones. Returns whether GitHub
+    /// confirmed that the app's access is gone.
+    pub async fn disconnect_github(&self) -> Result<bool, NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        self.on_runtime(async move { client.disconnect_github().await })
+            .await
+    }
+
+    /// Whether every open issue of a repository comes in, or only the owner's.
+    pub async fn choose_github_repo(&self, id: i64, all_issues: bool) -> Result<(), NotError> {
+        let client = SyncClient::from_credentials(&self.paired()?);
+        self.on_runtime(async move { client.choose_github_repo(id, all_issues).await })
+            .await
     }
 
     /// What `issue_from_task` would publish, to show first.

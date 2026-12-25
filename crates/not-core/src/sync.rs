@@ -578,6 +578,52 @@ mod client {
             Ok(checked(response)?.json().await?)
         }
 
+        /// GitHub as the owner set it up on the server.
+        pub async fn github_settings(&self) -> Result<not_protocol::GithubSettings> {
+            let request = self.http.get(format!("{}/github/settings", self.base));
+            Ok(self.ask_github(request).await?.json().await?)
+        }
+
+        /// Has the server look at GitHub now.
+        pub async fn check_github(&self) -> Result<not_protocol::GithubSettings> {
+            let request = self.http.post(format!("{}/github/check", self.base));
+            Ok(self.ask_github(request).await?.json().await?)
+        }
+
+        /// Where to sign in to GitHub, in any browser. Works once, for ten minutes.
+        pub async fn connect_github(&self) -> Result<String> {
+            let request = self.http.post(format!("{}/github/connect", self.base));
+            let sign_in: not_protocol::GithubSignIn = self.ask_github(request).await?.json().await?;
+            Ok(sign_in.url)
+        }
+
+        /// Forgets the GitHub account on the server. Returns whether GitHub confirmed it.
+        pub async fn disconnect_github(&self) -> Result<bool> {
+            let request = self.http.post(format!("{}/github/disconnect", self.base));
+            let done: not_protocol::GithubDisconnected = self.ask_github(request).await?.json().await?;
+            Ok(done.confirmed)
+        }
+
+        /// Whether every open issue of a repository comes in, or only the owner's.
+        pub async fn choose_github_repo(&self, id: i64, all_issues: bool) -> Result<()> {
+            let request = self.http.put(format!("{}/github/repos/{id}", self.base));
+            let choice = not_protocol::ChooseGithubRepo { all_issues };
+            self.ask_github(request.json(&choice)).await?;
+            Ok(())
+        }
+
+        async fn ask_github(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+            let response = request.bearer_auth(&self.token).send().await;
+            let response = response.map_err(|_| Error::Invalid("Your server can't be reached.".into()))?;
+            match response.status() {
+                StatusCode::NOT_FOUND => Err(Error::Invalid(
+                    "Your server is too old to set up GitHub from here: update it.".into(),
+                )),
+                StatusCode::UNPROCESSABLE_ENTITY => Err(Error::Invalid(response.text().await?)),
+                _ => checked(response),
+            }
+        }
+
         /// Opens an issue from a task and links them. Syncs first, as the server needs the task, and after,
         /// for the link. Can be tried again: it never opens a second one.
         pub async fn create_issue(

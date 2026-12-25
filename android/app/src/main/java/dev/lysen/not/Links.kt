@@ -8,6 +8,8 @@ import java.net.URLEncoder
 /** Where About and Support lead: the public repo, its issue forms, Ko-fi. */
 object Links {
     const val REPO = "https://github.com/neikow/not"
+    /** How to register the server's GitHub App and install it. */
+    const val GITHUB_GUIDE = "$REPO/blob/main/docs/github-app.md"
     const val RELEASES = "$REPO/releases"
     const val PRIVACY = "$REPO/blob/main/PRIVACY.md"
 
