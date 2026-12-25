@@ -139,13 +139,19 @@ private fun SyncBadge(state: SyncState?, paired: Boolean, size: Dp) {
                 else -> colors.accentInk
             }
             if (paired && shown == R.drawable.ic_sync) {
-                val turn by rememberInfiniteTransition(label = "sync").animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "turn")
-                Icon(shown, null, tint = tint, size = size * 0.5f, modifier = Modifier.graphicsLayer { rotationZ = turn })
+                TurningSync(tint, size * 0.5f)
             } else {
                 Icon(shown, null, tint = tint, size = size * 0.5f)
             }
         }
     }
+}
+
+/** The sync icon, turning while something is on its way. */
+@Composable
+internal fun TurningSync(tint: Color, size: Dp) {
+    val turn by rememberInfiniteTransition(label = "sync").animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "turn")
+    Icon(R.drawable.ic_sync, null, tint = tint, size = size, modifier = Modifier.graphicsLayer { rotationZ = turn })
 }
 
 private fun headline(state: SyncState?): String = when (state) {
@@ -185,7 +191,7 @@ internal fun SyncCard(state: UiState, onClick: () -> Unit) {
 
 /** A line that fades from one thing to say to the next. */
 @Composable
-private fun Words(text: String, style: androidx.compose.ui.text.TextStyle, color: Color) {
+internal fun Words(text: String, style: androidx.compose.ui.text.TextStyle, color: Color) {
     AnimatedContent(text, transitionSpec = { fadeIn(tween(180, delayMillis = 60)) togetherWith fadeOut(tween(90)) }, label = "words") {
         Text(it, style = style, color = color, textAlign = TextAlign.Center)
     }
@@ -220,8 +226,9 @@ internal fun SyncPage(state: UiState, viewModel: TasksViewModel, toasts: ToastSt
     }
 }
 
+/** What a page is about, centered at its top: a disc, a title, a line, a button. */
 @Composable
-private fun Hero(content: @Composable ColumnScope.() -> Unit) = Column(
+internal fun Hero(content: @Composable ColumnScope.() -> Unit) = Column(
     Modifier.fillMaxWidth().padding(vertical = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(10.dp),
