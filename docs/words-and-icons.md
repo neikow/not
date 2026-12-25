@@ -35,6 +35,7 @@ Look here before naming or drawing something, and add what's new.
 | Hidden | A list left out where lists are browsed | Archived, Disabled |
 | Trash | Where deleted things wait 30 days | Bin, Deleted |
 | Create GitHub issue | Publishing a task as an issue, which it then follows | Export, Convert, Send |
+| issue, PR | The pill on a task that follows a GitHub issue or pull request, for its tag `#issue` or `#pr` | Pull request, Review |
 | Unlink | Making a task that follows GitHub a normal one | Disconnect (that's the whole of GitHub), Detach |
 
 The Mac writes buttons and menus in title case ("Same Again"), as Mac apps do; the others in sentence
