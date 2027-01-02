@@ -49,6 +49,8 @@ use ui::{Place, empty, icon, owner_page, page};
 
 const SESSION_COOKIE: &str = "not_session";
 const OFFSET_COOKIE: &str = "not_tzo";
+/// Set by every page: the browser's IANA time zone.
+const ZONE_COOKIE: &str = "not_tz";
 
 pub fn routes() -> Router<AppState> {
     Router::new()

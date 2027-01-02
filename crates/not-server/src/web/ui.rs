@@ -178,7 +178,7 @@ fn document(title: &str, class: &str, side: &str, body: &str) -> Html<String> {
 <link rel="icon" href="/icon.svg?{version}" type="image/svg+xml">
 <link rel="preload" href="/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css?{version}">
-<script>document.documentElement.className="js";document.cookie="{OFFSET_COOKIE}="+new Date().getTimezoneOffset()+"; path=/; SameSite=Lax; max-age=31536000"</script>
+<script>document.documentElement.className="js";document.cookie="{OFFSET_COOKIE}="+new Date().getTimezoneOffset()+"; path=/; SameSite=Lax; max-age=31536000";document.cookie="{ZONE_COOKIE}="+Intl.DateTimeFormat().resolvedOptions().timeZone+"; path=/; SameSite=Lax; max-age=31536000"</script>
 {script}
 </head>
 <body class="{class}">

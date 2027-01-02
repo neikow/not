@@ -216,7 +216,9 @@ impl AppState {
             -- The link calendar apps read the tasks from (ADR 0043): one row at most. In the clear, as shares.
             CREATE TABLE IF NOT EXISTS calendar_feed (
                 only  INTEGER PRIMARY KEY CHECK (only = 1),
-                token TEXT NOT NULL
+                token TEXT NOT NULL,
+                -- The owner's time zone, as their browser names it.
+                zone  TEXT
             );
             ",
         )?;
@@ -224,6 +226,7 @@ impl AppState {
         db.execute_batch(github::create::SCHEMA)?;
         db.execute_batch(github::token::SCHEMA)?;
         mark_agents(&db)?;
+        add_column(&db, "calendar_feed", "zone", "TEXT")?;
         // Before anything can be appended: what this run adds must never pass for an earlier run's.
         db.execute(
             "INSERT INTO log_run (id, start) SELECT ?1, coalesce(max(seq), 0) FROM update_log",
@@ -539,6 +542,19 @@ impl AppState {
         let db = self.db.lock().unwrap();
         db.query_row("SELECT token FROM calendar_feed", [], |r| r.get(0))
             .optional()
+    }
+
+    fn calendar_zone(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT zone FROM calendar_feed", [], |r| r.get(0))
+            .optional()
+            .map(Option::flatten)
+    }
+
+    fn set_calendar_zone(&self, zone: &str) -> rusqlite::Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("UPDATE calendar_feed SET zone = ?1", [zone])?;
+        Ok(())
     }
 
     /// Makes the calendar's link; one from before stops working.
@@ -1094,15 +1110,20 @@ async fn send_poke(socket: &mut WebSocket, seq: Seq) -> Result<(), axum::Error> 
 /// Adds the `agent` column to a database from before it. Everyone in it stays a device: agents
 /// added with 0.6.1 can't be told apart.
 fn mark_agents(db: &Connection) -> rusqlite::Result<()> {
+    add_column(db, "device", "agent", "INTEGER NOT NULL DEFAULT 0")
+}
+
+/// Adds a column to a table made before it had it.
+fn add_column(db: &Connection, table: &str, name: &str, definition: &str) -> rusqlite::Result<()> {
     let there = || {
         db.query_row(
-            "SELECT count(*) > 0 FROM pragma_table_info('device') WHERE name = 'agent'",
-            [],
+            "SELECT count(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+            [table, name],
             |r| r.get::<_, bool>(0),
         )
     };
     if !there()?
-        && let Err(e) = db.execute("ALTER TABLE device ADD COLUMN agent INTEGER NOT NULL DEFAULT 0", [])
+        && let Err(e) = db.execute(&format!("ALTER TABLE {table} ADD COLUMN {name} {definition}"), [])
         // Unless the server and a command opened the database at once, and the other one added it.
         && !there()?
     {

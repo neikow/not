@@ -1,7 +1,7 @@
 //! The iCalendar feed (ADR 0043).
 
 use not_core::date::Date;
-use not_core::{Repeat, Schedule, Store};
+use not_core::{CalendarZone, Repeat, Schedule, Store};
 
 /// 2026-11-08 09:05:07 UTC.
 const NOW: i64 = 1_794_128_707_000;
@@ -24,7 +24,7 @@ fn add(s: &Store, title: &str, start: Option<&str>, deadline: Option<&str>, rule
 
 /// The lines of each event but the first and last, unfolded.
 fn events(s: &Store) -> Vec<Vec<String>> {
-    let feed = s.calendar(NOW).unwrap().replace("\r\n ", "");
+    let feed = s.calendar(NOW, None).unwrap().replace("\r\n ", "");
     let events = feed.split("BEGIN:VEVENT\r\n").skip(1);
     events
         .map(|e| {
@@ -66,7 +66,7 @@ fn tasks_with_a_date_are_events() {
             "TRANSP:TRANSPARENT",
         ]]
     );
-    let feed = s.calendar(NOW).unwrap();
+    let feed = s.calendar(NOW, None).unwrap();
     assert!(feed.starts_with("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n") && feed.ends_with("END:VCALENDAR\r\n"));
 
     s.set_schedule(&id, &Schedule::default()).unwrap();
@@ -156,6 +156,30 @@ fn titles_are_escaped_and_long_lines_folded() {
     let title = format!("a,b;c\\d {}", "é😀".repeat(40));
     add(&s, &title, Some("2026-11-09"), None, None);
     assert_eq!(all(&s, "SUMMARY:"), [title.replace("a,b;c\\d", "a\\,b\\;c\\\\d")]);
-    let feed = s.calendar(NOW).unwrap();
+    let feed = s.calendar(NOW, None).unwrap();
     assert!(feed.split("\r\n").all(|l| l.len() <= 75 && !l.contains('\n')));
+}
+
+#[test]
+fn times_are_in_the_zone_given() {
+    let s = Store::open_in_memory().unwrap();
+    let id = add(&s, "Call", Some("2026-11-09"), None, None);
+    let at_nine = Schedule {
+        start: Some(day("2026-11-09")),
+        time: Some(9 * 60),
+        ..Default::default()
+    };
+    s.set_schedule(&id, &at_nine).unwrap();
+    add(&s, "All day", Some("2026-11-10"), None, None);
+    let zone = CalendarZone {
+        name: "Europe/Paris".into(),
+        definition: vec!["BEGIN:VTIMEZONE".into(), "END:VTIMEZONE".into()],
+    };
+    let feed = s.calendar(NOW, Some(&zone)).unwrap();
+    assert!(
+        feed.contains("X-WR-TIMEZONE:Europe/Paris\r\nBEGIN:VTIMEZONE\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\n")
+    );
+    assert!(feed.contains("DTSTART;TZID=Europe/Paris:20261109T090000\r\n"));
+    assert!(feed.contains("DTEND;TZID=Europe/Paris:20261109T093000\r\n"));
+    assert!(feed.contains("DTSTART;VALUE=DATE:20261110\r\n"));
 }

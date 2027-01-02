@@ -32,6 +32,7 @@ mod wanted;
 mod workout_pins;
 mod workouts;
 
+pub use calendar::CalendarZone;
 pub use catalog::{CatalogExercise, MuscleSets};
 pub use checklist::{Checklist, ChecklistItem, ChecklistMoved, checklist};
 pub use error::{Error, Result};
