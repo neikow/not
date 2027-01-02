@@ -76,7 +76,7 @@ async fn feed(State(state): State<AppState>, UrlPath(file): UrlPath<String>) -> 
     let Some(store) = state.replica(true) else {
         return unavailable();
     };
-    match store.calendar(crate::now_millis()) {
+    match store.calendar(crate::now_millis(), None) {
         Ok(feed) => {
             let headers = [
                 (header::CONTENT_TYPE, "text/calendar; charset=utf-8"),

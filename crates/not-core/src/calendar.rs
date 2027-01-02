@@ -13,12 +13,20 @@ const MINUTES: u32 = 30;
 /// Longer lines are folded: octets, without the line break.
 const MAX_LINE: usize = 75;
 
+/// The time zone the feed's times are in.
+pub struct CalendarZone {
+    pub name: String,
+    /// The lines of its `VTIMEZONE`. The caller makes them, so the apps don't carry a time zone database.
+    pub definition: Vec<String>,
+}
+
 impl Store {
     /// Every open task with a date, as events. `now` (Unix millis) is when the feed was made.
+    /// Without a `zone`, times are the reader's local ones, which some calendar apps take for UTC.
     ///
     /// A task is on its start date, at its time if it has one, and repeats from there. Its deadline is an
     /// event too, only the current one: a repeating task's next deadline follows from its next start.
-    pub fn calendar(&self, now: i64) -> Result<String> {
+    pub fn calendar(&self, now: i64, zone: Option<&CalendarZone>) -> Result<String> {
         let mut out = Lines::default();
         for line in [
             "BEGIN:VCALENDAR",
@@ -31,13 +39,19 @@ impl Store {
         ] {
             out.push(line);
         }
+        if let Some(zone) = zone {
+            out.push(&format!("X-WR-TIMEZONE:{}", zone.name));
+            for line in &zone.definition {
+                out.push(line);
+            }
+        }
         let stamp = stamp(now);
         for task in self.dated_tasks()? {
             let day = |date: &Option<String>| date.as_deref().map(Date::parse).transpose();
             let (start, deadline) = (day(&task.start)?, day(&task.deadline)?);
             let repeat = task.repeat.as_deref().map(Repeat::parse_rrule).transpose()?;
             let mut event = |kind, date, time, rule: Option<Repeat>| {
-                out.event(&task, kind, date, time, rule, &stamp);
+                out.event(&task, kind, date, time, rule, &stamp, zone);
             };
             if let Some(date) = start.or(deadline) {
                 let kind = if start.is_some() {
@@ -78,6 +92,7 @@ enum Kind {
 struct Lines(String);
 
 impl Lines {
+    #[allow(clippy::too_many_arguments)]
     fn event(
         &mut self,
         task: &Task,
@@ -86,6 +101,7 @@ impl Lines {
         time: Option<u32>,
         rule: Option<Repeat>,
         stamp: &str,
+        zone: Option<&CalendarZone>,
     ) {
         let (which, before) = match kind {
             Kind::Start => ("start", ""),
@@ -95,11 +111,11 @@ impl Lines {
         self.push("BEGIN:VEVENT");
         self.push(&format!("UID:{}-{which}@not", task.id.replace('@', "-")));
         self.push(&format!("DTSTAMP:{stamp}"));
-        // No time zone: 9:00 is 9:00 wherever the user is, as in the apps.
         match time {
             Some(t) => {
-                self.push(&format!("DTSTART:{}", moment(date, t)));
-                self.push(&format!("DTEND:{}", moment(date, t + MINUTES)));
+                let zone = zone.map_or_else(String::new, |z| format!(";TZID={}", z.name));
+                self.push(&format!("DTSTART{zone}:{}", moment(date, t)));
+                self.push(&format!("DTEND{zone}:{}", moment(date, t + MINUTES)));
             }
             None => self.push(&format!("DTSTART;VALUE=DATE:{}", day(date))),
         }
