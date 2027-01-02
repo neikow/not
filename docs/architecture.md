@@ -229,7 +229,8 @@ everything works without it.
 ## Calendar feed
 
 `GET /calendar/<token>.ics` lists the open tasks with a date as iCalendar events, for calendar apps to subscribe to
-([ADR 0043](adr/0043-calendar-feed.md)). The link is made on the web page `/calendar` (`web/calendar.rs`) and kept in
+([ADR 0043](adr/0043-calendar-feed.md)), in the owner's time zone
+([ADR 0050](adr/0050-calendar-times-have-a-zone.md)). The link is made on the web page `/calendar` (`web/calendar.rs`) and kept in
 the server's log database. `Store::calendar` (`crates/not-core/src/calendar.rs`) writes the events.
 
 ## AI agents (MCP)
