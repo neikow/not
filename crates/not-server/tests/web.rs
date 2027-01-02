@@ -2118,7 +2118,8 @@ async fn a_calendar_reads_dated_tasks_from_a_private_link() {
         .quick_add("inbox", "Dentist tomorrow 9:00", day(), &[])
         .unwrap();
     client.sync(&phone).await.unwrap();
-    let cookie = Some(cookie.as_str());
+    let signed_in = cookie;
+    let cookie = Some(signed_in.as_str());
 
     // Only the owner makes one.
     let (_, to, _) = send(&state, post("/calendar/link", "", None)).await;
@@ -2149,6 +2150,19 @@ async fn a_calendar_reads_dated_tasks_from_a_private_link() {
     );
     let (_, _, feed) = send(&state, get(&first, None)).await;
     assert!(feed.contains("SUMMARY:Dentist\r\n") && feed.contains("DTSTART:20261117T090000\r\n"));
+
+    // The owner's zone is taken from their browser, for the link already there.
+    let zoned = format!("{signed_in}; not_tz=Europe/Paris");
+    let (_, _, html) = send(&state, get("/calendar", Some(&zoned))).await;
+    assert!(html.contains("Times are in Europe/Paris"));
+    let (_, _, feed) = send(&state, get(&first, None)).await;
+    assert!(feed.contains("TZID:Europe/Paris\r\n"));
+    assert!(feed.contains("DTSTART;TZID=Europe/Paris:20261117T090000\r\n"));
+    // Not from anyone else, and one that doesn't exist leaves it.
+    send(&state, get("/calendar", Some("not_tz=Asia/Tokyo"))).await;
+    let unknown = format!("{signed_in}; not_tz=<b>");
+    let (_, _, html) = send(&state, get("/calendar", Some(&unknown))).await;
+    assert!(html.contains("Times are in Europe/Paris"));
 
     // A new link ends the one before, and turning it off ends both.
     let second = link().await;

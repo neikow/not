@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod zone;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/calendar", get(calendar_page))
@@ -17,6 +19,18 @@ async fn calendar_page(State(state): State<AppState>, headers: HeaderMap) -> Res
     let Some(store) = state.replica(true) else {
         return unavailable();
     };
+    if let Err(e) = keep_zone(&state, &headers) {
+        return server_error(e);
+    }
+    let zone = match state.calendar_zone() {
+        Ok(zone) => zone.map_or_else(String::new, |zone| {
+            format!(
+                r#"<p class="muted">Times are in {}, this browser’s time zone. If you move to another one, open this page again.</p>"#,
+                esc(&zone)
+            )
+        }),
+        Err(e) => return server_error(e),
+    };
     let content = match state.calendar_token() {
         Err(e) => return server_error(e),
         Ok(None) => r#"<p class="muted">See your tasks with a date in your calendar app. It reads them from a private link on this server, again and again, so changes follow.</p>
@@ -30,6 +44,7 @@ async fn calendar_page(State(state): State<AppState>, headers: HeaderMap) -> Res
                 r#"<p class="muted">Subscribe to this address in your calendar app. Your open tasks with a date show there; the app decides how often it looks for changes.</p>
 <div class="stack"><label>Address<input value="{scheme}://{address}" readonly></label></div>
 <p><a class="button" href="webcal://{address}">Open in a calendar app</a></p>
+{zone}
 <p class="muted">Whoever has the address can read the titles and dates of these tasks. A new one stops this one from working.</p>
 <form method="post" action="/calendar/link"><button class="quiet">Make a new link</button></form>
 <form method="post" action="/calendar/off"><button class="quiet danger">Turn off</button></form>"#
@@ -42,7 +57,10 @@ async fn calendar_page(State(state): State<AppState>, headers: HeaderMap) -> Res
 }
 
 async fn new_link(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    change(&state, &headers, AppState::new_calendar_link)
+    change(&state, &headers, |state| {
+        state.new_calendar_link()?;
+        keep_zone(state, &headers)
+    })
 }
 
 async fn turn_off(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -63,6 +81,14 @@ fn change(
     }
 }
 
+/// Calendar apps ask without cookies, so the owner's zone is kept for them.
+fn keep_zone(state: &AppState, headers: &HeaderMap) -> rusqlite::Result<()> {
+    match cookie(headers, ZONE_COOKIE).and_then(|name| zone::name(&name)) {
+        Some(name) => state.set_calendar_zone(&name),
+        None => Ok(()),
+    }
+}
+
 /// For anyone with the link.
 async fn feed(State(state): State<AppState>, UrlPath(file): UrlPath<String>) -> Response {
     let token = match state.calendar_token() {
@@ -76,7 +102,11 @@ async fn feed(State(state): State<AppState>, UrlPath(file): UrlPath<String>) -> 
     let Some(store) = state.replica(true) else {
         return unavailable();
     };
-    match store.calendar(crate::now_millis(), None) {
+    let zone = match state.calendar_zone() {
+        Ok(name) => name.and_then(|name| zone::definition(&name, crate::now_millis())),
+        Err(e) => return server_error(e),
+    };
+    match store.calendar(crate::now_millis(), zone.as_ref()) {
         Ok(feed) => {
             let headers = [
                 (header::CONTENT_TYPE, "text/calendar; charset=utf-8"),
